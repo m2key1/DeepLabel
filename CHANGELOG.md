@@ -186,6 +186,8 @@ the version in the app's footer opens.
 - The editors keep their place in a narrow window (#109), and a hint cut short there shows in full
   on hover (#111).
 - A taken dataset name is refused on the first step of New job.
+- Unlocking the cluster works again after the backend restarts: the connection left over from
+  before the restart no longer blocks the new one (#172).
 
 ## [0.1.0] - 2026-10-23
 

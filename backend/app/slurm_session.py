@@ -6,6 +6,7 @@ login opens a multiplexed ssh master and every later ssh/rsync rides that socket
 The code is relayed, never stored.
 """
 
+import contextlib
 import os
 import pty
 import secrets
@@ -146,6 +147,9 @@ def start() -> dict:
     if is_connected():
         return {'connected': True}
     _discard_pending()
+    # A socket nothing answers on, left by a restart: ssh -M will not take over its path.
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(config.SLURM_CONTROL_PATH)
     fd, slave = pty.openpty()
     # login_tty makes the pty the child's controlling terminal. ssh reads a second
     # factor from /dev/tty rather than stdin, so a session without one is refused

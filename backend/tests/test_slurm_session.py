@@ -1,3 +1,4 @@
+import socket
 import sys
 
 import pytest
@@ -112,10 +113,58 @@ def test_start_reports_a_refused_login_instead_of_prompting(cluster, monkeypatch
         slurm_session.start()
 
 
-def test_an_already_open_session_needs_no_second_factor(cluster, monkeypatch):
+def test_an_already_open_session_needs_no_second_factor(cluster, monkeypatch, tmp_path):
+    socket_path = tmp_path / 'slurm.sock'
+    socket_path.touch()
+    monkeypatch.setattr('app.config.SLURM_CONTROL_PATH', str(socket_path))
     connection(monkeypatch, {'up': True})
     fake_ssh(monkeypatch, REFUSES_IMMEDIATELY)  # must never be spawned
     assert slurm_session.start() == {'connected': True}
+    assert socket_path.exists(), 'the live master keeps its socket'
+
+
+def answers(path: str) -> bool:
+    """What `ssh -O check` finds out: whether a master listens on the socket."""
+    probe = socket.socket(socket.AF_UNIX)
+    try:
+        probe.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
+
+
+def test_a_socket_left_from_before_a_restart_does_not_block_the_unlock(cluster, monkeypatch, tmp_path):
+    """A restart keeps the container's /tmp but not the master that listened there. `ssh -M`
+    will not take over an existing path: it says so, comes up without multiplexing, and the
+    session never opens (#172)."""
+    socket_path = str(tmp_path / 'slurm.sock')
+    monkeypatch.setattr('app.config.SLURM_CONTROL_PATH', socket_path)
+    left = socket.socket(socket.AF_UNIX)
+    left.bind(socket_path)
+    left.close()
+    monkeypatch.setattr(slurm_session, 'is_connected', lambda: answers(socket_path))
+    monkeypatch.setattr(slurm_session, '_READ_SLICE', 0.05)
+    # As ssh -M with ControlPersist: refuses a path that exists, otherwise listens on it from
+    # a process that detaches from the terminal and outlives the first client.
+    fake_ssh(monkeypatch, (
+        'import os, socket, sys, time\n'
+        f'path = {socket_path!r}\n'
+        'if os.path.exists(path):\n'
+        '    sys.stderr.write(f"ControlSocket {path} already exists, disabling multiplexing\\r\\n")\n'
+        '    sys.exit(0)\n'
+        'master = socket.socket(socket.AF_UNIX)\n'
+        'master.bind(path)\n'
+        'master.listen()\n'
+        'if os.fork() == 0:\n'
+        '    os.setsid()\n'
+        '    time.sleep(3)\n'
+        '    os._exit(0)\n'
+    ))
+
+    assert slurm_session.start() == {'connected': True}
+    assert answers(socket_path)
 
 
 def test_a_cluster_without_a_second_factor_connects_without_a_prompt(cluster, monkeypatch):
