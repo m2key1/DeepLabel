@@ -872,9 +872,9 @@ in Authentik, which nobody has to see or visit.
   bar says someone is waiting. **Approve** lets them in with the role picked there,
   **Reject** switches the account off.
 - Admins can invite people by email with a role, and pick **Workspaces** they join at once:
-  the app creates the account, adds it to them, and gives a one-time link, which the admin
-  sends. Until the person first signs in, **Members…** lists them as invited. Approving a
-  sign-up takes the same workspace pick. Opening it sets a password on DeepLabel's own page
+  the app creates the account, adds it to them, and gives a one-time link on DeepLabel's public
+  address, which the admin sends. Until the person first signs in, **Members…** lists them as
+  invited. Approving a sign-up takes the same workspace pick. Opening it sets a password on DeepLabel's own page
   and signs the person in, without waiting for approval. **Reset password** in a person's
   details gives the same kind of link for a forgotten password. Links work once, for 7
   days, and a new one cancels the last. See [AUTHENTIK.md](../AUTHENTIK.md).

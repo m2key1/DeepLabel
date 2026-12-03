@@ -9,6 +9,12 @@ const ROOT_PASSWORD = 'copper willow tandem fjord'
 /** An email nobody in this run has used yet. */
 const freshEmail = (who: string) => `${who}-${Date.now()}-${Math.floor(Math.random() * 1e4)}@example.org`
 
+/** Links are made out to the stack's public address, its OIDC_REDIRECT_URI (#171). */
+const PUBLIC_LINK = /^http:\/\/deeplabel\.test\/set-password\?token=/
+
+/** A link opened as the person would, whose public address is this stack. */
+const reached = (link: string) => `${site}${new URL(link).pathname}${new URL(link).search}`
+
 async function fresh(browser: Browser): Promise<Page> {
   const context = await browser.newContext({ storageState: { cookies: [], origins: [] } })
   return context.newPage()
@@ -30,7 +36,7 @@ async function invited(admin: Page, browser: Browser, role = 'manager', password
   const email = freshEmail('julia')
   const invitation = await admin.request.post(`${site}/api/users/invitations`, { data: { email, role } })
   expect(invitation.ok()).toBe(true)
-  const token = new URL(`${site}${(await invitation.json()).link}`).searchParams.get('token')
+  const token = new URL((await invitation.json()).link).searchParams.get('token')
   const person = await fresh(browser)
   const set = await person.request.post(`${site}/api/set-password`, { data: { token, password } })
   expect(set.ok()).toBe(true)
@@ -114,9 +120,9 @@ test.describe('Scenario: accounts on DeepLabel\'s own pages', () => {
     await invite.getByTestId('invite-role').selectOption('manager')
     await invite.getByRole('button', { name: 'Create link' }).click()
     const url = await admin.getByTestId('password-link-url').textContent()
-    expect(url).toMatch(new RegExp(`^${site}/set-password\\?token=`))
+    expect(url).toMatch(PUBLIC_LINK)
 
-    await page.goto(url!)
+    await page.goto(reached(url!))
     await expect(page.getByTestId('set-password-email')).toHaveText(email)
     await page.getByTestId('new-password').fill('short')
     await page.getByTestId('new-password-repeat').fill('short')
@@ -131,7 +137,7 @@ test.describe('Scenario: accounts on DeepLabel\'s own pages', () => {
     await expect.poll(() => me(page)).toMatchObject({ user: email, role: 'manager', pending: false })
 
     const again = await fresh(browser)
-    await again.goto(url!)
+    await again.goto(reached(url!))
     await expect(again.getByTestId('set-password-dead-reason'))
       .toHaveText('This link has expired or was already used. Ask an admin for a new one.')
   })
@@ -145,8 +151,9 @@ test.describe('Scenario: accounts on DeepLabel\'s own pages', () => {
     await admin.getByRole('button', { name: `Show details for ${email}` }).click()
     await admin.getByTestId('reset-password').click()
     const url = await admin.getByTestId('password-link-url').textContent()
+    expect(url).toMatch(PUBLIC_LINK)
     const opened = await fresh(browser)
-    await opened.goto(url!)
+    await opened.goto(reached(url!))
     await opened.getByTestId('new-password').fill('hazel comet ladder brine')
     await opened.getByTestId('new-password-repeat').fill('hazel comet ladder brine')
     await opened.getByTestId('set-password-submit').click()

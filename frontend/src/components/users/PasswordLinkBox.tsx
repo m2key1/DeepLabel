@@ -1,9 +1,8 @@
 import type { PasswordLink } from '../../api'
 
-/** A one-time password link for the admin to send on, with the address they reached
- *  DeepLabel on in front of it, since that is the one the person can reach too. */
+/** A one-time password link for the admin to send on. */
 export function PasswordLinkBox({ link, note, onDismiss }: { link: PasswordLink; note: string; onDismiss: () => void }) {
-  const url = `${window.location.origin}${link.link}`
+  const url = link.link
   return (
     <div data-testid="password-link" className="rounded border border-ok/40 bg-ok/10 p-3">
       <p className="mb-1 text-xs text-ok">

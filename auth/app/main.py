@@ -2,7 +2,7 @@ import json
 import re
 from contextlib import asynccontextmanager
 from typing import Literal
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
@@ -618,13 +618,14 @@ def _require_accounts():
 
 
 def _password_link(conn, *, purpose: str, account: dict, created_by: str) -> dict:
-    """A one-time link to DeepLabel's own set-password page. The path only: the page that
-    shows it adds the address the admin reached DeepLabel on."""
+    """A one-time link to DeepLabel's own set-password page, on the public address Authentik
+    sends people back to: the one the admin is on may be one the invitee cannot reach (#171)."""
     token = auth.new_token()
     store.create_password_link(conn, auth.hash_api_token(token), purpose=purpose, email=account['email'],
                                username=account['username'], account_pk=account['pk'],
                                created_by=created_by, valid_days=LINK_VALID_DAYS)
-    return {'link': f'/set-password?token={token}', 'valid_days': LINK_VALID_DAYS}
+    public = urlsplit(config.OIDC_REDIRECT_URI)
+    return {'link': f'{public.scheme}://{public.netloc}/set-password?token={token}', 'valid_days': LINK_VALID_DAYS}
 
 
 @app.post('/api/users/invitations')

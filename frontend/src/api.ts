@@ -3475,7 +3475,7 @@ export function getUsers(): Promise<{
   return request('/api/users')
 }
 
-/** A one-time link to DeepLabel's set-password page, as a path on this site. */
+/** A one-time link to DeepLabel's set-password page, on DeepLabel's public address. */
 export interface PasswordLink {
   link: string
   valid_days: number

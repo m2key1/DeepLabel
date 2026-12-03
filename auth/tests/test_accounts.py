@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import auth, config, store
-from tests.fake_authentik import install
+from tests.fake_authentik import REDIRECT_URI, install
 
 
 @pytest.fixture
@@ -51,8 +51,11 @@ def account(email: str):
         conn.close()
 
 
+PUBLIC_LINK = 'https://deeplabel.example.org/set-password?token='
+
+
 def token_of(link: str) -> str:
-    assert link.startswith('/set-password?token=')
+    assert link.startswith(PUBLIC_LINK)
     return parse_qs(urlsplit(link).query)['token'][0]
 
 
@@ -74,6 +77,20 @@ class TestInvitations:
         assert (made['username'], made['name'], made['type'], made['password']) == (
             'julia@example.org', 'Julia D', 'external', None)
         assert browser().get('/api/set-password', params={'token': token_of(body['link'])}).json() == {
+            'email': 'julia@example.org', 'purpose': 'invite'}
+
+    def test_the_link_is_on_deeplabels_public_address_whatever_address_the_admin_is_on(self, fake):
+        """An admin on an address only some can reach - a VPN-only alias, a LAN IP - would
+        otherwise hand out a link the invitee cannot open (#171)."""
+        assert REDIRECT_URI.startswith('https://deeplabel.example.org/')
+        admin = signed_in('root@example.org')
+        admin.base_url = 'https://internal-alias.example.org:9443'
+
+        link = admin.post('/api/users/invitations', json={'email': 'julia@example.org', 'role': 'viewer'}).json()['link']
+        reset = admin.post(f'/api/users/{account("alice@example.org")["id"]}/password-link').json()['link']
+
+        assert link.startswith(PUBLIC_LINK) and reset.startswith(PUBLIC_LINK)
+        assert browser().get('/api/set-password', params={'token': token_of(link)}).json() == {
             'email': 'julia@example.org', 'purpose': 'invite'}
 
     def test_the_invited_person_sets_a_password_and_is_in_with_their_role_without_waiting(self, fake):

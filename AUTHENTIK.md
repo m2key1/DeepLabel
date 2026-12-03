@@ -93,7 +93,8 @@ With `AUTHENTIK_API_TOKEN` set, DeepLabel manages accounts in Authentik itself:
 
 - **Invite someone** on the Admin page creates the account (or finds it by email) with a
   role, and gives the admin a one-time DeepLabel link to send - nothing is emailed. The
-  person sets a password on DeepLabel's page and is in at once.
+  person sets a password on DeepLabel's page and is in at once. The link is on the address
+  of `OIDC_REDIRECT_URI`, whichever address the admin is on.
 - **Reset password** on a person's details gives the same kind of link for someone who
   forgot theirs. Their current password works until the link is used.
 - **Change password** on everyone's own profile, without asking the old one; every other
