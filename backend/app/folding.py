@@ -41,10 +41,18 @@ _COMPOSED = [(letter + accent, unicodedata.normalize('NFC', letter + accent))
 _SQL_REPLACEMENTS = [*_SPACES, *_COMPOSED,
                      *((q, "'") for q in QUOTES), *((q, '"') for q in DOUBLE_QUOTES), *((d, '-') for d in DASHES),
                      *UMLAUT.items(), ('Ä', 'ae'), ('Ö', 'oe'), ('Ü', 'ue'), ('ẞ', 'ss')]
+# SQLite before 3.46 parses about 30 nested calls (#173), so the replacements are made a stage
+# at a time, each stage a common table expression of its own.
+_STAGE = 24
 
 
-def sql_search_form(expression: str) -> str:
-    folded = f'lower({expression})'
-    for old, new in _SQL_REPLACEMENTS:
-        folded = f"replace({folded}, '{old}', '{new.replace(chr(39), chr(39) * 2)}')"
-    return f'trim({folded})'
+def sql_search_forms(rows: str) -> str:
+    """A query of (id, search form) for every (id, text) the query `rows` gives."""
+    stages = [_SQL_REPLACEMENTS[i:i + _STAGE] for i in range(0, len(_SQL_REPLACEMENTS), _STAGE)]
+    tables = [f'fold0(id, v) AS ({rows})']
+    for n, stage in enumerate(stages, 1):
+        folded = 'lower(v)' if n == 1 else 'v'
+        for old, new in stage:
+            folded = f"replace({folded}, '{old}', '{new.replace(chr(39), chr(39) * 2)}')"
+        tables.append(f'fold{n}(id, v) AS (SELECT id, {folded} FROM fold{n - 1})')
+    return f"WITH {', '.join(tables)} SELECT id, trim(v) FROM fold{len(stages)}"

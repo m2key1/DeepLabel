@@ -1718,7 +1718,7 @@ class TestWorkspaces:
         assert [tuple(r) for r in conn.execute('SELECT job_id, username FROM job_assignees ORDER BY job_id')] == [
             ('given-1', 'erin'), ('given-2', 'erin')]
         assert [r[0] for r in conn.execute('SELECT action FROM job_log')] == ['data_use']
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SEARCH_INDEX_REFOLDED
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SEARCH_FOLD_STAGED
         conn.close()
 
     def test_a_role_set_on_one_dataset_moves_to_a_table_of_its_own(self, tmp_path):
@@ -1741,7 +1741,7 @@ class TestWorkspaces:
             ('j1', 'bob', 'reviewer')]
         assert [tuple(r) for r in conn.execute('SELECT job_id, username FROM job_assignees ORDER BY username')] == [
             ('j1', 'bob'), ('j1', 'erin')]
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SEARCH_INDEX_REFOLDED
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SEARCH_FOLD_STAGED
         conn.close()
 
     def test_it_runs_once(self, tmp_path):
@@ -1845,11 +1845,10 @@ def test_an_index_that_kept_space_runs_is_folded_again(tmp_path):
     mueller = 'johann mueller'
     # What the old fold left in the index is put back, to be refolded.
     assert [tuple(r) for r in conn.execute(folded)] == [(1, mueller), (2, mueller), (3, mueller)]
-    version = conn.execute('PRAGMA user_version').fetchone()[0]
     conn.execute('UPDATE line_search SET folded = ? WHERE rowid = ?', ('johann  müller', 1))
     conn.execute('UPDATE line_search SET folded = ? WHERE rowid = ?', ('johann \r müller', 2))
     conn.execute('UPDATE line_search SET folded = ? WHERE rowid = ?', ('johann müller', 3))
-    conn.execute(f'PRAGMA user_version = {version - 1}')
+    conn.execute(f'PRAGMA user_version = {store.SEARCH_INDEX_REFOLDED - 1}')
     conn.commit()
     conn.close()
 
@@ -1858,6 +1857,77 @@ def test_an_index_that_kept_space_runs_is_folded_again(tmp_path):
     conn.close()
     conn = store.connect(db)
     assert [tuple(r) for r in conn.execute(folded)] == [(1, mueller), (2, mueller), (3, mueller)]
+    conn.close()
+
+
+def as_old_sqlite(monkeypatch):
+    """SQLite before 3.46 parses about 30 nested calls. Every SQLite refuses an expression nested
+    deeper than its depth limit, so with that set to 30 any SQLite stands in for an old one."""
+    connect = sqlite3.connect
+
+    def shallow(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH, 30)
+        return conn
+    monkeypatch.setattr(sqlite3, 'connect', shallow)
+
+
+def add_lines(conn, lines):
+    conn.execute("INSERT OR IGNORE INTO jobs (id, name) VALUES ('j1', 'Volume')")
+    conn.execute("INSERT OR IGNORE INTO pages (id, job_id, idx, filename, source_file) VALUES (1, 'j1', 0, 'p.png', '/p.png')")
+    conn.execute("INSERT OR IGNORE INTO elements (id, page_id, order_idx, class_name, bbox) "
+                 "VALUES (1, 1, 0, 'Paragraph', '[0,0,1,1]')")
+    conn.executemany("INSERT INTO lines (id, element_id, order_idx, polygon, text, corrected_text) "
+                     "VALUES (?, 1, ?, '[]', ?, ?)", [(i, i, text, corrected) for i, text, corrected in lines])
+    conn.commit()
+
+
+def test_the_search_index_is_built_and_kept_on_sqlite_older_than_3_46(tmp_path, monkeypatch):
+    """The search fold once nested 177 calls, so on an SQLite before 3.46 the backend did not
+    start (#173). The triggers and the fill fold every step of it there: spaces, an accent
+    stored apart from its letter, and the quotes, dashes and capital umlauts done last."""
+    as_old_sqlite(monkeypatch)
+    db = tmp_path / 'app.db'
+    conn = store.connect(db)
+    add_lines(conn, [(1, 'Johann     Müller', None), (2, 'Grunwald', 'Josef Grünwald'),
+                     (3, 'Ärzte „Huber“ – Wirt', None)])
+    folded = 'SELECT rowid, folded FROM line_search ORDER BY rowid'
+    expected = [(1, 'johann mueller'), (2, 'josef gruenwald'), (3, 'aerzte "huber" - wirt')]
+    assert [tuple(r) for r in conn.execute(folded)] == expected
+    for name in ('line_search_added', 'line_search_changed', 'line_search_removed'):
+        conn.execute(f'DROP TRIGGER {name}')
+    conn.execute('DROP TABLE line_search')
+    conn.commit()
+    conn.close()
+
+    conn = store.connect(db)
+    assert [tuple(r) for r in conn.execute(folded)] == expected
+    conn.close()
+
+
+@pytest.mark.skipif(sqlite3.sqlite_version_info < (3, 46), reason='only a newer SQLite makes or opens such a database')
+def test_search_triggers_too_deep_for_sqlite_older_than_3_46_are_made_again(tmp_path, monkeypatch):
+    """SQLite before 3.46 could not even open a database whose search triggers held the 177-deep
+    fold (#173). The next open makes them again, and the database then opens there."""
+    db = tmp_path / 'app.db'
+    conn = store.connect(db)
+    add_lines(conn, [(1, 'Johann Müller', None)])
+    deep = "lower(new.text)"
+    for _ in range(40):
+        deep = f"replace({deep}, 'x', 'x')"
+    conn.execute('DROP TRIGGER line_search_added')
+    conn.execute('CREATE TRIGGER line_search_added AFTER INSERT ON lines BEGIN '
+                 f'INSERT INTO line_search (rowid, folded) VALUES (new.id, {deep}); END')
+    conn.execute(f'PRAGMA user_version = {store.SEARCH_INDEX_REFOLDED}')
+    conn.commit()
+    conn.close()
+    store.connect(db).close()
+
+    as_old_sqlite(monkeypatch)
+    conn = store.connect(db)
+    add_lines(conn, [(2, 'Ärzte Huber', None)])
+    assert [tuple(r) for r in conn.execute('SELECT rowid, folded FROM line_search ORDER BY rowid')] == [
+        (1, 'johann mueller'), (2, 'aerzte huber')]
     conn.close()
 
 

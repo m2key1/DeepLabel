@@ -906,6 +906,7 @@ CONVENTION_EXAMPLES = 8
 WORKSPACES = 9
 DATASET_ROLES = 10
 SEARCH_INDEX_REFOLDED = 11
+SEARCH_FOLD_STAGED = 12
 
 # The dataset fields behind each data use a dataset's owner can switch off.
 DATA_USE_COLUMNS = {'training': 'use_training', 'test': 'use_test',
@@ -1465,10 +1466,16 @@ def connect(db_path: Path) -> sqlite3.Connection:
     # The index once left a decomposed accent, a carriage return and a long run of spaces in
     # what it folded, so exact search missed those lines (#169). Made again below.
     if conn.execute('PRAGMA user_version').fetchone()[0] < SEARCH_INDEX_REFOLDED:
-        for name in ('line_search_added', 'line_search_changed', 'line_search_removed'):
+        for name in LINE_SEARCH_TRIGGERS:
             conn.execute(f'DROP TRIGGER IF EXISTS {name}')
         conn.execute('DROP TABLE IF EXISTS line_search')
         conn.execute(f'PRAGMA user_version = {SEARCH_INDEX_REFOLDED}')
+    # The triggers once held the fold nested 177 calls deep, and SQLite before 3.46 cannot open a
+    # database holding that (#173). Made again below, staged.
+    if conn.execute('PRAGMA user_version').fetchone()[0] < SEARCH_FOLD_STAGED:
+        for name in LINE_SEARCH_TRIGGERS:
+            conn.execute(f'DROP TRIGGER IF EXISTS {name}')
+        conn.execute(f'PRAGMA user_version = {SEARCH_FOLD_STAGED}')
     conn.commit()
     _index_line_text(conn)
     return conn
@@ -1476,21 +1483,23 @@ def connect(db_path: Path) -> sqlite3.Connection:
 
 # Every line's text, folded for search, under a trigram index: what searching across every
 # dataset looks a query up in before the matching proper reads the lines it found.
-_FOLDED = {row: folding.sql_search_form(f"COALESCE({row}corrected_text, {row}text, '')") for row in ('', 'new.')}
+_FOLDED_NEW_LINE = folding.sql_search_forms("SELECT new.id, COALESCE(new.corrected_text, new.text, '')")
+_FOLDED_LINES = folding.sql_search_forms("SELECT id, COALESCE(corrected_text, text, '') FROM lines")
 LINE_SEARCH = (
     "CREATE VIRTUAL TABLE IF NOT EXISTS line_search USING fts5(folded, tokenize='trigram')",
     'CREATE TRIGGER IF NOT EXISTS line_search_added AFTER INSERT ON lines BEGIN '
-    f"INSERT INTO line_search (rowid, folded) VALUES (new.id, {_FOLDED['new.']}); "
+    f'INSERT INTO line_search (rowid, folded) {_FOLDED_NEW_LINE}; '
     'END',
     'CREATE TRIGGER IF NOT EXISTS line_search_changed AFTER UPDATE OF text, corrected_text ON lines BEGIN '
     'DELETE FROM line_search WHERE rowid = old.id; '
-    f"INSERT INTO line_search (rowid, folded) VALUES (new.id, {_FOLDED['new.']}); "
+    f'INSERT INTO line_search (rowid, folded) {_FOLDED_NEW_LINE}; '
     'END',
     'CREATE TRIGGER IF NOT EXISTS line_search_removed AFTER DELETE ON lines BEGIN '
     'DELETE FROM line_search WHERE rowid = old.id; '
     'END',
 )
-LINE_SEARCH_PARTS = ('line_search', 'line_search_added', 'line_search_changed', 'line_search_removed')
+LINE_SEARCH_TRIGGERS = ('line_search_added', 'line_search_changed', 'line_search_removed')
+LINE_SEARCH_PARTS = ('line_search', *LINE_SEARCH_TRIGGERS)
 
 
 def _index_line_text(conn) -> None:
@@ -1507,7 +1516,7 @@ def _index_line_text(conn) -> None:
         for statement in LINE_SEARCH:
             conn.execute(statement)
         conn.execute('DELETE FROM line_search')
-        conn.execute(f"INSERT INTO line_search (rowid, folded) SELECT id, {_FOLDED['']} FROM lines")
+        conn.execute(f'INSERT INTO line_search (rowid, folded) {_FOLDED_LINES}')
     conn.commit()
 
 
