@@ -3827,7 +3827,7 @@ export function PageViewerPage() {
             }} />
           )}
           {page && job && canManage
-            ? <TestPageSwitch on={page.is_test} onClick={toggleTestPage} data-testid="page-test-toggle" />
+            ? <TestPageSwitch compact="below-xl" on={page.is_test} onClick={toggleTestPage} data-testid="page-test-toggle" />
             : page?.is_test && <TestDataChip data-testid="page-test-chip">Test page</TestDataChip>}
           {page && <PresenceBanner entries={onPage(page.id)} />}
           {accuracy && (
@@ -3975,7 +3975,8 @@ export function PageViewerPage() {
                   View
                 </GroupButton>
                 <GroupButton on={editing} onClick={() => setEditing((v) => !v)} title="Edit boxes and lines - e" strong>
-                  Edit <span className="[&_svg]:size-3"><PenIcon /></span> <span className="opacity-60">e</span>
+                  {/* Below xl the bar has no room for the hint; the footer and the title still give the key (#175). */}
+                  Edit <span className="hidden xl:inline [&_svg]:size-3"><PenIcon /></span> <span className="hidden opacity-60 xl:inline">e</span>
                 </GroupButton>
               </ButtonGroup>
             )}

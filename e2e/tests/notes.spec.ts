@@ -85,7 +85,6 @@ test.describe('Scenario: a narrow page viewer', () => {
     const toggle = page.getByTestId('page-test-toggle')
     await expect(note).toBeVisible()
     await expect(toggle).toBeVisible()
-    await toggle.locator('xpath=ancestor::header[1]').screenshot({ path: '/tmp/claude-1000/-home-david-Documents-DeepLabel/e105cc2f-851f-4ed6-a7f4-0662778d9c33/scratchpad/issues/22-header.png' })
     const noteBox = (await note.boundingBox())!
     const toggleBox = (await toggle.boundingBox())!
     expect(noteBox.x + noteBox.width).toBeLessThanOrEqual(toggleBox.x)
