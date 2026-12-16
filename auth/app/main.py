@@ -154,7 +154,10 @@ def _new_session(subject: str, username: str, email: str = '', display_name: str
                  must_change_password: bool = False) -> str:
     conn = store.connect(config.DB_PATH)
     try:
-        role, pending = (None, False) if store.known_user(conn, subject) else _first_role(conn, subject, email)
+        existing = store.known_user(conn, subject) or store.find_user_for_identity(conn, username, email)
+        if existing is not None and not existing['active']:
+            raise HTTPException(403, {'message': 'Your account has been deactivated. Contact an admin.'})
+        role, pending = (None, False) if existing else _first_role(conn, subject, email)
         user = store.upsert_user(conn, subject, username, role, email=email, display_name=display_name,
                                  pending=pending)
         token = auth.new_token()
@@ -295,13 +298,18 @@ async def sign_in_step(body: SignInStep):
         raise HTTPException(404, 'signing in with a password is not used here')
     conn = store.connect(config.DB_PATH)
     try:
-        held = store.held_sign_in(conn, auth.hash_api_token(body.pending))
+        tok_hash = auth.hash_api_token(body.pending)
+        peeked = store.peek_sign_in(conn, tok_hash)
+        conn.commit()
+        if peeked is None:
+            raise HTTPException(400, {'message': 'Signing in took too long or was finished elsewhere - start again.'})
+        wait = store.sign_in_wait(conn, [peeked['account']])
+        if wait:
+            raise _too_many(wait)
+        held = store.held_sign_in(conn, tok_hash)
         conn.commit()
         if held is None:
             raise HTTPException(400, {'message': 'Signing in took too long or was finished elsewhere - start again.'})
-        wait = store.sign_in_wait(conn, [held['account']])
-        if wait:
-            raise _too_many(wait)
         try:
             outcome = await sign_in.resume(held['state'], {'code': ''.join((body.code or '').split()),
                                                            'stored': body.stored})
@@ -671,7 +679,7 @@ def reset_password_link(user_id: int, me: dict = Depends(require_admin_session))
         if user is None:
             raise HTTPException(404)
         try:
-            account = authentik.account(username=user['subject'])
+            account = authentik.account(username=user['username'] or user['subject'])
         except (authentik.Refused, authentik.Unavailable) as why:
             raise _account_problem(why) from None
         link = _password_link(conn, purpose='reset', account=account, created_by=_actor(me))
@@ -711,14 +719,29 @@ async def set_password_with_link(body: SetPassword):
     and sign them in with it."""
     conn = store.connect(config.DB_PATH)
     try:
-        row = _open_link(conn, body.token)
+        row = store.claim_password_link(conn, auth.hash_api_token(body.token))
+        if row is None:
+            raise HTTPException(
+                410, {'message': 'This link has expired or was already used. Ask an admin for a new one.'})
+        known = store.find_user_for_identity(conn, row['username'], row['email'])
+        if known is not None and not known['active']:
+            raise HTTPException(403, {'message': 'This account has been deactivated. Contact an admin.'})
+        try:
+            authentik.account(username=row['username'])
+        except authentik.Refused as why:
+            raise _account_problem(why) from None
+        except authentik.Unavailable as why:
+            store.release_password_link(conn, row['token_hash'])
+            raise _account_problem(why) from None
         try:
             _checked_password(body.password, {'username': row['username'], 'email': row['email']})
             authentik.set_password(row['account_pk'], body.password)
+        except HTTPException:
+            store.release_password_link(conn, row['token_hash'])
+            raise
         except (authentik.Refused, authentik.Unavailable) as why:
+            store.release_password_link(conn, row['token_hash'])
             raise _account_problem(why) from None
-        store.spend_password_link(conn, row['token_hash'])
-        known = store.known_user(conn, row['username'])
         if known is not None:
             store.revoke_sessions(conn, known['id'])
             store.log_user_change(conn, known['id'], LINK_ACTOR, 'password', '', 'set')

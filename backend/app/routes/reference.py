@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 
-from app import config, corpus, data_use, ingest, llm, llm_gt, page_rows, store
+from app import config, corpus, data_use, ingest, keying, llm, llm_gt, page_rows, store
 from app.caches import counted_page
 from app.deps import accessible_job, current_user, get_db, require_job_access, require_job_manager
 from app.routes.selection import selected_pages
@@ -106,12 +106,13 @@ def list_reference(job_id: str, limit: int = Query(default=200, ge=1, le=2000),
     low score is where a cut goes wrong quietly, so both travel with the text. Duplicate
     scans are left out, as the cut leaves them out."""
     accessible_job(conn, job_id, user)
-    cut_pages = f'FROM pages WHERE job_id = ? AND {counted_page()}'
+    cut_pages = f'FROM pages p WHERE p.job_id = :job_id AND {counted_page("p")} AND {keying.not_blind("p")}'
+    params = {'job_id': job_id, 'me': user['username'], 'limit': limit, 'offset': offset}
     rows = conn.execute(
-        'SELECT id, idx, filename, reference_document, reference_anchors, reference_score, '
-        f'reference_text, gt_text, gt_source {cut_pages} ORDER BY idx LIMIT ? OFFSET ?',
-        (job_id, limit, offset)).fetchall()
-    total = conn.execute(f'SELECT COUNT(*) c {cut_pages}', (job_id,)).fetchone()['c']
+        'SELECT p.id, p.idx, p.filename, p.reference_document, p.reference_anchors, p.reference_score, '
+        f'p.reference_text, p.gt_text, p.gt_source {cut_pages} ORDER BY p.idx LIMIT :limit OFFSET :offset',
+        params).fetchall()
+    total = conn.execute(f'SELECT COUNT(*) c {cut_pages}', params).fetchone()['c']
     return {'total': total, 'pages': [
         {'page_id': row['id'], 'idx': row['idx'], 'filename': row['filename'],
          'document': row['reference_document'], 'anchors': row['reference_anchors'],

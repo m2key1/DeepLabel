@@ -234,8 +234,12 @@ def patch_connection(connection_id: int, body: ConnectionPatch, conn=Depends(get
             raise HTTPException(409, 'you already have a connection with that name')
         conn.execute('UPDATE llm_connections SET name = ? WHERE id = ?', (name, connection_id))
     if 'base_url' in fields and body.base_url is not None:
-        conn.execute('UPDATE llm_connections SET base_url = ? WHERE id = ?',
-                     (_clean_url(body.base_url), connection_id))
+        if user['role'] != 'admin':
+            conn.execute('UPDATE llm_connections SET base_url = ?, self_hosted = 0 WHERE id = ?',
+                         (_clean_url(body.base_url), connection_id))
+        else:
+            conn.execute('UPDATE llm_connections SET base_url = ? WHERE id = ?',
+                         (_clean_url(body.base_url), connection_id))
     if 'api_key' in fields:
         if body.api_key:
             try:
@@ -484,6 +488,7 @@ def retry_reads(job_id: str, conn=Depends(get_db), user: dict = Depends(current_
     require_job_manager(conn, job_id, user)
     if store.get_job(conn, job_id) is None:
         raise HTTPException(404)
+    data_use.require_llm(conn, job_id, llm_ocr.selected_models(conn, job_id))
     return llm_ocr.retry_failed(conn, job_id, user)
 
 

@@ -143,6 +143,16 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- Hardened authentication links, double-keying isolation and data-use policy checks: password
+  links are claimed atomically, re-check active/owned status at redemption, and revoke existing
+  sessions even when OIDC subject differs from username; 2FA throttling preserves the pending
+  sign-in; deactivated local accounts no longer receive dead sessions; double-keying hides
+  check/author metadata, blind line SSE events, review-queue entries, and reference text while
+  refusing batch page runs and trimming extra assignees when switched off; LLM retries and
+  training retries enforce external-LLM and test data-use policies, non-admin URL edits clear
+  `self_hosted`, search verifies workspace membership for `group_id`, bulk previews enforce
+  manager checks for re-OCR/re-detect, `X-Frontend-Secret` uses constant-time comparison, and
+  read-only API tokens cannot delete async recognition jobs (#184).
 - Optimized SQLite hot paths and indexing for large production databases: added partial and
   foreign-key indexes for `lines.corrected_by`, `pages.rights`, `rights_log`, `llm_references`,
   `llm_read_jobs` and `page_assignees`, dropped redundant `idx_revisions_author`, skipped FTS5

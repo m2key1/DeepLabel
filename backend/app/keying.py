@@ -126,7 +126,8 @@ def lens(conn, page_id: int, username: str):
         'JOIN elements e ON e.id = l.element_id WHERE e.page_id = ? AND k.username = ?', (page_id, username)).fetchall())
 
     def through(line: dict) -> dict:
-        seen = {**line, 'llm_agree_count': 0}
+        seen = {**line, 'llm_agree_count': 0, 'checked': False, 'check_source': None,
+                'corrected_by': None, 'needs_ocr': False}
         if from_empty:
             seen.update(text='', confidence=None, conf_profile=None, text_author='', corrected_text=None)
         if line['id'] in typed:

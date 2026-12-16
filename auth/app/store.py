@@ -631,6 +631,13 @@ def hold_sign_in(conn: sqlite3.Connection, token_hash: str, state: dict, next_pa
                  (token_hash, json.dumps(state), next_page, int(weak), account, began))
 
 
+def peek_sign_in(conn: sqlite3.Connection, token_hash: str):
+    """Inspect a pending second-factor sign-in without removing it."""
+    conn.execute(f"DELETE FROM pending_sign_ins WHERE created_at < datetime('now', '-{PENDING_MINUTES} minutes')")
+    row = conn.execute('SELECT * FROM pending_sign_ins WHERE token_hash = ?', (token_hash,)).fetchone()
+    return None if row is None else {**dict(row), 'state': json.loads(row['state'])}
+
+
 def held_sign_in(conn: sqlite3.Connection, token_hash: str):
     """A sign-in still waiting on its second factor, taken off the list: each step holds it anew."""
     conn.execute(f"DELETE FROM pending_sign_ins WHERE created_at < datetime('now', '-{PENDING_MINUTES} minutes')")
@@ -661,6 +668,15 @@ def clear_sign_in_failures(conn: sqlite3.Connection, key: str):
 
 def known_user(conn: sqlite3.Connection, subject: str):
     return conn.execute('SELECT * FROM users WHERE subject = ?', (subject,)).fetchone()
+
+
+def find_user_for_identity(conn: sqlite3.Connection, username: str, email: str = ''):
+    """Find a local user by OIDC subject, username, or email (case-insensitive)."""
+    row = conn.execute(
+        'SELECT * FROM users WHERE subject = ? OR lower(username) = lower(?) '
+        "OR (? != '' AND lower(email) = lower(?)) LIMIT 1",
+        (username, username, email or '', email or '')).fetchone()
+    return row
 
 
 def count_pending(conn: sqlite3.Connection) -> int:
@@ -707,6 +723,22 @@ def password_link(conn: sqlite3.Connection, token_hash: str):
     """A link that may still be used, or None."""
     return conn.execute("SELECT * FROM password_links WHERE token_hash = ? AND used_at IS NULL "
                         "AND expires_at > datetime('now')", (token_hash,)).fetchone()
+
+
+def claim_password_link(conn: sqlite3.Connection, token_hash: str):
+    """Atomically claim a valid unused password link, returning it or None."""
+    row = conn.execute(
+        "UPDATE password_links SET used_at = datetime('now') "
+        "WHERE token_hash = ? AND used_at IS NULL AND expires_at > datetime('now') RETURNING *",
+        (token_hash,)).fetchone()
+    conn.commit()
+    return row
+
+
+def release_password_link(conn: sqlite3.Connection, token_hash: str):
+    """Return a claimed link to unused after a rejected password or transient provider error."""
+    conn.execute('UPDATE password_links SET used_at = NULL WHERE token_hash = ?', (token_hash,))
+    conn.commit()
 
 
 def spend_password_link(conn: sqlite3.Connection, token_hash: str):

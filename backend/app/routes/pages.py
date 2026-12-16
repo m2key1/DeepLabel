@@ -166,10 +166,13 @@ def _page_event_job(page_id: int, user: dict) -> str | None:
         conn.close()
 
 
-def _poll_page_changes(page_id: int, job_id: str, cursor: int):
+def _poll_page_changes(page_id: int, job_id: str, cursor: int, username: str = ''):
     conn = store.connect(config.DB_PATH)
     try:
-        return store.page_changes_since(conn, page_id, job_id, cursor)
+        newest, changes = store.page_changes_since(conn, page_id, job_id, cursor)
+        if changes and username and keying.blind(conn, page_id, username):
+            changes = [c for c in changes if c['kind'] != 'line']
+        return newest, changes
     finally:
         conn.close()
 
@@ -199,9 +202,10 @@ async def page_change_events(page_id: int, job_id: str, cursor: int, request: Re
     """The SSE body: one event per batch of new revisions on the page, a comment now and
     then so idle proxies keep the connection, and an end as soon as the browser has gone
     - otherwise a closed tab would keep polling the database until the next write failed."""
+    username = request.headers.get('X-Auth-User') or ''
     quiet = 0
     while not await request.is_disconnected():
-        cursor, changes = await asyncio.to_thread(_poll_page_changes, page_id, job_id, cursor)
+        cursor, changes = await asyncio.to_thread(_poll_page_changes, page_id, job_id, cursor, username)
         if changes:
             quiet = 0
             yield f'id: {cursor}\ndata: {json.dumps({"revision": cursor, "changes": changes})}\n\n'

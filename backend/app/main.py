@@ -1,3 +1,4 @@
+import hmac
 import re
 from contextlib import asynccontextmanager
 
@@ -63,7 +64,8 @@ PRESENCE = ('/api/presence', '/api/presence/leave')
 @app.middleware('http')
 async def auth_gate(request: Request, call_next):
     if request.url.path.startswith('/api/'):
-        if not config.FRONTEND_SECRET or request.headers.get('X-Frontend-Secret') != config.FRONTEND_SECRET:
+        secret = request.headers.get('X-Frontend-Secret') or ''
+        if not config.FRONTEND_SECRET or not hmac.compare_digest(secret, config.FRONTEND_SECRET):
             return JSONResponse({'detail': 'forbidden'}, status_code=403)
         username = request.headers.get('X-Auth-User')
         role = request.headers.get('X-Auth-Role')
@@ -76,7 +78,8 @@ async def auth_gate(request: Request, call_next):
         # Recognition posts images and keeps nothing of them past the request - an async
         # one, past its reading - so it is not a write: the recognize capability decides
         # who may, read-only token or not. Its `keep`, which does store, is gated by the route.
-        if request.method in WRITE_METHODS and not recognition and request.url.path not in PRESENCE:
+        if request.method in WRITE_METHODS and (not recognition or request.method == 'DELETE') \
+                and request.url.path not in PRESENCE:
             if role == 'viewer':
                 return JSONResponse({'detail': 'read-only account'}, status_code=403)
             # A token the user marked read-only keeps their role for reads, so it is the

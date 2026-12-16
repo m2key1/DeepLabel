@@ -173,15 +173,25 @@ def _refuse_rerun(conn, job, body, user) -> None:
     pipeline.require_rerun(conn, job, body.from_phase, body.force)
 
 
+def _refuse_redetect(conn, job, body, user) -> None:
+    pipeline.require_rerun_manager(conn, job, user)
+    pipeline.redetect_cost(conn, job)
+
+
+def _refuse_reocr(conn, job, body, user) -> None:
+    pipeline.require_rerun_manager(conn, job, user)
+    pipeline.require_reocr_work(conn, job, 'unchecked')
+
+
 # Per action: what it would cost one dataset, and the action's own refusal of it. The
 # dialog re-reads unchecked lines, so that is the re-read asked about.
 PREVIEWS = {
     'rerun': (lambda conn, job, body: pipeline.rerun_discards(conn, job['id'], body.from_phase),
               _refuse_rerun),
     'redetect': (lambda conn, job, body: pipeline._stale_lines(conn, job['id']),
-                 lambda conn, job, body, user: pipeline.redetect_cost(conn, job)),
+                 _refuse_redetect),
     'reocr': (lambda conn, job, body: pipeline.reocr_counts(conn, job['id']),
-              lambda conn, job, body, user: pipeline.require_reocr_work(conn, job, 'unchecked')),
+              _refuse_reocr),
 }
 
 # Checked lines are left alone whether or not the dataset runs, so a refused one still

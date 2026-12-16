@@ -13,7 +13,8 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from app import (blobs, caches, config, consensus, conventions, corpus, data_use, decode, evaluator, geometry,
-                 iiif, iiif_transcripts, imports, ingest, ingest_queue, jobs, layout_shapes, layout_templates, llm, map_classes, metadata, model_registry,
+                 iiif, iiif_transcripts, imports, ingest, ingest_queue, jobs, keying, layout_shapes, layout_templates,
+                 llm, map_classes, metadata, model_registry,
                  page_rows, queue_eta, reading_order, recognize, registry, rights, rights_import, schemas, store,
                  trainer)
 from app.deps import (ROLE_NAMES, SWAPPABLE, VISIBLE_JOB_IDS, WRITERS, belongs_to_workspace, can_access_job,
@@ -999,25 +1000,25 @@ def review_queue(job_id: str, max_conf: float = 0.85, include_checked: bool = Fa
     # An annotator reviews on their own pages and the ones nobody has (#137).
     own_pages_only = role_on_job(conn, job_id, user) == 'annotator'
     seen = ('AND (NOT EXISTS (SELECT 1 FROM page_assignees a WHERE a.page_id = p.id) '
-            'OR EXISTS (SELECT 1 FROM page_assignees a WHERE a.page_id = p.id AND a.username = ?)) '
+            'OR EXISTS (SELECT 1 FROM page_assignees a WHERE a.page_id = p.id AND a.username = :me)) '
             if own_pages_only else '')
-    doubted = 'l.confidence IS NOT NULL AND l.confidence < ? ' + ('' if include_checked else 'AND l.checked = 0 ')
-    settled = 'l.corrected_by LIKE ? AND l.checked = 0'
+    doubted = 'l.confidence IS NOT NULL AND l.confidence < :max_conf ' + ('' if include_checked else 'AND l.checked = 0 ')
+    settled = 'l.corrected_by LIKE :settled AND l.checked = 0'
     # Sent from an evaluation page: queued checked or not, until a person checks it again.
     flagged = 'rf.line_id IS NOT NULL'
     # A run's lines instead: what it changed that nobody has touched since.
-    worth = (f"l.id IN ({page_rows.last_changed_by('line', '?')})" if run is not None
+    worth = (f"l.id IN ({page_rows.last_changed_by('line', ':run')})" if run is not None
              else f'({doubted}) OR ({settled}) OR ({flagged})')
+    params = {'job_id': job_id, 'me': user['username'],
+              **({'run': run} if run is not None else {'max_conf': max_conf, 'settled': consensus.SETTLED_BY + '%'})}
     rows = conn.execute(
         'SELECT l.id, l.confidence, e.page_id, p.idx page_idx, rf.line_id IS NOT NULL flagged '
         'FROM lines l JOIN elements e ON l.element_id = e.id JOIN pages p ON e.page_id = p.id '
         'LEFT JOIN review_flags rf ON rf.line_id = l.id '
-        f"WHERE p.job_id = ? AND {caches.counted_page('p')} AND e.kind != 'container' "
-        "AND e.class_name != 'Divider' AND e.deleted = 0 AND l.deleted = 0 "
+        f"WHERE p.job_id = :job_id AND {caches.counted_page('p')} AND {keying.not_blind('p')} "
+        "AND e.kind != 'container' AND e.class_name != 'Divider' AND e.deleted = 0 AND l.deleted = 0 "
         f'{seen}AND ({worth}) '
-        'ORDER BY p.idx, e.order_idx, l.order_idx',
-        (job_id, *([user['username']] if own_pages_only else []),
-         *((run,) if run is not None else (max_conf, consensus.SETTLED_BY + '%')))).fetchall()
+        'ORDER BY p.idx, e.order_idx, l.order_idx', params).fetchall()
     return {'max_conf': max_conf, 'total': len(rows),
             'lines': [{'id': r['id'], 'page_id': r['page_id'], 'page_idx': r['page_idx'],
                        'confidence': r['confidence'], 'flagged': bool(r['flagged'])} for r in rows]}

@@ -571,6 +571,7 @@ def retry_training(training_id: int, conn=Depends(get_db), user: dict = Depends(
         _refuse_archived_base(registry.get_model(conn, training['base_model_id']))
     data_use.require(conn, [*json.loads(training['dataset_job_ids']),
                             *json.loads(training.get('valid_job_ids') or '[]')], 'training')
+    data_use.require(conn, json.loads(training.get('test_job_ids') or '[]'), 'test')
     if training['target'] == 'slurm' and not trainer.slurm_available():
         raise HTTPException(409, 'no cluster is configured')
     # Claimed rather than simply set: two retries arriving together would otherwise each

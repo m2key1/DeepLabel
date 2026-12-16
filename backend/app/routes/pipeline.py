@@ -767,6 +767,7 @@ def run_pages(job_id: str, body: RunPages, conn=Depends(get_db),
     for page_id in dict.fromkeys(body.page_ids):
         if page_id not in held:
             raise HTTPException(404, f'no such page in this dataset: {page_id}')
+        keying.refuse(conn, 'page', page_id, user)
         chosen.append(held[page_id])
     staged, skipped = [], []
     since = store.begin_span(conn)
