@@ -112,18 +112,80 @@ def capture_line(conn, line_id: int) -> int:
     return kept
 
 
+def _batch_line_authors(conn, line_ids: list[int]) -> dict[int, tuple[str, str]]:
+    if not line_ids:
+        return {}
+    found: dict[int, list[str]] = {}
+    for row in conn.execute(
+            "SELECT target_id, author FROM revisions WHERE target_type = 'line' "
+            'AND target_id IN (SELECT value FROM json_each(?)) ORDER BY id DESC',
+            (json.dumps(line_ids),)):
+        pair = found.setdefault(row['target_id'], ['', ''])
+        author = row['author']
+        if _kind(author) == 'ocr':
+            pair[0] = pair[0] or author
+        else:
+            pair[1] = pair[1] or author
+    return {lid: (pair[0], pair[1]) for lid, pair in found.items()}
+
+
+def _capture_rows(conn, page_id: int, rows) -> int:
+    if not rows:
+        return 0
+    authors = _batch_line_authors(conn, [row['id'] for row in rows])
+    known = {
+        (c['author'], c['text'], c['order_idx'], c['polygon']): [c['id'], c['dismissed']]
+        for c in conn.execute(
+            'SELECT id, author, text, order_idx, polygon, dismissed FROM candidates WHERE page_id = ?',
+            (page_id,))
+    }
+
+    def keep(author: str, text: str, polygon: str | None, order_idx: int, checked: bool = False) -> bool:
+        cleaned = text.strip()
+        if not cleaned:
+            return False
+        key = (author, cleaned, order_idx, polygon)
+        existing = known.get(key)
+        if existing is not None:
+            if existing[1]:
+                conn.execute('UPDATE candidates SET dismissed = 0 WHERE id = ?', (existing[0],))
+                existing[1] = 0
+            return True
+        cur = conn.execute(
+            'INSERT INTO candidates (page_id, line_id, source, author, text, order_idx, polygon, '
+            'similarity, checked, llm_model_id) VALUES (?,?,?,?,?,?,?,?,?,?)',
+            (page_id, None, _kind(author), author, cleaned, order_idx, polygon, None, int(checked), None))
+        known[key] = [cur.lastrowid, 0]
+        return True
+
+    kept = 0
+    for row in rows:
+        machine, person = authors.get(row['id'], ('', ''))
+        if row['text']:
+            kept += keep(machine or 'model:ocr', row['text'], row['polygon'], row['order_idx'])
+        approver = _kind(person or 'human')
+        approved = row['checked'] and approver in AUTHORITATIVE
+        record = row['corrected_text'] or row['text']
+        if record and approver != 'llm' and (record != row['text'] or approved):
+            kept += keep(person or 'human', record, row['polygon'], row['order_idx'], checked=bool(row['checked']))
+    return kept
+
+
 def capture_element(conn, element_id: int) -> int:
     """Every live line under an element that is about to have its lines replaced."""
-    rows = conn.execute('SELECT id FROM lines WHERE element_id = ? AND deleted = 0',
+    el = conn.execute('SELECT page_id FROM elements WHERE id = ?', (element_id,)).fetchone()
+    if el is None:
+        return 0
+    rows = conn.execute('SELECT * FROM lines WHERE element_id = ? AND deleted = 0',
                         (element_id,)).fetchall()
-    return sum(capture_line(conn, row['id']) for row in rows)
+    return _capture_rows(conn, el['page_id'], rows)
 
 
 def capture_page(conn, page_id: int) -> int:
     rows = conn.execute(
-        'SELECT l.id FROM lines l JOIN elements e ON l.element_id = e.id '
+        'SELECT l.* FROM lines l JOIN elements e ON l.element_id = e.id '
         'WHERE e.page_id = ? AND l.deleted = 0', (page_id,)).fetchall()
-    return sum(capture_line(conn, row['id']) for row in rows)
+    return _capture_rows(conn, page_id, rows)
 
 
 def set_aside(conn, page_id: int) -> int:

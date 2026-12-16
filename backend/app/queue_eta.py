@@ -1,6 +1,10 @@
 import json
+import threading
+import time
 from datetime import datetime
 from statistics import median
+
+from app import caches
 
 # How many finished runs a pace is taken from: recent enough to follow a new model or
 # card, enough that one odd run does not decide it.
@@ -77,19 +81,44 @@ def _kind(job, ocr_model: int | None) -> tuple:
     return ('ocr', ocr_model) if job['run_ocr'] else ('no_ocr',)
 
 
+_history_lock = threading.Lock()
+_history_cache: dict[str, tuple[float, list[tuple[tuple, float]]]] = {}
+HISTORY_TTL = 15
+
+
+def _pages_for(conn, job) -> int:
+    try:
+        total = json.loads(job['counters'] or '{}').get('pages_total')
+    except ValueError:
+        total = None
+    if isinstance(total, int) and total > 0:
+        return total
+    return _pages(conn, job['id'])
+
+
 def dataset_history(conn) -> list[tuple[tuple, float]]:
     """Recent finished datasets, newest first, as the kind of run and its seconds per page.
     Read once for a whole queue rather than once for each dataset in it."""
+    key = caches.db_key(conn)
+    if key:
+        with _history_lock:
+            held = _history_cache.get(key)
+            if held is not None and time.time() - held[0] < HISTORY_TTL:
+                return held[1]
     recent = conn.execute(
         "SELECT * FROM jobs WHERE status = 'done' AND started_at IS NOT NULL AND finished_at IS NOT NULL "
         'ORDER BY finished_at DESC LIMIT ?', (LOOKBACK,)).fetchall()
     default = _default_ocr(conn)
     history = []
     for job in recent:
-        paces = _paces([job], lambda row: _pages(conn, row['id']))
+        paces = _paces([job], lambda row: _pages_for(conn, row))
         if paces:
-            ocr_model = _read_by(conn, job['id']) or job['model_ocr_id'] or default
+            ocr_model = (_read_by(conn, job['id']) or job['model_ocr_id'] or default) \
+                if job['task'] == 'text' and job['run_ocr'] else None
             history.append((_kind(job, ocr_model), paces[0]))
+    if key:
+        with _history_lock:
+            _history_cache[key] = (time.time(), history)
     return history
 
 

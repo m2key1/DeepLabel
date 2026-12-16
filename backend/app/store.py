@@ -847,8 +847,6 @@ CREATE INDEX IF NOT EXISTS idx_candidates_line ON candidates(line_id);
 CREATE INDEX IF NOT EXISTS idx_llm_models_connection ON llm_models(connection_id);
 CREATE INDEX IF NOT EXISTS idx_revisions_target ON revisions(target_type, target_id, id);
 CREATE INDEX IF NOT EXISTS idx_revisions_job ON revisions(job_id, id);
--- Per-person activity on the Users page reads the log by author.
-CREATE INDEX IF NOT EXISTS idx_revisions_author ON revisions(author, id);
 -- A profile's year of activity and its recent datasets, read from the index alone.
 CREATE INDEX IF NOT EXISTS idx_revisions_person_days ON revisions(author, id, created_at, job_id, action);
 -- Which datasets are shared with the caller, asked by every non-admin dataset list.
@@ -954,6 +952,14 @@ def _db_signature(conn: sqlite3.Connection, path: Path) -> tuple[int, int, int, 
 def connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=30, check_same_thread=False)
+    try:
+        return _prepare_connection(conn, db_path)
+    except BaseException:
+        conn.close()
+        raise
+
+
+def _prepare_connection(conn: sqlite3.Connection, db_path: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute('PRAGMA foreign_keys=ON')
     resolved = db_path.resolve()
@@ -1266,6 +1272,17 @@ def connect(db_path: Path) -> sqlite3.Connection:
         conn.execute('ALTER TABLE pages ADD COLUMN rights TEXT')
     if 'page_id' not in {row[1] for row in conn.execute('PRAGMA table_info(rights_log)')}:
         conn.execute('ALTER TABLE rights_log ADD COLUMN page_id INTEGER REFERENCES pages(id) ON DELETE CASCADE')
+    conn.execute('DROP INDEX IF EXISTS idx_revisions_author')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_lines_corrected_by '
+                 'ON lines(corrected_by) WHERE corrected_by IS NOT NULL AND deleted = 0')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_pages_rights '
+                 'ON pages(job_id) WHERE rights IS NOT NULL AND deleted = 0')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_rights_log_page '
+                 'ON rights_log(page_id) WHERE page_id IS NOT NULL')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_rights_log_job ON rights_log(job_id)')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_llm_references_job ON llm_references(job_id)')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_llm_read_jobs_job ON llm_read_jobs(job_id)')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_page_assignees_user ON page_assignees(username)')
     if 'grad_accum_steps' not in training_cols:
         conn.execute('ALTER TABLE trainings ADD COLUMN grad_accum_steps INTEGER')
         conn.execute('ALTER TABLE trainings ADD COLUMN lr_scale REAL')
@@ -1538,17 +1555,22 @@ def _index_line_text(conn) -> None:
     """Builds the search index and its triggers where any part is missing, and indexes every
     line the database already holds - once, under the write lock, so two processes opening a
     database from before the index do not both fill it."""
-    present = lambda: conn.execute(
-        f"SELECT COUNT(*) FROM sqlite_master WHERE name IN ({', '.join('?' * len(LINE_SEARCH_PARTS))})",
-        LINE_SEARCH_PARTS).fetchone()[0]
-    if present() == len(LINE_SEARCH_PARTS):
+    parts = lambda: {
+        row[0] for row in conn.execute(
+            f"SELECT name FROM sqlite_master WHERE name IN ({', '.join('?' * len(LINE_SEARCH_PARTS))})",
+            LINE_SEARCH_PARTS)
+    }
+    if len(parts()) == len(LINE_SEARCH_PARTS):
         return
     conn.execute('BEGIN IMMEDIATE')
-    if present() < len(LINE_SEARCH_PARTS):
+    have = parts()
+    if len(have) < len(LINE_SEARCH_PARTS):
+        needs_populate = 'line_search' not in have
         for statement in LINE_SEARCH:
             conn.execute(statement)
-        conn.execute('DELETE FROM line_search')
-        conn.execute(f'INSERT INTO line_search (rowid, folded) {_FOLDED_LINES}')
+        if needs_populate:
+            conn.execute('DELETE FROM line_search')
+            conn.execute(f'INSERT INTO line_search (rowid, folded) {_FOLDED_LINES}')
     conn.commit()
 
 
@@ -1581,6 +1603,12 @@ def forget_unreached(conn) -> None:
     # A send-back was said to the person who had the page (#36).
     conn.execute("DELETE FROM page_reviews WHERE state = 'sent_back' AND NOT EXISTS ("
                  '  SELECT 1 FROM page_assignees a WHERE a.page_id = page_reviews.page_id)')
+    # Drop keyings belonging to people who no longer hold that page.
+    conn.execute(
+        'DELETE FROM keyings WHERE NOT EXISTS ('
+        '  SELECT 1 FROM lines l JOIN elements e ON e.id = l.element_id '
+        '  JOIN page_assignees a ON a.page_id = e.page_id '
+        '  WHERE l.id = keyings.line_id AND a.username = keyings.username)')
 
 
 # The people a dataset belongs to: its creator, its workspace's members and whoever was given
@@ -1931,19 +1959,36 @@ def page_revisions(conn: sqlite3.Connection, page_id: int, job_id: str, after: i
     """Revisions newer than `after` (and, when given, no newer than `upto`) that touch
     this page - its lines, elements, regions or the page row itself. An origin is a
     record of how a row stood, not a change to it, so it is never listed."""
-    upper = 'AND r.id <= ? ' if upto is not None else ''
-    params = [job_id, after] + ([upto] if upto is not None else []) + [page_id] * 4
+    upper = 'AND r.id <= :upto ' if upto is not None else ''
+    params = {'job_id': job_id, 'after': after, 'page_id': page_id}
+    if upto is not None:
+        params['upto'] = upto
+    common = f"+r.job_id = :job_id AND r.id > :after {upper}AND r.action != 'origin'"
     rows = conn.execute(
-        'SELECT r.id AS revision, r.target_type AS kind, r.target_id AS id, r.author, r.action, '
-        'r.client_id AS client '
-        f'FROM revisions r WHERE r.job_id = ? AND r.id > ? {upper}'
-        "AND r.action != 'origin' AND ("
-        "  (r.target_type = 'line' AND r.target_id IN ("
-        '     SELECT l.id FROM lines l JOIN elements e ON l.element_id = e.id WHERE e.page_id = ?))'
-        "  OR (r.target_type = 'element' AND r.target_id IN (SELECT id FROM elements WHERE page_id = ?))"
-        "  OR (r.target_type = 'region' AND r.target_id IN (SELECT id FROM regions WHERE page_id = ?))"
-        "  OR (r.target_type = 'page' AND r.target_id = ?)) "
-        'ORDER BY r.id', params).fetchall()
+        'SELECT revision, kind, id, author, action, client FROM ('
+        '  SELECT r.id AS revision, r.target_type AS kind, r.target_id AS id, r.author, r.action, '
+        '         r.client_id AS client '
+        '  FROM lines l JOIN elements e ON l.element_id = e.id '
+        "  JOIN revisions r ON r.target_type = 'line' AND r.target_id = l.id "
+        f' WHERE e.page_id = :page_id AND {common} '
+        '  UNION ALL '
+        '  SELECT r.id AS revision, r.target_type AS kind, r.target_id AS id, r.author, r.action, '
+        '         r.client_id AS client '
+        '  FROM elements e '
+        "  JOIN revisions r ON r.target_type = 'element' AND r.target_id = e.id "
+        f' WHERE e.page_id = :page_id AND {common} '
+        '  UNION ALL '
+        '  SELECT r.id AS revision, r.target_type AS kind, r.target_id AS id, r.author, r.action, '
+        '         r.client_id AS client '
+        '  FROM regions reg '
+        "  JOIN revisions r ON r.target_type = 'region' AND r.target_id = reg.id "
+        f' WHERE reg.page_id = :page_id AND {common} '
+        '  UNION ALL '
+        '  SELECT r.id AS revision, r.target_type AS kind, r.target_id AS id, r.author, r.action, '
+        '         r.client_id AS client '
+        '  FROM revisions r '
+        f" WHERE r.target_type = 'page' AND r.target_id = :page_id AND {common}"
+        ') ORDER BY revision', params).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -2106,33 +2151,43 @@ def recount_pages(conn: sqlite3.Connection, job_id: str, commit: bool = True) ->
     scoped, so deleting a page stales them all at once - recomputing only
     pages_total would leave the bars reading e.g. 4/2. A duplicate is no work, so it is
     out of every counter too, or a dataset holding one could never reach 100%."""
-    one = lambda sql: conn.execute(sql, (job_id,)).fetchone()['c']
-    pages = f'FROM pages WHERE job_id = ? AND {caches.counted_page()}'
-    els = ('FROM elements e JOIN pages p ON e.page_id = p.id '
-           "WHERE p.job_id = ? AND p.deleted = 0 AND e.deleted = 0 AND e.kind = 'content'")
-    lines = ('FROM lines l JOIN elements e ON l.element_id = e.id JOIN pages p ON e.page_id = p.id '
-             'WHERE p.job_id = ? AND p.deleted = 0 AND e.deleted = 0 AND l.deleted = 0')
-    total = one(f'SELECT COUNT(*) c {pages}')
-    update_counters(
-        conn, job_id, commit,
-        pages_total=total,
-        pages_ingested=one(f"SELECT COUNT(*) c {pages} AND status != 'pending'"),
-        pages_layout_done=one(f"SELECT COUNT(*) c {pages} AND status IN ('layout_done','lines_done','done') "
-                              'AND layout_skipped = 0'),
-        elements_total=one(f'SELECT COUNT(*) c {els}'),
-        elements_lines_done=one(f"SELECT COUNT(*) c {els} AND p.status IN ('lines_done','done')"),
-        lines_total=one(f'SELECT COUNT(*) c {lines}'),
-        lines_ocr_done=one(f'SELECT COUNT(*) c {lines} AND l.text IS NOT NULL'))
+    p = conn.execute(
+        'SELECT COUNT(*) total, '
+        "COALESCE(SUM(CASE WHEN status != 'pending' THEN 1 ELSE 0 END), 0) ingested, "
+        "COALESCE(SUM(CASE WHEN status IN ('layout_done','lines_done','done') AND layout_skipped = 0 "
+        'THEN 1 ELSE 0 END), 0) layout_done, '
+        "COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) done "
+        f'FROM pages WHERE job_id = ? AND {caches.counted_page()}', (job_id,)).fetchone()
+    e = conn.execute(
+        'SELECT COUNT(*) total, '
+        "COALESCE(SUM(CASE WHEN p.status IN ('lines_done','done') THEN 1 ELSE 0 END), 0) lines_done "
+        'FROM elements e JOIN pages p ON e.page_id = p.id '
+        "WHERE p.job_id = ? AND p.deleted = 0 AND e.deleted = 0 AND e.kind = 'content'", (job_id,)).fetchone()
+    l = conn.execute(
+        'SELECT COUNT(*) total, '
+        'COALESCE(SUM(CASE WHEN l.text IS NOT NULL THEN 1 ELSE 0 END), 0) ocr_done '
+        'FROM lines l JOIN elements e ON l.element_id = e.id JOIN pages p ON e.page_id = p.id '
+        'WHERE p.job_id = ? AND p.deleted = 0 AND e.deleted = 0 AND l.deleted = 0', (job_id,)).fetchone()
+    updates = {
+        'pages_total': p['total'],
+        'pages_ingested': p['ingested'],
+        'pages_layout_done': p['layout_done'],
+        'elements_total': e['total'],
+        'elements_lines_done': e['lines_done'],
+        'lines_total': l['total'],
+        'lines_ocr_done': l['ocr_done'],
+    }
     # Map jobs have no elements/lines; a predicted tile reaches status='done'. Tiling
     # jobs also track source maps cut so far (maps_tiled counts done + duplicate).
     task = conn.execute('SELECT task FROM jobs WHERE id = ?', (job_id,)).fetchone()
     if task and task['task'] in ('map_segmentation', 'map_lines'):  # ingest.TILE_TASKS
-        jm = 'FROM job_maps WHERE job_id = ? AND deleted = 0'
-        update_counters(conn, job_id, commit,
-                        pages_predicted=one(f"SELECT COUNT(*) c {pages} AND status = 'done'"),
-                        maps_total=one(f'SELECT COUNT(*) c {jm}'),
-                        maps_tiled=one(f"SELECT COUNT(*) c {jm} AND status != 'pending'"))
-    return total
+        jm = conn.execute(
+            'SELECT COUNT(*) total, '
+            "COALESCE(SUM(CASE WHEN status != 'pending' THEN 1 ELSE 0 END), 0) tiled "
+            'FROM job_maps WHERE job_id = ? AND deleted = 0', (job_id,)).fetchone()
+        updates.update(pages_predicted=p['done'], maps_total=jm['total'], maps_tiled=jm['tiled'])
+    update_counters(conn, job_id, commit, **updates)
+    return p['total']
 
 
 # Stamps started_at as work leaves the queue - into preparing (a training cutting its

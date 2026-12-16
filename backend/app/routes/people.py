@@ -123,9 +123,10 @@ def person_profile(conn, username: str) -> dict:
         held = _profiles.get(key)
         if held is not None and time.time() - held[0] < PROFILE_TTL:
             return held[1]
-        counted = _count_profile(conn, username)
+    counted = _count_profile(conn, username)
+    with _profiles_lock:
         _profiles[key] = (time.time(), counted)
-        return counted
+    return counted
 
 
 @router.get('/api/people/{username}/profile')

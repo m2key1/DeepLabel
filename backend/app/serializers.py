@@ -58,6 +58,22 @@ def element_payload(row, lines: list, revision: int) -> dict:
             'lines': lines, 'revision': revision}
 
 
+def lines_by_element(conn, page_id: int, seen=None) -> dict[int, list[dict]]:
+    """Every live line on a page, grouped by element_id in one batched pass."""
+    rows = conn.execute(
+        'SELECT l.* FROM lines l JOIN elements e ON l.element_id = e.id '
+        'WHERE e.page_id = ? AND e.deleted = 0 AND l.deleted = 0 '
+        'ORDER BY l.element_id, l.order_idx', (page_id,)).fetchall()
+    ids = [r['id'] for r in rows]
+    revisions = store.latest_revisions(conn, 'line', ids)
+    authors = registry.line_readers(conn, ids)
+    grouped: dict[int, list[dict]] = {}
+    for row in rows:
+        line = line_dict(row, revisions[row['id']], authors[row['id']])
+        grouped.setdefault(row['element_id'], []).append(seen(line) if seen else line)
+    return grouped
+
+
 def lines_of_element(conn, element_id: int, seen=None) -> list[dict]:
     """The element's live lines; `seen` is how the person asking sees them (keying.lens)."""
     rows = conn.execute('SELECT * FROM lines WHERE element_id = ? AND deleted = 0 ORDER BY order_idx',

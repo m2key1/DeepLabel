@@ -1,58 +1,120 @@
 import re
 import sqlite3
+import threading
 import time
 
 from app import caches, ingest, page_types, store
 
-# One row per live page with everything the table shows. The counts are correlated
-# subqueries rather than joins: a join would multiply the page row by its lines and need a
-# GROUP BY over the lot, which is what makes this expensive on a large volume.
+# One row per live page with everything the table shows, pre-aggregated by page_id in CTEs
+# so each child table is scanned at most once per dataset instead of via correlated subqueries.
 _ROWS = """
+WITH el_lines AS (
+    SELECT l.element_id,
+           COUNT(*) AS total,
+           SUM(CASE WHEN l.checked = 0 THEN 1 ELSE 0 END) AS unchecked
+      FROM lines l
+      JOIN elements e ON e.id = l.element_id
+      JOIN pages p ON p.id = e.page_id
+     WHERE p.job_id = :job_id AND e.deleted = 0 AND l.deleted = 0
+     GROUP BY l.element_id
+),
+el_stats AS (
+    SELECT e.page_id,
+           COUNT(*) AS elements_total,
+           SUM(CASE WHEN e.checked = 1 OR (COALESCE(el.total, 0) > 0 AND COALESCE(el.unchecked, 0) = 0)
+                    THEN 1 ELSE 0 END) AS elements_checked
+      FROM elements e
+      JOIN pages p ON p.id = e.page_id
+      LEFT JOIN el_lines el ON el.element_id = e.id
+     WHERE p.job_id = :job_id AND e.deleted = 0 AND e.kind = 'content' AND e.class_name != 'Divider'
+     GROUP BY e.page_id
+),
+line_stats AS (
+    SELECT e.page_id,
+           SUM(CASE WHEN e.kind != 'container' THEN 1 ELSE 0 END) AS lines_total,
+           SUM(CASE WHEN e.kind != 'container' AND l.checked = 1 THEN 1 ELSE 0 END) AS lines_reviewed,
+           MIN(l.confidence) AS min_confidence,
+           AVG(l.confidence) AS avg_confidence
+      FROM lines l
+      JOIN elements e ON e.id = l.element_id
+      JOIN pages p ON p.id = e.page_id
+     WHERE p.job_id = :job_id AND e.deleted = 0 AND l.deleted = 0
+     GROUP BY e.page_id
+),
+llm_stats AS (
+    SELECT c.page_id, COUNT(DISTINCT c.llm_model_id) AS llm_models
+      FROM candidates c
+      JOIN pages p ON p.id = c.page_id
+     WHERE p.job_id = :job_id AND c.source = 'llm' AND c.dismissed = 0 AND c.llm_model_id IS NOT NULL
+     GROUP BY c.page_id
+),
+reg_stats AS (
+    SELECT r.page_id,
+           COUNT(*) AS regions_total,
+           SUM(CASE WHEN r.checked = 1 THEN 1 ELSE 0 END) AS regions_checked
+      FROM regions r
+      JOIN pages p ON p.id = r.page_id
+     WHERE p.job_id = :job_id AND r.deleted = 0
+     GROUP BY r.page_id
+),
+assign_stats AS (
+    SELECT a.page_id,
+           MIN(a.username) AS assignee,
+           CASE WHEN COUNT(*) > 1 THEN MAX(a.username) END AS second_assignee,
+           MAX(CASE WHEN a.username = :me THEN 1 ELSE 0 END) AS assigned_to_me,
+           COUNT(*) AS assignee_count,
+           SUM(CASE WHEN a.handed_in_at IS NULL THEN 1 ELSE 0 END) AS open_assignees,
+           SUM(CASE WHEN a.handed_in_at IS NOT NULL THEN 1 ELSE 0 END) AS handed_in_count
+      FROM page_assignees a
+      JOIN pages p ON p.id = a.page_id
+     WHERE p.job_id = :job_id
+     GROUP BY a.page_id
+),
+rev_stats AS (
+    SELECT r.page_id,
+           MAX(CASE WHEN r.state = 'signed_off' THEN 1 ELSE 0 END) AS signed_off,
+           MAX(CASE WHEN r.state = 'sent_back' THEN 1 ELSE 0 END) AS sent_back,
+           MAX(CASE WHEN r.state = 'sent_back' THEN r.note END) AS review_note
+      FROM page_reviews r
+      JOIN pages p ON p.id = r.page_id
+     WHERE p.job_id = :job_id
+     GROUP BY r.page_id
+)
 SELECT p.id, p.idx, p.filename, p.width, p.height, p.status,
        p.layout_checked, p.lines_checked, p.layout_skipped, p.deleted, p.rotation, p.is_test,
        p.note, p.note_by, p.note_at, p.page_type,
-       -- Whether a line of the page anchored a stretch of a document cut onto it.
        (p.reference_document IS NOT NULL AND p.reference_anchors > 0) document_match,
-       (SELECT COUNT(*) FROM elements e
-         WHERE e.page_id = p.id AND e.deleted = 0 AND e.kind = 'content'
-           AND e.class_name != 'Divider') elements_total,
-       (SELECT COUNT(*) FROM elements e
-         WHERE e.page_id = p.id AND e.deleted = 0 AND e.kind = 'content'
-           AND e.class_name != 'Divider'
-           AND (e.checked = 1 OR (
-                (SELECT COUNT(*) FROM lines l WHERE l.element_id = e.id AND l.deleted = 0) > 0
-            AND (SELECT COUNT(*) FROM lines l
-                  WHERE l.element_id = e.id AND l.deleted = 0 AND l.checked = 0) = 0))) elements_checked,
-       (SELECT COUNT(*) FROM lines l JOIN elements e ON l.element_id = e.id
-         WHERE e.page_id = p.id AND e.deleted = 0 AND l.deleted = 0
-           AND e.kind != 'container') lines_total,
-       (SELECT COUNT(*) FROM lines l JOIN elements e ON l.element_id = e.id
-         WHERE e.page_id = p.id AND e.deleted = 0 AND l.deleted = 0
-           AND e.kind != 'container' AND l.checked = 1) lines_reviewed,
-       (SELECT MIN(l.confidence) FROM lines l JOIN elements e ON l.element_id = e.id
-         WHERE e.page_id = p.id AND e.deleted = 0 AND l.deleted = 0
-           AND l.confidence IS NOT NULL) min_confidence,
-       (SELECT AVG(l.confidence) FROM lines l JOIN elements e ON l.element_id = e.id
-         WHERE e.page_id = p.id AND e.deleted = 0 AND l.deleted = 0
-           AND l.confidence IS NOT NULL) avg_confidence,
-       (SELECT COUNT(DISTINCT c.llm_model_id) FROM candidates c
-         WHERE c.page_id = p.id AND c.source = 'llm' AND c.dismissed = 0
-           AND c.llm_model_id IS NOT NULL) llm_models,
-       -- A map dataset annotates regions rather than lines; its table counts those
-       -- instead, and a traced line counts like a polygon.
-       (SELECT COUNT(*) FROM regions r
-         WHERE r.page_id = p.id AND r.deleted = 0) regions_total,
-       (SELECT COUNT(*) FROM regions r
-         WHERE r.page_id = p.id AND r.deleted = 0 AND r.checked = 1) regions_checked,
-       (SELECT MIN(a.username) FROM page_assignees a WHERE a.page_id = p.id) assignee,
-       -- A double-keyed page's other keyer (#37).
-       (SELECT CASE WHEN COUNT(*) > 1 THEN MAX(a.username) END FROM page_assignees a
-         WHERE a.page_id = p.id) second_assignee,
-       EXISTS (SELECT 1 FROM page_assignees a WHERE a.page_id = p.id AND a.username = :me) assigned_to_me,
-       {review} review,
-       (SELECT r.note FROM page_reviews r WHERE r.page_id = p.id AND r.state = 'sent_back') review_note
-FROM pages p WHERE p.job_id = :job_id
-""".replace('{review}', store.REVIEW_STATE.format(page='p.id'))
+       COALESCE(es.elements_total, 0) elements_total,
+       COALESCE(es.elements_checked, 0) elements_checked,
+       COALESCE(ls.lines_total, 0) lines_total,
+       COALESCE(ls.lines_reviewed, 0) lines_reviewed,
+       ls.min_confidence min_confidence,
+       ls.avg_confidence avg_confidence,
+       COALESCE(ll.llm_models, 0) llm_models,
+       COALESCE(rs.regions_total, 0) regions_total,
+       COALESCE(rs.regions_checked, 0) regions_checked,
+       asn.assignee assignee,
+       asn.second_assignee second_assignee,
+       COALESCE(asn.assigned_to_me, 0) assigned_to_me,
+       CASE
+           WHEN COALESCE(rv.signed_off, 0) = 1 THEN 'signed_off'
+           WHEN COALESCE(asn.open_assignees, 0) = 0
+                AND COALESCE(asn.assignee_count, 0) >= CASE WHEN j.double_keying = 1 THEN 2 ELSE 1 END
+                THEN 'handed_in'
+           WHEN COALESCE(rv.sent_back, 0) = 1 THEN 'sent_back'
+           WHEN COALESCE(asn.handed_in_count, 0) > 0 THEN 'partly_handed_in'
+       END review,
+       rv.review_note review_note
+  FROM pages p
+  JOIN jobs j ON j.id = p.job_id
+  LEFT JOIN el_stats es ON es.page_id = p.id
+  LEFT JOIN line_stats ls ON ls.page_id = p.id
+  LEFT JOIN llm_stats ll ON ll.page_id = p.id
+  LEFT JOIN reg_stats rs ON rs.page_id = p.id
+  LEFT JOIN assign_stats asn ON asn.page_id = p.id
+  LEFT JOIN rev_stats rv ON rv.page_id = p.id
+ WHERE p.job_id = :job_id
+"""
 
 # What each chip on the table means, as a condition over the row above. 'all' lists every
 # live page, a duplicate upload among them so it can be seen flagged; every other chip is
@@ -198,6 +260,7 @@ def fetch(conn: sqlite3.Connection, job_id: str, *, task: str, page_filter: str 
     }
 
 
+_counts_lock = threading.Lock()
 _counts: dict[tuple[str, str, str, bool], tuple[float, tuple, dict[str, int]]] = {}
 COUNTS_TTL = 15
 
@@ -217,14 +280,17 @@ def counts(conn: sqlite3.Connection, job_id: str, *, task: str, me: str = '',
     """
     key = (caches.db_key(conn), job_id, me, own_pages_only)
     stamp = caches.change_stamp(conn)
-    held = _counts.get(key)
+    with _counts_lock:
+        held = _counts.get(key)
     if held is not None and time.time() - held[0] < COUNTS_TTL:
         if held[1] != stamp:
             moved = caches.moved_jobs(conn, held[1], stamp)
             if moved is None or job_id in moved:
                 held = None
             else:
-                _counts[key] = held = (held[0], stamp, held[2])
+                held = (held[0], stamp, held[2])
+                with _counts_lock:
+                    _counts[key] = held
         if held is not None:
             return held[2]
     filters = _filters(conn, job_id, task, own_pages_only)
@@ -234,19 +300,20 @@ def counts(conn: sqlite3.Connection, job_id: str, *, task: str, me: str = '',
     seen = f' WHERE {_THEIRS_OR_NOBODYS}' if own_pages_only else ''
     row = conn.execute(f'SELECT {selects} FROM ({_ROWS}){seen}', {'job_id': job_id, 'me': me}).fetchone()
     answer = {name: row[name] or 0 for name in filters}
-    _counts[key] = (time.time(), stamp, answer)
+    with _counts_lock:
+        _counts[key] = (time.time(), stamp, answer)
     return answer
 
 
 def forget_counts(conn: sqlite3.Connection | None = None, job_id: str | None = None) -> None:
     """For a write behind the stamp's back: one dataset's, or every held answer."""
-    if job_id is None:
-        _counts.clear()
-        return
-    # A snapshot of the keys: another request may be adding its own meanwhile.
-    for key in list(_counts):
-        if key[:2] == (caches.db_key(conn), job_id):
-            _counts.pop(key, None)
+    with _counts_lock:
+        if job_id is None:
+            _counts.clear()
+            return
+        for key in list(_counts):
+            if key[:2] == (caches.db_key(conn), job_id):
+                _counts.pop(key, None)
 
 
 def _filters(conn: sqlite3.Connection, job_id: str, task: str, own_pages_only: bool = False) -> dict[str, str]:

@@ -143,6 +143,14 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- Optimized SQLite hot paths and indexing for large production databases: added partial and
+  foreign-key indexes for `lines.corrected_by`, `pages.rights`, `rights_log`, `llm_references`,
+  `llm_read_jobs` and `page_assignees`, dropped redundant `idx_revisions_author`, skipped FTS5
+  table rebuilds when only triggers are missing, closed connections on migration failure, moved
+  profile counting off `_profiles_lock`, cached queue ETA history, rewrote `page_revisions` as
+  `UNION ALL` and `page_rows` with grouped CTEs, batched revisions in corpus search, consolidated
+  `recount_pages` and `page_provenance`, cleaned up orphaned double-keying rows on access removal,
+  and eliminated N+1 queries in page results, candidate capture and evaluation listings (#183).
 - Hardened OCR cropping, format imports/exports, pre-flight, PDFs and routes: OCR now crops lines
   from the full page scan instead of clipping at element boxes and marks zero-line pages done,
   licenced TEI exports round-trip classes and checks, zip uploads enforce the extract limit on

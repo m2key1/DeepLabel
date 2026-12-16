@@ -115,7 +115,8 @@ def page_results(job_id: str, page_id: int, conn=Depends(get_db), user: dict = D
         'SELECT * FROM elements WHERE page_id = ? AND deleted = 0 ORDER BY order_idx', (page_id,)).fetchall()
     element_revisions = store.latest_revisions(conn, 'element', [e['id'] for e in element_rows])
     seen = keying.lens(conn, page_id, user['username'])
-    elements = [serializers.element_payload(e, serializers.lines_of_element(conn, e['id'], seen),
+    lines_map = serializers.lines_by_element(conn, page_id, seen)
+    elements = [serializers.element_payload(e, lines_map.get(e['id'], []),
                                             element_revisions[e['id']])
                 for e in element_rows]
     names = store.job_class_names(conn, job_id)

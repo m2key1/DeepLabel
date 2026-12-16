@@ -9,25 +9,35 @@ from pydantic import BaseModel
 from app import config
 from app import decode as decode_modes
 from app import caches, data_use, eval_lines, eval_metrics, evaluator, preflight, registry, store, trainer
-from app.deps import (WRITERS, can_access_job, current_user, get_db, require_job_access, require_job_manager,
-                      require_page_access, require_role)
+from app.deps import (VISIBLE_JOB_IDS, WRITERS, can_access_job, current_user, get_db, require_job_access,
+                      require_job_manager, require_page_access, require_role)
 
 router = APIRouter(tags=['evaluations'])
 
 
-def _source_label(conn, source: dict, user: dict) -> str:
+def _source_label(conn, source: dict, user: dict, job_names: dict[str, str] | None = None,
+                  accessible_jobs: set[str] | None = None,
+                  training_names: dict[int, str] | None = None) -> str:
     """What an evaluation scored against, named for the card - dataset names a user
     cannot access stay redacted, like everywhere else."""
     if 'snapshot' in source:
-        row = conn.execute('SELECT name FROM trainings WHERE id = ?',
-                           (source['snapshot'],)).fetchone()
+        snap_id = source['snapshot']
+        if training_names is not None:
+            name = training_names.get(snap_id)
+        else:
+            row = conn.execute('SELECT name FROM trainings WHERE id = ?', (snap_id,)).fetchone()
+            name = row['name'] if row else None
         split = source.get('split', 'valid')
-        return f"{split} split of {row['name']}" if row else f'a {split} split'
+        return f'{split} split of {name}' if name else f'a {split} split'
     names = []
     for job_id in source.get('jobs', []):
-        row = conn.execute('SELECT name FROM jobs WHERE id = ?', (job_id,)).fetchone()
-        if row is not None:
-            names.append(row['name'] if can_access_job(conn, job_id, user) else 'another dataset')
+        if job_names is not None and accessible_jobs is not None:
+            if job_id in job_names:
+                names.append(job_names[job_id] if job_id in accessible_jobs else 'another dataset')
+        else:
+            row = conn.execute('SELECT name FROM jobs WHERE id = ?', (job_id,)).fetchone()
+            if row is not None:
+                names.append(row['name'] if can_access_job(conn, job_id, user) else 'another dataset')
     label = ', '.join(names) or 'datasets'
     return f'test pages of {label}' if source.get('test_pages') else label
 
@@ -38,17 +48,45 @@ def list_evaluations(conn=Depends(get_db), user: dict = Depends(current_user)):
     transcription check is not one: it is listed on its dataset."""
     rows = conn.execute(f'SELECT * FROM evaluations WHERE {evaluator.NOT_A_CHECK} '
                         'ORDER BY created_at DESC, id DESC').fetchall()
+    payloads = [evaluator.payload(row) for row in rows]
+    job_ids: set[str] = set()
+    training_ids: set[int] = set()
+    for ev in payloads:
+        src = ev['source']
+        if 'snapshot' in src:
+            training_ids.add(src['snapshot'])
+        job_ids.update(src.get('jobs', []))
+        if ev['breakdown']:
+            job_ids.update(ev['breakdown'].keys())
+    job_names = {
+        r['id']: r['name'] for r in conn.execute(
+            'SELECT id, name FROM jobs WHERE id IN (SELECT value FROM json_each(?))',
+            (json.dumps(sorted(job_ids)),))
+    } if job_ids else {}
+    if user['role'] == 'admin':
+        accessible_jobs = set(job_names)
+    elif job_ids:
+        accessible_jobs = {
+            r[0] for r in conn.execute(
+                f'SELECT id FROM ({VISIBLE_JOB_IDS}) WHERE id IN (SELECT value FROM json_each(:ids))',
+                {'me': user['username'], 'ids': json.dumps(sorted(job_ids))})
+        }
+    else:
+        accessible_jobs = set()
+    training_names = {
+        r['id']: r['name'] for r in conn.execute(
+            'SELECT id, name FROM trainings WHERE id IN (SELECT value FROM json_each(?))',
+            (json.dumps(sorted(training_ids)),))
+    } if training_ids else {}
     evaluations = []
-    for row in rows:
-        ev = evaluator.payload(row)
-        ev['source_label'] = _source_label(conn, ev['source'], user)
+    for ev in payloads:
+        ev['source_label'] = _source_label(conn, ev['source'], user, job_names, accessible_jobs, training_names)
         if ev['breakdown']:
             per_dataset = []
             for job_id, scores in sorted(ev['breakdown'].items()):
-                row_job = conn.execute('SELECT name FROM jobs WHERE id = ?', (job_id,)).fetchone()
-                accessible = row_job is not None and can_access_job(conn, job_id, user)
+                accessible = job_id in job_names and job_id in accessible_jobs
                 per_dataset.append({'job_id': job_id,
-                                    'name': row_job['name'] if accessible else 'another dataset',
+                                    'name': job_names[job_id] if accessible else 'another dataset',
                                     **scores})
             ev['breakdown'] = per_dataset
         evaluations.append(ev)
