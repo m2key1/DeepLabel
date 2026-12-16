@@ -68,9 +68,9 @@ def _row(conn, request_id: str):
     return conn.execute('SELECT * FROM recognition_requests WHERE id = ?', (request_id,)).fetchone()
 
 
-def _place(conn, request_id: str) -> int:
-    return next(i for i, (kind, work_id) in enumerate(jobs.queued_work(conn), 1)
-                if kind == 'recognition' and work_id == request_id)
+def _place(conn, request_id: str) -> int | None:
+    return next((i for i, (kind, work_id) in enumerate(jobs.queued_work(conn), 1)
+                 if kind == 'recognition' and work_id == request_id), None)
 
 
 def _expires(finished: str) -> str:
@@ -81,7 +81,9 @@ def _public(conn, row) -> dict:
     """Where a request stands, as its owner sees it."""
     state = {'id': row['id'], 'status': row['status']}
     if row['status'] == 'queued':
-        state['place'] = _place(conn, row['id'])
+        place = _place(conn, row['id'])
+        if place is not None:
+            state['place'] = place
     state.update(files=row['files'], done=row['files_done'], submitted_at=row['created_at'])
     if row['started_at']:
         state['started_at'] = row['started_at']

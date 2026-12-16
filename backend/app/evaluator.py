@@ -249,7 +249,8 @@ def run_local(conn, eval_id: int):
     set_state(conn, eval_id, status='running')
     proc = _spawn(conn, evaluation)
     set_state(conn, eval_id, pid=proc.pid)
-    if get_evaluation(conn, eval_id)['status'] != 'running':
+    current = get_evaluation(conn, eval_id)
+    if current is None or current['status'] != 'running':
         _stop(proc.pid)
     overrun = _wait_within(proc, ceiling)
     if overrun is not None:

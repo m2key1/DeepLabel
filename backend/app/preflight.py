@@ -127,17 +127,29 @@ class Binned:
     def __init__(self, edges: dict[str, list[float]]):
         self.edges = edges
         self.values: dict[str, list[float]] = {name: [] for name in edges}
-        self.members: dict[str, list[list[dict]]] = {
+        self.counts: dict[str, list[int]] = {
+            name: [0] * (len(e) + 1) for name, e in edges.items()}
+        self.members: dict[str, list[list[tuple[int, int, dict]]]] = {
             name: [[] for _ in range(len(e) + 1)] for name, e in edges.items()}
+        self._seq = 0
         self.pairs = {(a, b): [[0] * (len(edges[b]) + 1) for _ in range(len(edges[a]) + 1)]
                       for a, b in combinations(edges, 2)}
 
     def add(self, where: dict, values: dict[str, float]):
         bins = {}
+        self._seq += 1
+        key = -where['line_id']
         for name, value in values.items():
-            bins[name] = bisect.bisect_right(self.edges[name], value)
+            idx = bisect.bisect_right(self.edges[name], value)
+            bins[name] = idx
             self.values[name].append(value)
-            self.members[name][bins[name]].append(where)
+            self.counts[name][idx] += 1
+            heap = self.members[name][idx]
+            entry = (key, self._seq, where)
+            if len(heap) < LINES_PER_BIN:
+                heapq.heappush(heap, entry)
+            elif key > heap[0][0]:
+                heapq.heapreplace(heap, entry)
         for (a, b), counts in self.pairs.items():
             if a in bins and b in bins:
                 counts[bins[a]][bins[b]] += 1
@@ -149,9 +161,9 @@ class Binned:
         bounds = [0, *self.edges[name], None]
         return {'min': round(min(values), 2), 'median': round(statistics.median(values), 2),
                 'max': round(max(values), 2),
-                'bins': [{'lo': bounds[i], 'hi': bounds[i + 1], 'n': len(lines),
-                          'examples': heapq.nsmallest(LINES_PER_BIN, lines, key=lambda w: w['line_id'])}
-                         for i, lines in enumerate(self.members[name])]}
+                'bins': [{'lo': bounds[i], 'hi': bounds[i + 1], 'n': self.counts[name][i],
+                          'examples': [w for _, _, w in sorted(heap, key=lambda item: -item[0])]}
+                         for i, heap in enumerate(self.members[name])]}
 
     def joint(self) -> dict[str, dict[str, list[list[int]]]]:
         joint: dict[str, dict] = defaultdict(dict)
@@ -431,7 +443,8 @@ def _flag(count: int, code: str, level: str, message: str) -> list[dict]:
 
 
 def _layout_classes(conn, request: dict, tally: Tally) -> tuple[list, list]:
-    job_ids = list(dict.fromkeys([*request['dataset_job_ids'], *(request.get('test_job_ids') or [])]))
+    job_ids = list(dict.fromkeys([*request['dataset_job_ids'], *(request.get('valid_job_ids') or []),
+                                  *(request.get('test_job_ids') or [])]))
     categories, remap = layout_templates.training_classes(conn, job_ids)
     names = {c['id']: c['name'] for c in categories}
     counts: dict[str, dict] = defaultdict(lambda: dict.fromkeys(SPLITS, 0))
@@ -520,7 +533,7 @@ def _settings(conn, request: dict, train_samples: int) -> dict:
     # A trainer that repeats a smaller training split says how much an epoch holds at least.
     minimum = (declared.get('resources') or {}).get('min_epoch_items') or 0
     per_epoch = max(train_samples, minimum) if train_samples else 0
-    steps = math.ceil(per_epoch / (batch * devices * (scaling['grad_accum_steps'] or 1)))
+    steps = math.ceil(per_epoch / (scaling['effective_batch'] or (batch * devices)))
     base = registry.get_model(conn, request['base_model_id']) if request.get('base_model_id') else None
     if request.get('split_strategy') == 'holdout':
         validation = f"holdout on {plural(len(request.get('valid_job_ids') or []), 'dataset')}"

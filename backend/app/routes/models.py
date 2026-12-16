@@ -192,7 +192,9 @@ def model_usage(model_id: int, conn=Depends(get_db)):
     row = registry.get_model(conn, model_id)
     if row is None:
         raise HTTPException(404)
-    column = registry.JOB_MODEL_COLUMNS[row['task']]
+    column = registry.JOB_MODEL_COLUMNS.get(row['task'])
+    if column is None:
+        return {'datasets': 0, 'pinned': 0, 'by_default': 0}
     pinned = conn.execute(f"SELECT COUNT(*) FROM jobs WHERE task = 'text' AND {column} = ?",
                           (model_id,)).fetchone()[0]
     following = conn.execute(f"SELECT COUNT(*) FROM jobs WHERE task = 'text' AND {column} IS NULL").fetchone()[0] \

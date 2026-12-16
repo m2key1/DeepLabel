@@ -1,6 +1,7 @@
 """The knobs a training run may tune. A model backend declares them for its trainer (6.2):
 a third-party trainer has knobs DeepLabel cannot know, so the backend names them, with the
 defaults an untuned run there uses."""
+import math
 from dataclasses import dataclass
 
 
@@ -85,6 +86,8 @@ def validate(values: dict, knobs: tuple[Tunable, ...]) -> dict:
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise TunableError(f'{key} must be a number')
+        if not math.isfinite(value):
+            raise TunableError(f'{key} must be a finite number')
         if knob.kind == 'int':
             if value != int(value):
                 raise TunableError(f'{key} must be a whole number')

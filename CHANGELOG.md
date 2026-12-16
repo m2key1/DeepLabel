@@ -143,6 +143,15 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- Hardened OCR cropping, format imports/exports, pre-flight, PDFs and routes: OCR now crops lines
+  from the full page scan instead of clipping at element boxes and marks zero-line pages done,
+  licenced TEI exports round-trip classes and checks, zip uploads enforce the extract limit on
+  actual inflated bytes and clean up partial files on error, exports disambiguate duplicate scan
+  names and stream map masksets via temp files, holdout layout pre-flight includes validation
+  datasets and respects manual accumulation, `tunables` rejects NaN/Inf, corpus scores normalize
+  Unicode to NFC, poppler calls time out and tolerate malformed rows, and duplicate merge IDs,
+  non-text model usage, missing queue rows, failed `.part` downloads, deleted evaluations and
+  failed tile swaps are handled cleanly (#182).
 - Fine-tuning a token-decoder OCR model (or a fine-tune of one) now resolves its default epoch
   count from the backend's `default_epochs_by_decoder` across the training form, pre-flight,
   run page and queue estimate instead of showing the 60-epoch fallback (#177).

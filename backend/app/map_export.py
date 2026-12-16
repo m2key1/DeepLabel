@@ -177,18 +177,25 @@ def _class_map_doc(classes: list) -> dict:
     return {'classes': classes, 'class_map': _class_map(_names(classes))}
 
 
-def to_zip(tiles: list, classes: list, stroke: int = 3) -> bytes:
+def write_zip(tiles: list, out, classes: list, stroke: int = 3) -> None:
     rank, names = _rank(classes), _names(classes)
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
         for tile in tiles:
             stem = _stem(tile)
-            png = io.BytesIO()
-            rasterize(tile['polygons'], tile['width'], tile['height'], rank, stroke).save(png, format='PNG')
-            zf.writestr(f'annotations/{stem}.png', png.getvalue())
+            info = zipfile.ZipInfo(f'annotations/{stem}.png')
+            info.compress_type = zipfile.ZIP_STORED
+            mask = rasterize(tile['polygons'], tile['width'], tile['height'], rank, stroke)
+            with zf.open(info, 'w') as fh:
+                mask.save(fh, format='PNG')
+            del mask
             zf.writestr(f'annotations/{stem}.json',
                         json.dumps(sidecar(tile, names, stroke), ensure_ascii=False, indent=2))
         zf.writestr('class_map.json', json.dumps(_class_map_doc(classes), ensure_ascii=False, indent=2))
+
+
+def to_zip(tiles: list, classes: list, stroke: int = 3) -> bytes:
+    buf = io.BytesIO()
+    write_zip(tiles, buf, classes, stroke)
     return buf.getvalue()
 
 
@@ -343,21 +350,27 @@ def fused_sidecar(entry: dict, names: dict, stroke: int = 3) -> dict:
     return doc
 
 
-def fused_to_zip(entries: list, classes: list, stroke: int = 3) -> bytes:
+def fused_write_zip(entries: list, out, classes: list, stroke: int = 3) -> None:
     rank, names = _rank(classes), _names(classes)
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
         for entry in entries:
             stem = entry['export_stem']
             mask = rasterize_fused(entry, rank, stroke)
+            info = zipfile.ZipInfo(f'maps/{stem}.png')
+            info.compress_type = zipfile.ZIP_STORED
             # Streamed into the archive rather than through a BytesIO: a full map mask can
             # be a few hundred MB uncompressed, and one copy of that is enough.
-            with zf.open(f'maps/{stem}.png', 'w') as fh:
+            with zf.open(info, 'w') as fh:
                 mask.save(fh, format='PNG')
             del mask
             zf.writestr(f'maps/{stem}.json',
                         json.dumps(fused_sidecar(entry, names, stroke), ensure_ascii=False, indent=2))
         zf.writestr('class_map.json', json.dumps(_class_map_doc(classes), ensure_ascii=False, indent=2))
+
+
+def fused_to_zip(entries: list, classes: list, stroke: int = 3) -> bytes:
+    buf = io.BytesIO()
+    fused_write_zip(entries, buf, classes, stroke)
     return buf.getvalue()
 
 

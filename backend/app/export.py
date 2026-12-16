@@ -1,5 +1,6 @@
 import json
 import zipfile
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from app import formats, iiif, layout_shapes, metadata, page_types, rights
@@ -24,11 +25,25 @@ def collect_job(conn, job_id: str, checked_only: bool = False) -> dict:
     job = conn.execute('SELECT id, name, owner, created_at, layout_shape, iiif_source, metadata, rights, '
                        'transcription_licence FROM jobs WHERE id = ?', (job_id,)).fetchone()
     outlines = job is not None and layout_shapes.outlines(job['layout_shape'])
+    page_rows = conn.execute(
+        f'SELECT * FROM pages WHERE job_id = ? AND {counted_page()} ORDER BY idx', (job_id,)).fetchall()
+    elements_by_page: dict[int, list] = defaultdict(list)
+    for element in conn.execute(
+            f'SELECT e.* FROM elements e JOIN pages p ON p.id = e.page_id '
+            f'WHERE p.job_id = ? AND {counted_page("p")} AND e.deleted = 0 '
+            'ORDER BY e.page_id, e.order_idx', (job_id,)):
+        elements_by_page[element['page_id']].append(element)
+    lines_by_element: dict[int, list] = defaultdict(list)
+    checked_clause = ' AND l.checked = 1' if checked_only else ''
+    for line in conn.execute(
+            f'SELECT l.* FROM lines l JOIN elements e ON e.id = l.element_id '
+            f'JOIN pages p ON p.id = e.page_id '
+            f'WHERE p.job_id = ? AND {counted_page("p")} AND e.deleted = 0 AND l.deleted = 0'
+            f'{checked_clause} ORDER BY l.element_id, l.order_idx', (job_id,)):
+        lines_by_element[line['element_id']].append(line)
     pages = []
-    for page in conn.execute(
-            f'SELECT * FROM pages WHERE job_id = ? AND {counted_page()} '
-            'ORDER BY idx', (job_id,)):
-        entry = page_entry(conn, page, outlines, checked_only)
+    for page in page_rows:
+        entry = _build_page_entry(page, elements_by_page.get(page['id'], ()), lines_by_element, outlines)
         if checked_only and not any(element['lines'] for element in entry['elements']):
             continue
         pages.append(entry)
@@ -43,19 +58,15 @@ def collect_job(conn, job_id: str, checked_only: bool = False) -> dict:
     return {'job': described, 'pages': pages}
 
 
-def page_entry(conn, page, outlines: bool, checked_only: bool = False) -> dict:
-    """One page of an export, its elements and lines in reading order."""
+def _build_page_entry(page, page_elements, lines_by_element: dict[int, list], outlines: bool) -> dict:
     elements = []
-    for element in conn.execute(
-            'SELECT * FROM elements WHERE page_id = ? AND deleted = 0 ORDER BY order_idx', (page['id'],)):
+    for element in page_elements:
         lines = [
             {'id': l['id'], 'order_idx': l['order_idx'],
              'polygon': _rounded(json.loads(l['polygon'])),
              'text': l['text'], 'corrected_text': l['corrected_text'],
              'confidence': l['confidence'], 'checked': bool(l['checked'])}
-            for l in conn.execute(
-                'SELECT * FROM lines WHERE element_id = ? AND deleted = 0 ORDER BY order_idx', (element['id'],))
-            if not checked_only or l['checked']
+            for l in lines_by_element.get(element['id'], ())
         ]
         elements.append({'order_idx': element['order_idx'], 'class_name': element['class_name'],
                          'bbox': [round(v, PLACES) for v in json.loads(element['bbox'])],
@@ -79,6 +90,20 @@ def page_entry(conn, page, outlines: bool, checked_only: bool = False) -> dict:
             'elements': elements,
             **({'iiif': {k: v for k, v in json.loads(page['iiif']).items() if k != 'image'}}
                if page['iiif'] else {})}
+
+
+def page_entry(conn, page, outlines: bool, checked_only: bool = False) -> dict:
+    """One page of an export, its elements and lines in reading order."""
+    page_elements = conn.execute(
+        'SELECT * FROM elements WHERE page_id = ? AND deleted = 0 ORDER BY order_idx', (page['id'],)).fetchall()
+    lines_by_element: dict[int, list] = defaultdict(list)
+    checked_clause = ' AND l.checked = 1' if checked_only else ''
+    for line in conn.execute(
+            f'SELECT l.* FROM lines l JOIN elements e ON e.id = l.element_id '
+            f'WHERE e.page_id = ? AND e.deleted = 0 AND l.deleted = 0{checked_clause} '
+            'ORDER BY l.element_id, l.order_idx', (page['id'],)):
+        lines_by_element[line['element_id']].append(line)
+    return _build_page_entry(page, page_elements, lines_by_element, outlines)
 
 
 def page_markdown(page: dict) -> str:
@@ -105,6 +130,24 @@ def to_text(data: dict) -> str:
     return '\n\n'.join(parts)
 
 
+def _archive_filenames(pages: list[dict]) -> dict[int, str]:
+    """Each page's filename under images/ in an archive: its own when unique, or prefixed
+    with its page stem when two pages share a filename so neither overwrites the other."""
+    counts = Counter(page['filename'] for page in pages)
+    taken: set[str] = set()
+    names: dict[int, str] = {}
+    for page in pages:
+        name = page['filename']
+        if counts[name] > 1 or name in taken:
+            candidate = f'{page_stem(page)}_{name}'
+            while candidate in taken:
+                candidate = f'{page_stem(page)}_{page["id"]}_{name}'
+            name = candidate
+        taken.add(name)
+        names[page['id']] = name
+    return names
+
+
 def write_archive(conn, data: dict, files: dict[str, str], out, scans: bool = True) -> None:
     """A zip of these text files and every page's scan under images/, written to `out` (a
     path or a file object) so a volume's worth of scans never has to fit in memory. The
@@ -113,12 +156,13 @@ def write_archive(conn, data: dict, files: dict[str, str], out, scans: bool = Tr
     files = {**files, 'RIGHTS.txt': rights.notice(data['job'], data['pages'])}
     if source:
         files = {**files, 'SOURCE.txt': source_note(source)}
+    names = _archive_filenames(data['pages'])
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as zf:
         for name, text in files.items():
             zf.writestr(name, text)
         written = set()
         for page in data['pages'] if scans else []:
-            name = f"images/{page['filename']}"
+            name = f"images/{names[page['id']]}"
             if name in written:
                 continue
             row = conn.execute('SELECT source_file FROM pages WHERE id = ?', (page['id'],)).fetchone()
@@ -148,8 +192,11 @@ def page_stem(page: dict) -> str:
 def deeplabel_files(data: dict) -> dict[str, str]:
     """DeepLabel's own archive: the whole dataset as job.json, which an import elsewhere
     reads back with every class, correction and check, and each page as JSON and Markdown."""
-    files = {'job.json': json.dumps(data, ensure_ascii=False, indent=2)}
-    for page in data['pages']:
+    names = _archive_filenames(data['pages'])
+    archive_pages = [{**page, 'filename': names[page['id']]} for page in data['pages']]
+    payload = {**data, 'pages': archive_pages}
+    files = {'job.json': json.dumps(payload, ensure_ascii=False, indent=2)}
+    for page in archive_pages:
         files[f'pages/{page_stem(page)}.json'] = json.dumps(page, ensure_ascii=False, indent=2)
         files[f'pages/{page_stem(page)}.md'] = page_markdown(page)
     return files
@@ -166,12 +213,15 @@ def _file_stems(data: dict) -> dict[int, str]:
 def standard_files(data: dict, fmt: str) -> dict[str, str]:
     """The dataset in a standard format: PAGE XML, ALTO or hOCR as a file per page, TEI as
     one document. The scans go beside them in the archive."""
+    names = _archive_filenames(data['pages'])
+    sized = [{**page, 'filename': names[page['id']]} for page in data['pages']
+             if page.get('width') and page.get('height')]
     if fmt == 'tei':
-        return {'tei.xml': formats.tei(data)}
+        return {'tei.xml': formats.tei({**data, 'pages': sized})}
     stems = _file_stems(data)
     title = data['job'].get('name', '')
     source = data['job'].get('iiif_source')
     described = data['job'].get('metadata', [])
     render = {'page': (lambda page: formats.page_xml(page, source, described), 'xml'), 'alto': (formats.alto, 'xml'),
               'hocr': (lambda page: formats.hocr(page, title), 'hocr')}[fmt]
-    return {f'{fmt}/{stems[page["id"]]}.{render[1]}': render[0](page) for page in data['pages']}
+    return {f'{fmt}/{stems[page["id"]]}.{render[1]}': render[0](page) for page in sized}

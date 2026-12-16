@@ -356,19 +356,20 @@ class LineMerge(BaseModel):
 def merge_lines(body: LineMerge, conn=Depends(get_db), user: str = Depends(get_user),
                 auth: dict = Depends(current_user)):
     """Merge adjacent lines into one."""
-    for lid in body.ids:
+    ids = list(dict.fromkeys(body.ids))
+    for lid in ids:
         require_line_access(conn, lid, auth)
         keying.refuse(conn, 'line', lid, auth)
-    if len(body.ids) < 2:
+    if len(ids) < 2:
         raise HTTPException(400, 'merge needs at least two lines')
     rows = [conn.execute('SELECT * FROM lines WHERE id = ? AND deleted = 0', (i,)).fetchone()
-            for i in body.ids]
+            for i in ids]
     if any(r is None for r in rows):
         raise HTTPException(404)
     if len({r['element_id'] for r in rows}) != 1:
         raise HTTPException(400, 'lines must share an element')
     store.write_lock(conn)
-    for lid in body.ids:
+    for lid in ids:
         require_unchanged(conn, 'line', lid, (body.revisions or {}).get(lid),
                           lambda lid=lid: serializers.get_line(conn, lid))
     for row in rows:

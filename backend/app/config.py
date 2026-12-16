@@ -70,6 +70,7 @@ PDF_EXTENSIONS = {'.pdf'}
 INGEST_EXTENSIONS = IMAGE_EXTENSIONS | PDF_EXTENSIONS
 
 PDF_RENDER_DPI = _number('PDF_RENDER_DPI', 400, int)
+PDF_COMMAND_TIMEOUT = _number('PDF_COMMAND_TIMEOUT', 120, float)
 # Upload guards against a runaway file; 0 switches one off. See .env.backend.example.
 MAX_ZIP_EXTRACT_GB = _number('MAX_ZIP_EXTRACT_GB', 50, float)
 MAX_IMAGE_PIXELS = _number('MAX_IMAGE_PIXELS', 1_000_000_000, int)

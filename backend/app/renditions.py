@@ -58,30 +58,44 @@ def write_tiles(img: Image.Image, rend_dir: Path, page_id: int) -> None:
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir(parents=True)
 
-    top = max_level(width, height)
-    level_img = img
-    for level in range(top, -1, -1):
-        scale = 2 ** (top - level)
-        size = (max(1, math.ceil(width / scale)), max(1, math.ceil(height / scale)))
-        # Resampled from the original every time rather than from the level above, so a
-        # deep pyramid does not accumulate the blur of twelve successive halvings.
-        if level_img.size != size:
-            level_img = img.resize(size, Image.LANCZOS)
-        level_dir = staging / str(level)
-        level_dir.mkdir()
-        for col in range((size[0] + TILE_SIZE - 1) // TILE_SIZE):
-            for row in range((size[1] + TILE_SIZE - 1) // TILE_SIZE):
-                box = (
-                    max(0, col * TILE_SIZE - TILE_OVERLAP),
-                    max(0, row * TILE_SIZE - TILE_OVERLAP),
-                    min(size[0], (col + 1) * TILE_SIZE + TILE_OVERLAP),
-                    min(size[1], (row + 1) * TILE_SIZE + TILE_OVERLAP),
-                )
-                level_img.crop(box).save(level_dir / f'{col}_{row}.jpg', quality=TILE_QUALITY)
+    try:
+        top = max_level(width, height)
+        level_img = img
+        for level in range(top, -1, -1):
+            scale = 2 ** (top - level)
+            size = (max(1, math.ceil(width / scale)), max(1, math.ceil(height / scale)))
+            # Resampled from the original every time rather than from the level above, so a
+            # deep pyramid does not accumulate the blur of twelve successive halvings.
+            if level_img.size != size:
+                level_img = img.resize(size, Image.LANCZOS, reducing_gap=3.0)
+            level_dir = staging / str(level)
+            level_dir.mkdir()
+            for col in range((size[0] + TILE_SIZE - 1) // TILE_SIZE):
+                for row in range((size[1] + TILE_SIZE - 1) // TILE_SIZE):
+                    box = (
+                        max(0, col * TILE_SIZE - TILE_OVERLAP),
+                        max(0, row * TILE_SIZE - TILE_OVERLAP),
+                        min(size[0], (col + 1) * TILE_SIZE + TILE_OVERLAP),
+                        min(size[1], (row + 1) * TILE_SIZE + TILE_OVERLAP),
+                    )
+                    level_img.crop(box).save(level_dir / f'{col}_{row}.jpg', quality=TILE_QUALITY)
 
-    (staging / 'image.dzi').write_text(descriptor(width, height))
-    shutil.rmtree(final, ignore_errors=True)
-    staging.rename(final)
+        (staging / 'image.dzi').write_text(descriptor(width, height))
+        backup = final.with_name(final.name + '.old')
+        shutil.rmtree(backup, ignore_errors=True)
+        had_final = final.exists()
+        if had_final:
+            final.rename(backup)
+        try:
+            staging.rename(final)
+        except BaseException:
+            if had_final and backup.exists() and not final.exists():
+                backup.rename(final)
+            raise
+        shutil.rmtree(backup, ignore_errors=True)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
 
 
 def write(img: Image.Image, rend_dir: Path, page_id: int) -> None:

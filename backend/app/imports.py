@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from xml.etree import ElementTree
 
-from app import ingest, metadata, page_types, rights, store
+from app import config, ingest, metadata, page_types, rights, store
 
 
 class ImportError_(Exception):
@@ -108,7 +108,9 @@ def _structure(name: str) -> dict | None:
 def _in_reading_order(regions: list[dict]) -> list[dict]:
     """Our own export nests a container's boxes inside it, so its file order is not the
     reading order; each box carries its place, which puts them back."""
-    return sorted(regions, key=lambda region: region.pop('order'))
+    indexed = [(region.pop('order', i), i, region) for i, region in enumerate(regions)]
+    indexed.sort(key=lambda item: (item[0], item[1]))
+    return [region for _, _, region in indexed]
 
 
 def _order_from_id(value: str | None) -> int:
@@ -363,8 +365,12 @@ def parse_tei(data: bytes) -> list[dict]:
             elif current is not None:
                 buffer.append((el.text or '') + (el.tail or ''))
         close()
-    ours = 'Exported from DeepLabel' in ''.join(t for el in root.iter() if _local(el.tag) == 'publicationStmt'
-                                               for t in el.itertext())
+    ours = any(
+        'Exported from DeepLabel' in ''.join(el.itertext())
+        or any(_local(child.tag) == 'distributor' and (child.text or '').strip() == 'DeepLabel'
+               for child in el.iter())
+        for el in root.iter() if _local(el.tag) == 'publicationStmt'
+    )
     pages = []
     for surface in (el for el in root.iter() if _local(el.tag) == 'surface'):
         graphic = next((el for el in surface if _local(el.tag) == 'graphic'), None)
@@ -458,11 +464,14 @@ def ingest_pages(conn, job_id: str, pages: list[dict], author: str, reviewed: bo
     counts = {'pages': 0, 'lines': 0}
     page_rows = conn.execute(
         'SELECT id, filename FROM pages WHERE job_id = ? ORDER BY idx', (job_id,)).fetchall()
-    by_name = {row['filename']: row['id'] for row in page_rows}
+    by_name: dict[str, list[int]] = {}
+    for row in page_rows:
+        by_name.setdefault(row['filename'], []).append(row['id'])
     for parsed in pages:
-        page_id = by_name.get(parsed['image_name'])
-        if page_id is None:
+        ids = by_name.get(parsed['image_name'])
+        if not ids:
             continue
+        page_id = ids.pop(0)
         counts['pages'] += 1
         conn.execute('UPDATE pages SET width = ?, height = ?, layout_checked = ?, lines_checked = ?, '
                      'page_type = ?, metadata = ? WHERE id = ?',
@@ -547,7 +556,7 @@ def _parse_export_xml(xml_name: str, content: bytes) -> list[dict]:
             return [{**parse_page_xml(content), 'format': 'page-xml'}]
         if '<alto' in head or 'alto' in head[:200].lower():
             return [{**parse_alto(content), 'format': 'alto'}]
-        if 'ocr_page' in content.decode('utf-8', errors='replace'):
+        if b'ocr_page' in content:
             return [{**parse_hocr(content), 'format': 'hocr'}]
         if '<TEI' in head:
             return [{**page, 'format': 'tei'} for page in parse_tei(content)]
@@ -617,10 +626,10 @@ def _page_rights(held) -> dict | None:
 def _exported_job(fileobj) -> dict:
     """A DeepLabel export's job object from its job.json; anything unreadable gives an empty one."""
     try:
-        archive = zipfile.ZipFile(fileobj)
-        manifests = sorted((n for n in archive.namelist() if PurePosixPath(n).name == 'job.json'),
-                           key=lambda n: n.count('/'))
-        exported = json.loads(read_within_limit(archive, manifests[0])) if manifests else {}
+        with zipfile.ZipFile(fileobj) as archive:
+            manifests = sorted((n for n in archive.namelist() if PurePosixPath(n).name == 'job.json'),
+                               key=lambda n: n.count('/'))
+            exported = json.loads(read_within_limit(archive, manifests[0])) if manifests else {}
     except (zipfile.BadZipFile, ValueError, ImportError_):
         exported = {}
     finally:
@@ -681,30 +690,31 @@ def read_export_zip(fileobj) -> list[dict]:
         archive = zipfile.ZipFile(fileobj)
     except zipfile.BadZipFile:
         raise ImportError_('this is not a readable zip archive')
-    ingest.require_zip_within_limit(archive)
-    members = [n for n in archive.namelist() if not n.endswith('/') and not ingest.is_system_entry(n)]
-    manifests = sorted((n for n in members if PurePosixPath(n).name == 'job.json'), key=lambda n: n.count('/'))
-    if manifests:
-        return _deeplabel_pages(archive, members, manifests[0])
-    xml_names = [n for n in members
-                 if PurePosixPath(n).suffix.lower() in ANNOTATION_SUFFIXES and not n.endswith('mets.xml')
-                 and not Path(n).name.startswith(('metadata', 'METS'))]
-    by_name, by_stem = {}, {}
-    for member in members:
-        path = PurePosixPath(member)
-        if path.suffix.lower() in IMAGE_SUFFIXES:
-            by_name.setdefault(path.name, []).append(member)
-            by_stem.setdefault(path.stem, []).append(member)
-    pages = []
-    for xml_name in sorted(xml_names):
-        for parsed in _parse_export_xml(xml_name, read_within_limit(archive, xml_name)):
-            image_member = _nearest(by_name.get(PurePosixPath(parsed['image']).name)
-                                    or by_stem.get(PurePosixPath(xml_name).stem, []), xml_name)
-            # A blank leaf has an image and no regions; it is still a page of the export.
-            if image_member is None:
-                continue
-            parsed['image_member'] = image_member
-            pages.append(parsed)
+    with archive:
+        ingest.require_zip_within_limit(archive)
+        members = [n for n in archive.namelist() if not n.endswith('/') and not ingest.is_system_entry(n)]
+        manifests = sorted((n for n in members if PurePosixPath(n).name == 'job.json'), key=lambda n: n.count('/'))
+        if manifests:
+            return _deeplabel_pages(archive, members, manifests[0])
+        xml_names = [n for n in members
+                     if PurePosixPath(n).suffix.lower() in ANNOTATION_SUFFIXES and not n.endswith('mets.xml')
+                     and not Path(n).name.startswith(('metadata', 'METS'))]
+        by_name, by_stem = {}, {}
+        for member in members:
+            path = PurePosixPath(member)
+            if path.suffix.lower() in IMAGE_SUFFIXES:
+                by_name.setdefault(path.name, []).append(member)
+                by_stem.setdefault(path.stem, []).append(member)
+        pages = []
+        for xml_name in sorted(xml_names):
+            for parsed in _parse_export_xml(xml_name, read_within_limit(archive, xml_name)):
+                image_member = _nearest(by_name.get(PurePosixPath(parsed['image']).name)
+                                        or by_stem.get(PurePosixPath(xml_name).stem, []), xml_name)
+                # A blank leaf has an image and no regions; it is still a page of the export.
+                if image_member is None:
+                    continue
+                parsed['image_member'] = image_member
+                pages.append(parsed)
     if not pages and by_name and not xml_names:
         raise ScansOnly('this zip holds scans and nothing describing them - upload it as pages instead')
     if not pages:
@@ -718,12 +728,21 @@ def read_export_zip(fileobj) -> list[dict]:
 def extract_images(fileobj, pages: list[dict], uploads_dir: Path) -> list[tuple[str, str]]:
     """Stream each page's image out of the export zip into the job's uploads dir;
     returns (image_name, saved path) pairs in page order."""
-    entries = []
-    with zipfile.ZipFile(fileobj) as archive:
-        for idx, parsed in enumerate(pages):
-            dest = uploads_dir / f'{idx:05d}_{parsed["image_name"]}'
-            with archive.open(parsed['image_member']) as src, open(dest, 'wb') as out:
-                shutil.copyfileobj(src, out, length=1 << 20)
-            ingest.require_pixels_within_limit(dest, parsed['image_name'])
-            entries.append((parsed['image_name'], str(dest)))
+    entries, written = [], []
+    limit = config.MAX_ZIP_EXTRACT_GB * 1e9
+    written_total = 0
+    try:
+        with zipfile.ZipFile(fileobj) as archive:
+            for idx, parsed in enumerate(pages):
+                ingest.require_short_name(parsed['image_name'])
+                dest = uploads_dir / f'{idx:05d}_{parsed["image_name"]}'
+                written.append(dest)
+                with archive.open(parsed['image_member']) as src:
+                    written_total = ingest.copy_within_limit(src, dest, limit, written_total)
+                ingest.require_pixels_within_limit(dest, parsed['image_name'])
+                entries.append((parsed['image_name'], str(dest)))
+    except BaseException:
+        for path in written:
+            path.unlink(missing_ok=True)
+        raise
     return entries

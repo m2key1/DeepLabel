@@ -1,4 +1,5 @@
 import json
+import unicodedata
 
 from app.align import edit_distance
 
@@ -7,6 +8,8 @@ def corpus_scores(references: list[str], hypotheses: list[str]) -> tuple[float, 
     """Corpus-level CER and WER: summed edit distances over summed reference lengths."""
     char_dist = char_len = word_dist = word_len = 0
     for ref, hyp in zip(references, hypotheses):
+        ref = unicodedata.normalize('NFC', ref)
+        hyp = unicodedata.normalize('NFC', hyp)
         char_dist += edit_distance(list(ref), list(hyp))
         char_len += len(ref)
         word_dist += edit_distance(ref.split(), hyp.split())

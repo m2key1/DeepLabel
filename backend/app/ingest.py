@@ -37,6 +37,19 @@ def readable_size(n_bytes: float) -> str:
     return f'{n_bytes / 1e3:.1f} KB'
 
 
+def copy_within_limit(src, dest: Path, limit: float, written_total: int) -> int:
+    """Stream one zip member to `dest`, enforcing `limit` on actual inflated bytes."""
+    with open(dest, 'wb') as out:
+        while chunk := src.read(1 << 20):
+            written_total += len(chunk)
+            if limit and written_total > limit:
+                raise UploadTooLarge(
+                    f'the zip unpacks to over this server\'s limit of '
+                    f'{readable_size(limit)} (MAX_ZIP_EXTRACT_GB)')
+            out.write(chunk)
+    return written_total
+
+
 def require_zip_within_limit(archive) -> None:
     """Refuses an archive by the sizes its own index declares, before a byte is written;
     zipfile never inflates a member past its declared size, so the sum is a hard bound."""
@@ -218,27 +231,35 @@ def _expand_zip(job_id: str, archive_path: Path, prefix: str, extensions) -> lis
     """The scans and PDF pages inside a zip of scans, in name order, saved next to it.
     Anything else in it - a stray document, the system's own files - is passed over."""
     uploads = archive_path.parent
-    entries = []
-    with zipfile.ZipFile(archive_path) as archive:
-        require_zip_within_limit(archive)
-        members = sorted((m for m in archive.namelist()
-                          if not m.endswith('/') and not is_system_entry(m)
-                          and Path(m).suffix.lower() in extensions),
-                         key=lambda m: natural_key(Path(m).name))
-        for j, member in enumerate(members):
-            filename = Path(member).name
-            require_short_name(filename)
-            dest = uploads / f'{prefix}_{j:04d}_{filename}'
-            with archive.open(member) as src, open(dest, 'wb') as out:
-                shutil.copyfileobj(src, out, length=1 << 20)
-            if is_pdf(filename):
-                try:
-                    entries.extend(expand_pdf(job_id, dest, filename, f'{prefix}_{j:04d}'))
-                except pdf.PdfError as e:
-                    raise IngestError(f'{filename}: {e}')
-            else:
-                require_pixels_within_limit(dest, filename)
-                entries.append((filename, str(dest)))
+    entries, written = [], []
+    limit = config.MAX_ZIP_EXTRACT_GB * 1e9
+    written_total = 0
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            require_zip_within_limit(archive)
+            members = sorted((m for m in archive.namelist()
+                              if not m.endswith('/') and not is_system_entry(m)
+                              and Path(m).suffix.lower() in extensions),
+                             key=lambda m: natural_key(Path(m).name))
+            for j, member in enumerate(members):
+                filename = Path(member).name
+                require_short_name(filename)
+                dest = uploads / f'{prefix}_{j:04d}_{filename}'
+                written.append(dest)
+                with archive.open(member) as src:
+                    written_total = copy_within_limit(src, dest, limit, written_total)
+                if is_pdf(filename):
+                    try:
+                        entries.extend(expand_pdf(job_id, dest, filename, f'{prefix}_{j:04d}'))
+                    except pdf.PdfError as e:
+                        raise IngestError(f'{filename}: {e}')
+                else:
+                    require_pixels_within_limit(dest, filename)
+                    entries.append((filename, str(dest)))
+    except BaseException:
+        for path in written:
+            path.unlink(missing_ok=True)
+        raise
     archive_path.unlink(missing_ok=True)
     return entries
 

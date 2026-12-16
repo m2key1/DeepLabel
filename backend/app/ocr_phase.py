@@ -89,20 +89,14 @@ def run(conn, job_id: str, read: Read, author: str, model_id: int | None, chunk_
             (page['id'],)).fetchall()
 
         for element in elements:
-            bbox = json.loads(element['bbox'])
-            ex0, ey0 = round(bbox[0] * width), round(bbox[1] * height)
-            crop = img.crop((ex0, ey0, round(bbox[2] * width), round(bbox[3] * height)))
-            if crop.width == 0 or crop.height == 0:
-                continue
-
             lines = conn.execute(
                 'SELECT * FROM lines WHERE element_id = ? AND deleted = 0 '
                 'AND (text IS NULL OR needs_ocr = 1) ORDER BY order_idx',
                 (element['id'],)).fetchall()
             for line in lines:
-                poly = [[pt[0] * width - ex0, pt[1] * height - ey0] for pt in json.loads(line['polygon'])]
+                poly = [[pt[0] * width, pt[1] * height] for pt in json.loads(line['polygon'])]
                 context = {'element_class': element['class_name'], 'line_index': line['order_idx']}
-                crops = [(orientation, linecrop.crop_line(crop, poly, orientation))
+                crops = [(orientation, linecrop.crop_line(img, poly, orientation))
                          for orientation in _orientations(line, width, height)]
                 if crops[0][1] is None:
                     empty_lines.append(line['id'])
@@ -123,3 +117,11 @@ def run(conn, job_id: str, read: Read, author: str, model_id: int | None, chunk_
             break
 
     flush(pending, empty_lines)
+    if not is_cancelled(conn, job_id):
+        conn.execute(
+            "UPDATE pages SET status = 'done' WHERE job_id = ? AND deleted = 0 "
+            f"AND status = 'lines_done' AND {page_types.runs('ocr')} "
+            "AND NOT EXISTS (SELECT 1 FROM elements e JOIN lines l ON l.element_id = e.id "
+            "WHERE e.page_id = pages.id AND e.deleted = 0 AND l.deleted = 0 "
+            "AND (l.text IS NULL OR l.needs_ocr = 1))", (job_id,))
+        conn.commit()

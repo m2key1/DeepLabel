@@ -1,13 +1,15 @@
 import json
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from PIL import Image
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 from app import (config, data_use, edge_registry, ingest, jobs, map_classes, map_export, model_registry, revert,
                  serializers, store, weights)
@@ -716,10 +718,19 @@ def maskset_download(job_id: str, include_all: bool = False, fused: bool = False
     payload, manifest = _collect_export(conn, job, include_all, fused)
     _refuse_empty(manifest, fused)
     classes, stroke = store.job_classes(conn, job_id), job['line_width']
-    body = (map_export.fused_to_zip(payload, classes, stroke) if fused
-            else map_export.to_zip(payload, classes, stroke))
     name = f"{job['name']}-{'full-maps' if fused else 'masks'}.zip"
-    return Response(content=body, media_type='application/zip', headers=attachment(name))
+    out = tempfile.NamedTemporaryFile(suffix='.zip', delete=False)
+    try:
+        with out:
+            if fused:
+                map_export.fused_write_zip(payload, out, classes, stroke)
+            else:
+                map_export.write_zip(payload, out, classes, stroke)
+    except BaseException:
+        os.unlink(out.name)
+        raise
+    return FileResponse(out.name, media_type='application/zip', headers=attachment(name),
+                        background=BackgroundTask(os.unlink, out.name))
 
 
 @router.post('/api/jobs/{job_id}/maskset')

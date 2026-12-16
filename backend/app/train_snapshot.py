@@ -193,6 +193,9 @@ def ocr_pages(conn, job_ids: list[str], split, human_checked_only: bool = False,
             'SELECT id, source_file, content_hash, filename, width, height, is_test FROM pages '
             f"WHERE job_id = ? AND {counted_page()}", (job_id,)).fetchall()
         for page in pages:
+            part = split(job_id, _split_key(page))
+            if part == LEFT_OUT:
+                continue
             lines = []
             for row in conn.execute(
                     'SELECT l.id, l.polygon, l.orientation, l.text, l.corrected_text, '
@@ -204,9 +207,7 @@ def ocr_pages(conn, job_ids: list[str], split, human_checked_only: bool = False,
                 target = characters.training_target(stored or '')
                 lines.append({**dict(row), 'stored': stored or '',
                               'target': target if target.strip() else ''})
-            part = split(job_id, _split_key(page))
-            if part != LEFT_OUT:
-                yield job_id, page, part, lines
+            yield job_id, page, part, lines
 
 
 def _ocr_work(conn, job_ids: list[str], dirs: dict, split,
@@ -268,15 +269,18 @@ def _build_ocr(conn, job_ids: list[str], dest: Path, split, on_progress=None,
 
     with ProcessPoolExecutor(max_workers=WORKERS, mp_context=POOL_CONTEXT) as pool:
         futures = {pool.submit(_cut_page, entry): len(entry[1]) for entry in work}
-        for future in as_completed(futures):
-            for out_dir in future.result():
-                counts[by_dir[out_dir]] += 1
-            done += futures[future]
-            if on_progress:
-                on_progress(done, total)
-            if should_stop and should_stop():
-                pool.shutdown(wait=False, cancel_futures=True)
-                raise SnapshotCancelled()
+        try:
+            for future in as_completed(futures):
+                for out_dir in future.result():
+                    counts[by_dir[out_dir]] += 1
+                done += futures[future]
+                if on_progress:
+                    on_progress(done, total)
+                if should_stop and should_stop():
+                    raise SnapshotCancelled()
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
     return counts
 
 

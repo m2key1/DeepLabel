@@ -283,10 +283,10 @@ class BackendClient:
         """Any number of items, split into requests by the backend's item and byte limits.
         The results come back as one list in the items' order; the other fields of the
         response are the last request's."""
-        encoded = {id(item.image): _encode(item.image) for item in items}
         limit, budget = self.max_items(task), self.max_request_bytes()
         response: dict = {'results': []}
         batch: list[Item] = []
+        encoded: dict[int, Encoded] = {}
         size = 0
 
         def send():
@@ -295,11 +295,19 @@ class BackendClient:
             response = {**answer, 'results': response['results'] + answer['results']}
 
         for item in items:
-            cost = len(encoded[id(item.image)].data)
+            key = id(item.image)
+            enc = encoded.get(key)
+            if enc is None:
+                enc = _encode(item.image)
+                cost = len(enc.data)
+            else:
+                cost = 0
             if batch and (len(batch) >= limit or size + cost > budget):
                 send()
-                batch, size = [], 0
+                batch, encoded, size = [], {}, 0
+                cost = len(enc.data)
             batch.append(item)
+            encoded[key] = enc
             size += cost
         if batch:
             send()
@@ -397,15 +405,18 @@ class Training:
         partial = target.with_name(target.name + '.part')
         digest = hashlib.sha256()
         target.parent.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(request, timeout=config.MODEL_BACKEND_PREDICT_TIMEOUT) as response, \
-                open(partial, 'wb') as out:
-            for block in iter(lambda: response.read(1 << 20), b''):
-                digest.update(block)
-                out.write(block)
-        if digest.hexdigest() != sha256:
+        try:
+            with urllib.request.urlopen(request, timeout=config.MODEL_BACKEND_PREDICT_TIMEOUT) as response, \
+                    open(partial, 'wb') as out:
+                for block in iter(lambda: response.read(1 << 20), b''):
+                    digest.update(block)
+                    out.write(block)
+            if digest.hexdigest() != sha256:
+                raise BackendError('checksum_mismatch', f'artifact {name} does not hash to what the backend listed')
+            partial.replace(target)
+        except BaseException:
             partial.unlink(missing_ok=True)
-            raise BackendError('checksum_mismatch', f'artifact {name} does not hash to what the backend listed')
-        partial.replace(target)
+            raise
 
     def delete(self) -> None:
         self.client._call('DELETE', f'/v1/train/{self.id}')

@@ -35,12 +35,15 @@ class PageSpec:
 
 
 def _run(argv: list) -> str:
+    timeout = config.PDF_COMMAND_TIMEOUT or None
     try:
-        proc = subprocess.run([str(a) for a in argv], capture_output=True, text=True, check=False)
+        proc = subprocess.run([str(a) for a in argv], capture_output=True, text=True, check=False, timeout=timeout)
     except FileNotFoundError:
         # Callers only catch PdfError; without this an image missing poppler-utils
         # answers PDF uploads with a 500 instead of a message naming the cause.
         raise PdfError(f'{argv[0]} is not installed - PDF support needs poppler-utils')
+    except subprocess.TimeoutExpired:
+        raise PdfError(f'{argv[0]} timed out after {timeout:g}s')
     if proc.returncode != 0:
         lines = [l.strip() for l in proc.stderr.splitlines() if l.strip()]
         # Warnings come first and say "continuing anyway", which reads absurdly on
@@ -82,9 +85,13 @@ def _image_rows(path: Path) -> dict:
         f = line.split()
         if len(f) < 15 or not f[0].isdigit():
             continue
-        rows.setdefault(int(f[0]), []).append(
-            {'type': f[2], 'width': int(f[3]), 'height': int(f[4]), 'enc': f[8],
-             'x_ppi': float(f[12]), 'y_ppi': float(f[13])})
+        try:
+            page_num = int(f[0])
+            entry = {'type': f[2], 'width': int(f[3]), 'height': int(f[4]), 'enc': f[8],
+                     'x_ppi': float(f[12]), 'y_ppi': float(f[13])}
+        except ValueError:
+            continue
+        rows.setdefault(page_num, []).append(entry)
     return rows
 
 
@@ -102,7 +109,7 @@ def _classify(page: int, geom: tuple, rows: list) -> PageSpec:
     page_w, page_h, rotate = geom
     # Anything but a single plain image is composite, vector, strip-scanned or
     # soft-masked; rendering is the only faithful answer.
-    if len(rows) != 1 or rows[0]['type'] != 'image':
+    if page_w <= 0 or page_h <= 0 or len(rows) != 1 or rows[0]['type'] != 'image':
         return _rendered(page, page_w, page_h, rotate)
     row = rows[0]
     if row['x_ppi'] <= 0 or row['y_ppi'] <= 0:

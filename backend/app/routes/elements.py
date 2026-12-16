@@ -181,7 +181,6 @@ def delete_element(element_id: int, revision: int | None = None, conn=Depends(ge
     require_unchanged(conn, 'element', element_id, revision,
                       lambda: serializers.element_with_lines(conn, element_id))
     # Soft only. The crop stays cached because the delete may be undone.
-    _sync_element_job(conn, element_id)
     store.ensure_origin(conn, 'element', element_id, user)
     mark = store.begin_span(conn)
     conn.execute('UPDATE elements SET deleted = 1 WHERE id = ?', (element_id,))
@@ -190,6 +189,7 @@ def delete_element(element_id: int, revision: int | None = None, conn=Depends(ge
     geometry.resequence_page(conn, row['page_id'])
     span = store.end_span(conn, mark)
     conn.commit()
+    _sync_element_job(conn, element_id)
     return {'id': element_id, 'deleted': True, 'span': span}
 
 
@@ -341,19 +341,20 @@ class ElementMerge(BaseModel):
 def merge_elements(body: ElementMerge, conn=Depends(get_db), user: str = Depends(get_user),
                    auth: dict = Depends(current_user)):
     """Merge several elements into one, keeping their lines in reading order."""
-    for eid in body.ids:
+    ids = list(dict.fromkeys(body.ids))
+    for eid in ids:
         require_element_access(conn, eid, auth)
         keying.refuse(conn, 'element', eid, auth)
-    if len(body.ids) < 2:
+    if len(ids) < 2:
         raise HTTPException(400, 'merge needs at least two elements')
     rows = [conn.execute('SELECT * FROM elements WHERE id = ? AND deleted = 0', (i,)).fetchone()
-            for i in body.ids]
+            for i in ids]
     if any(r is None for r in rows):
         raise HTTPException(404)
     if len({r['page_id'] for r in rows}) != 1:
         raise HTTPException(400, 'elements must share a page')
     store.write_lock(conn)
-    for eid in body.ids:
+    for eid in ids:
         require_unchanged(conn, 'element', eid, (body.revisions or {}).get(eid),
                           lambda eid=eid: serializers.element_with_lines(conn, eid))
     # Keep the first in reading order; union every box into it and reparent all lines.

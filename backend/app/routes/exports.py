@@ -55,8 +55,13 @@ def export_job(job_id: str, format: str = 'json', checked_only: bool = False,
                 raise HTTPException(400, 'no page of this dataset was imported from IIIF')
         else:
             files = export.standard_files(data, format)
-        with tempfile.NamedTemporaryFile(suffix='.zip', delete=False) as out:
-            export.write_archive(conn, data, files, out, scans=format != 'iiif')
+        out = tempfile.NamedTemporaryFile(suffix='.zip', delete=False)
+        try:
+            with out:
+                export.write_archive(conn, data, files, out, scans=format != 'iiif')
+        except BaseException:
+            os.unlink(out.name)
+            raise
         return FileResponse(out.name, media_type=media_type, headers=attachment(name),
                             background=BackgroundTask(os.unlink, out.name))
     return Response(content=body, media_type=media_type, headers=attachment(name))
