@@ -582,7 +582,9 @@ def run_local(conn, training_id: int):
                             json.loads(augmentation.read_text(encoding='utf-8')) if augmentation else None,
                             set_state, is_cancelled, register_result)
     except (remote_training.CannotTrain, backend_client.BackendError, OSError) as error:
-        set_state(conn, training_id, status='error', phase=None, error=str(error))
+        current = get_training(conn, training_id)
+        if current and current['status'] in CANCELLABLE_STATUSES:
+            set_state(conn, training_id, status='error', phase=None, error=str(error))
 
 
 CANCELLABLE_STATUSES = ('queued', 'preparing', 'running')

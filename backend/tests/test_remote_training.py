@@ -640,3 +640,37 @@ def test_a_new_attempt_starts_from_an_empty_output_and_a_resumed_one_keeps_its_c
 
     assert fresh.index('rm -rf "${TRAIN_OUTPUT}"') < fresh.index('mkdir -p "${TRAIN_OUTPUT}"')
     assert 'rm -rf "${TRAIN_OUTPUT}"' not in resumed
+
+
+def test_retrying_a_local_run_clears_stale_output_and_progress(conn, backend, tmp_path):
+    """A retried local run starts from a clean output dir so old progress, fallback notes and
+    stale checkpoints are never carried onto the new attempt (#180)."""
+    tdir = config.training_dir(7)
+    out = tdir / 'output'
+    out.mkdir(parents=True)
+    (out / 'progress.jsonl').write_text('{"epoch": 1, "cer": 0.99}\n{"epoch": 2, "cer": 0.98}\n', encoding='utf-8')
+    (out / 'model.ckpt').write_bytes(b'stale checkpoint from previous attempt')
+    (out / 'fallback.json').write_text('{"stale": true}', encoding='utf-8')
+    client = remote_training.training_backend(conn, trainer.get_training(conn, 7))
+
+    remote_training.run(conn, trainer.get_training(conn, 7), client, None,
+                        trainer.set_state, trainer.is_cancelled, trainer.register_result)
+
+    assert (out / 'progress.jsonl').read_text(encoding='utf-8').splitlines() == PROGRESS
+    assert not (out / 'fallback.json').exists()
+    assert (out / 'model.ckpt').read_bytes() == WEIGHTS
+
+
+def test_cleanup_delete_failure_does_not_overwrite_finished_run_to_error(conn, backend, tmp_path, monkeypatch):
+    """If the backend's cleanup DELETE fails after registration, the run stays done (#180)."""
+    from app import backend_client
+
+    monkeypatch.setattr(trainer, 'prepare_snapshot', lambda c, t: None)
+    monkeypatch.setattr(backend_client.Training, 'delete',
+                        lambda self: (_ for _ in ()).throw(backend_client.BackendError('gone', 500)))
+
+    trainer.run_local(conn, 7)
+
+    run = trainer.get_training(conn, 7)
+    assert run['status'] == 'done'
+    assert run['model_id'] is not None

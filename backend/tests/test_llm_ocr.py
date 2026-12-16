@@ -1245,3 +1245,23 @@ def test_llm_queue_drain_once_shuts_down_its_thread_pool(conn, monkeypatch):
     llm_ocr.drain_once(conn)
 
     assert pools and all(p.was_shut_down for p in pools)
+
+
+def test_retrying_one_failed_model_keeps_other_selected_models_on_the_dataset(conn, monkeypatch):
+    """Retrying only the model that errored must not wipe the other selected models from
+    jobs.llm_model_ids (#180)."""
+    second_name = conn.execute('SELECT model FROM llm_models WHERE id = 2').fetchone()['model']
+
+    def transcribe(base_url, api_key, model, prompt, image, *args, **kwargs):
+        if model == second_name:
+            raise llm_client.LlmError('provider down')
+        return {'text': json.dumps(['First line', 'Second line']), 'prompt_tokens': 1, 'completion_tokens': 1}
+
+    monkeypatch.setattr(llm_client, 'transcribe', transcribe)
+    llm_ocr.enqueue(conn, 'j1', [1, 2], ALICE)
+    llm_ocr.drain_once(conn)
+    assert llm_ocr.selected_models(conn, 'j1') == [1, 2]
+
+    llm_ocr.retry_failed(conn, 'j1', ALICE)
+
+    assert llm_ocr.selected_models(conn, 'j1') == [1, 2]

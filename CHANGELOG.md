@@ -143,6 +143,10 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- Blob deduplication now replaces dataset scans atomically under a cross-process lock so link
+  failures or concurrent purges can never delete a scan, retrying failed LLM readings preserves
+  the dataset's other selected models, and retried local trainings start from a clean output
+  directory without letting cleanup RPC errors overwrite finished or cancelled runs (#180).
 - Prevented SQLite write-lock stalls, SQL variable-limit crashes on large datasets, SSE event-loop
   blocking, and background worker thread deaths: `ocr_phase` no longer holds an uncommitted write
   across remote inference, dynamic `IN (...)` lookups use `json_each`, SSE routes poll SQLite off

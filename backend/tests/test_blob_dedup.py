@@ -126,3 +126,28 @@ def test_purging_the_last_pointer_releases_the_blob(env):
     res = TestClient(app).post('/api/jobs/j2/purge', headers=ADMIN)
     assert res.status_code == 200
     assert not blob.exists()
+
+
+def test_a_link_failure_never_deletes_the_uploaded_scan(env, monkeypatch):
+    """If os.link fails (EXDEV, EMLINK or a concurrent release), the dataset's uploaded scan
+    must stay intact rather than being unlinked first and lost (#180)."""
+    from app import blobs
+
+    conn = env
+    scan_bytes = png_bytes()
+    ingest_job(conn, 'j1', scan_bytes)
+
+    job_dir = config.job_dir('j2')
+    (job_dir / 'uploads').mkdir(parents=True)
+    second = job_dir / 'uploads' / 'scan.png'
+    second.write_bytes(scan_bytes)
+    digest = hashlib.sha256(scan_bytes).hexdigest()
+
+    def boom(*args, **kwargs):
+        raise OSError('cross-device link')
+
+    monkeypatch.setattr(blobs.os, 'link', boom)
+    blobs.share(str(second), digest, job_dir, config.BLOBS_DIR)
+
+    assert second.is_file()
+    assert second.read_bytes() == scan_bytes

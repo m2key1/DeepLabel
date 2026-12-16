@@ -119,7 +119,7 @@ def preview(conn, job_id: str, model_ids: list[int], user: dict,
 
 
 def enqueue(conn, job_id: str, model_ids: list[int], user: dict, refresh: bool = False,
-            page_ids: list[int] | None = None) -> dict:
+            page_ids: list[int] | None = None, update_models: bool = True) -> dict:
     """Queue what is missing and hand over what is not. A reading that failed before is
     retried; one that succeeded is never paid for twice, unless `refresh` asks for the ones
     taken under wording this dataset has since changed. Given page ids read only those,
@@ -163,8 +163,9 @@ def enqueue(conn, job_id: str, model_ids: list[int], user: dict, refresh: bool =
                 reused += row['c']
             elif row['status'] in ('pending', 'running'):
                 queued += row['c']
-    conn.execute('UPDATE jobs SET llm_model_ids = ? WHERE id = ?',
-                 (json.dumps([m['id'] for m in models]), job_id))
+    if update_models:
+        conn.execute('UPDATE jobs SET llm_model_ids = ? WHERE id = ?',
+                     (json.dumps([m['id'] for m in models]), job_id))
     conn.commit()
     # Anything already read is put on this dataset's lines right away, without a call -
     # and only the readings of the scans this dataset holds, not every one the model has
@@ -204,7 +205,8 @@ def retry_failed(conn, job_id: str, user: dict) -> dict:
             'AND llm_model_id IN (SELECT value FROM json_each(?))',
             (json.dumps(list(pages)), json.dumps(list(models)))):
         failed.setdefault(row['llm_model_id'], []).append(pages[row['content_hash']])
-    queued = sum(enqueue(conn, job_id, [model], user, page_ids=ids)['queued'] for model, ids in failed.items())
+    queued = sum(enqueue(conn, job_id, [model], user, page_ids=ids, update_models=False)['queued']
+                 for model, ids in failed.items())
     return {'queued': queued}
 
 

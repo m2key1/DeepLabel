@@ -8,17 +8,33 @@ files outside the job directory belong to the user and are never adopted.
 Deliberately config-free (the store's location arrives as an argument), so the map
 runner's minimal venv can import this via map_ingest without pulling in app.config.
 """
+from contextlib import contextmanager
+import fcntl
 import os
 from pathlib import Path
+from uuid import uuid4
 
 
 def blob_path(blobs_dir: Path, digest: str, suffix: str) -> Path:
     return blobs_dir / digest[:2] / f'{digest}{suffix.lower()}'
 
 
+@contextmanager
+def _blob_lock(blobs_dir: Path):
+    """Cross-process lock around linking and releasing blobs so release() cannot unlink a
+    blob while a concurrent ingest is linking a new dataset's file to it."""
+    blobs_dir.mkdir(parents=True, exist_ok=True)
+    with open(blobs_dir / '.lock', 'a+b') as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 def share(source_file: str, digest: str, job_path: Path, blobs_dir: Path | None):
     """Adopt a freshly hashed, job-owned file into the store: register its bytes, or
-    replace the file with a link to the already-stored copy. Best effort - on a
+    replace the file atomically with a link to the already-stored copy. Best effort - on a
     filesystem without hard links the dataset simply keeps its plain copy."""
     if blobs_dir is None:
         return
@@ -27,13 +43,19 @@ def share(source_file: str, digest: str, job_path: Path, blobs_dir: Path | None)
         return
     dest = blob_path(blobs_dir, digest, source.suffix)
     try:
-        if dest.exists():
-            if not source.samefile(dest):
-                source.unlink()
-                os.link(dest, source)
-        else:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            os.link(source, dest)
+        with _blob_lock(blobs_dir):
+            if dest.exists():
+                if not source.samefile(dest):
+                    tmp = source.with_name(f'.{source.name}.{os.getpid()}.{uuid4().hex[:8]}.link')
+                    try:
+                        os.link(dest, tmp)
+                        os.replace(tmp, source)
+                    except OSError:
+                        tmp.unlink(missing_ok=True)
+                        raise
+            else:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                os.link(source, dest)
     except OSError:
         pass
 
@@ -42,12 +64,17 @@ def release(candidates: list[tuple[str | None, str]], blobs_dir: Path):
     """Drop blobs no dataset links any more. Candidates are (content_hash, source_file)
     pairs of rows whose files just went away; a blob is deleted once the store's own
     link is the only one remaining."""
-    for digest, source in set(candidates):
-        if not digest:
-            continue
-        path = blob_path(blobs_dir, digest, Path(source).suffix)
-        try:
-            if path.exists() and path.stat().st_nlink <= 1:
-                path.unlink()
-        except OSError:
-            pass
+    unique = [(digest, source) for digest, source in set(candidates) if digest]
+    if not unique:
+        return
+    try:
+        with _blob_lock(blobs_dir):
+            for digest, source in unique:
+                path = blob_path(blobs_dir, digest, Path(source).suffix)
+                try:
+                    if path.exists() and path.stat().st_nlink <= 1:
+                        path.unlink()
+                except OSError:
+                    pass
+    except OSError:
+        pass

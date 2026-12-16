@@ -182,17 +182,21 @@ def run(conn, training: dict, client: BackendClient, augmentation: dict | None, 
     reads an in-process run's; a cancel here is passed on to the backend."""
     tdir = config.training_dir(training['id'])
     output = tdir / 'output'
+    shutil.rmtree(output, ignore_errors=True)
     output.mkdir(parents=True, exist_ok=True)
+    (tdir / BACKEND_LOG_NAME).unlink(missing_ok=True)
     write_snapshot_manifest(training)
     started = backend_client.start_training(client, request_for(conn, training, augmentation))
     set_state(conn, training['id'], status='running', phase='training', backend=client.backend.name,
               backend_train_id=started.id, metric_info=declared_metrics(client))
-    progress_file = output / 'progress.jsonl'
-    seen = len(progress_file.read_text(encoding='utf-8').splitlines()) if progress_file.is_file() else 0
+    seen = 0
     last_answer = time.monotonic()
     while True:
         if is_cancelled(conn, training['id']):
-            started.cancel()
+            try:
+                started.cancel()
+            except BackendError:
+                pass
             return
         try:
             state = started.state()
@@ -231,5 +235,8 @@ def run(conn, training: dict, client: BackendClient, augmentation: dict | None, 
             pass
     register_result(conn, training, output)
     set_state(conn, training['id'], status='done', phase=None)
-    started.delete()
+    try:
+        started.delete()
+    except BackendError:
+        pass
 
