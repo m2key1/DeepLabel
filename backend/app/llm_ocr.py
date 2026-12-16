@@ -38,11 +38,20 @@ def page_image(page, max_edge: int) -> bytes:
 
 
 def job_prompt(conn, job_id: str | None) -> str:
-    """A dataset's own wording, which replaces the model's entirely."""
+    """A dataset's own wording, which replaces the personal default."""
     if not job_id:
         return ''
     row = conn.execute('SELECT llm_prompt FROM jobs WHERE id = ?', (job_id,)).fetchone()
     return (row['llm_prompt'] if row else '') or ''
+
+
+def job_prompt_source(conn, job_id: str | None) -> str:
+    """Whether this dataset last ran under its own wording ('dataset') or the runner's ('user')."""
+    if not job_id:
+        return 'dataset'
+    row = conn.execute('SELECT llm_prompt_source FROM jobs WHERE id = ?', (job_id,)).fetchone()
+    val = (row['llm_prompt_source'] if row else None) or 'dataset'
+    return val if val in llm.PROMPT_SOURCES else 'dataset'
 
 
 def _readable_pages(conn, job_id: str, page_ids: list[int] | None = None) -> list:
@@ -72,14 +81,16 @@ def _models(conn, model_ids: list[int], user: dict) -> list[dict]:
     return [usable[model_id] for model_id in model_ids if model_id in usable]
 
 
-def expected_digest(conn, model: dict, username: str, job_id: str) -> str:
-    """The digest a reading taken now would carry for this dataset, model and person: the
-    wording and whatever the model would be shown before the page."""
-    return llm.ask_digest(llm.effective_prompt(conn, model, username, job_prompt(conn, job_id)),
-                          llm.references(conn, username, job_id))
+def expected_digest(conn, model: dict, username: str, job_id: str,
+                    prompt_source: str | None = None) -> str:
+    """The digest a reading taken now would carry for this dataset and person: the wording
+    and whatever the model would be shown before the page."""
+    choice = prompt_source if prompt_source in llm.PROMPT_SOURCES else job_prompt_source(conn, job_id)
+    return llm.resolve_ask(conn, job_id, username, choice)['prompt_hash']
 
 
-def _stale_reads(conn, job_id: str, model: dict, username: str, hashes: list) -> list:
+def _stale_reads(conn, job_id: str, model: dict, username: str, hashes: list,
+                 prompt_source: str | None = None) -> list:
     """Readings of these scans taken under wording other than what would be used now.
     They are never re-fetched on their own - a prompt edit costs nothing until asked."""
     if not hashes:
@@ -88,11 +99,12 @@ def _stale_reads(conn, job_id: str, model: dict, username: str, hashes: list) ->
         "SELECT id, content_hash FROM llm_reads WHERE llm_model_id = ? AND status = 'done' "
         'AND content_hash IN (SELECT value FROM json_each(?)) '
         'AND (prompt_hash IS NULL OR prompt_hash != ?)',
-        (model['id'], json.dumps(list(hashes)), expected_digest(conn, model, username, job_id))).fetchall()
+        (model['id'], json.dumps(list(hashes)),
+         expected_digest(conn, model, username, job_id, prompt_source))).fetchall()
 
 
 def preview(conn, job_id: str, model_ids: list[int], user: dict,
-            page_ids: list[int] | None = None) -> dict:
+            page_ids: list[int] | None = None, prompt_source: str | None = None) -> dict:
     """What a run would cost, per model: the pages it would read, and the ones already
     read - by this dataset or any other holding the same scan - which cost nothing."""
     pages = _readable_pages(conn, job_id, page_ids)
@@ -106,7 +118,7 @@ def preview(conn, job_id: str, model_ids: list[int], user: dict,
             (model['id'],))}
         to_read = len(hashes - done)
         calls += to_read
-        stale = _stale_reads(conn, job_id, model, user['username'], list(hashes))
+        stale = _stale_reads(conn, job_id, model, user['username'], list(hashes), prompt_source)
         stale_hashes.update(row['content_hash'] for row in stale)
         models.append({'id': model['id'], 'label': model['label'],
                        'calls': to_read, 'reused': len(hashes & done), 'stale_prompt': len(stale)})
@@ -119,29 +131,34 @@ def preview(conn, job_id: str, model_ids: list[int], user: dict,
 
 
 def enqueue(conn, job_id: str, model_ids: list[int], user: dict, refresh: bool = False,
-            page_ids: list[int] | None = None, update_models: bool = True) -> dict:
+            page_ids: list[int] | None = None, update_models: bool = True,
+            prompt_source: str | None = None) -> dict:
     """Queue what is missing and hand over what is not. A reading that failed before is
     retried; one that succeeded is never paid for twice, unless `refresh` asks for the ones
     taken under wording this dataset has since changed. Given page ids read only those,
     while what is already on file still lands on every page of the dataset holding it."""
     pages = _readable_pages(conn, job_id, page_ids)
     models = _models(conn, model_ids, user)
+    choice = prompt_source if prompt_source in llm.PROMPT_SOURCES else job_prompt_source(conn, job_id)
+    if prompt_source in llm.PROMPT_SOURCES:
+        conn.execute('UPDATE jobs SET llm_prompt_source = ? WHERE id = ?', (choice, job_id))
     queued = reused = refreshed = 0
     for model in models:
         if refresh:
             stale = _stale_reads(conn, job_id, model, user['username'],
-                                 [p['content_hash'] for p in pages])
+                                 [p['content_hash'] for p in pages], choice)
             for read in stale:
                 conn.execute(
                     "UPDATE llm_reads SET status = 'pending', error = NULL, job_id = ?, "
-                    'requested_by = ? WHERE id = ?', (job_id, user['username'], read['id']))
+                    'requested_by = ?, prompt_choice = ? WHERE id = ?',
+                    (job_id, user['username'], choice, read['id']))
             refreshed += len(stale)
         for page in pages:
             conn.execute(
                 'INSERT OR IGNORE INTO llm_reads (content_hash, llm_model_id, model, label, '
-                'job_id, requested_by) VALUES (?,?,?,?,?,?)',
+                'job_id, requested_by, prompt_choice) VALUES (?,?,?,?,?,?,?)',
                 (page['content_hash'], model['id'], model['model'], model['label'],
-                 job_id, user['username']))
+                 job_id, user['username'], choice))
             # Whoever asked, so an answer still out reaches every dataset waiting on it and
             # no others. The read row keeps only the first asker's job_id.
             conn.execute(
@@ -150,9 +167,9 @@ def enqueue(conn, job_id: str, model_ids: list[int], user: dict, refresh: bool =
                 (job_id, page['content_hash'], model['id']))
             # A failed reading is worth another try; a finished one is not.
             conn.execute(
-                "UPDATE llm_reads SET status = 'pending', error = NULL "
+                "UPDATE llm_reads SET status = 'pending', error = NULL, prompt_choice = ? "
                 "WHERE content_hash = ? AND llm_model_id = ? AND status = 'error'",
-                (page['content_hash'], model['id']))
+                (choice, page['content_hash'], model['id']))
         hashes_json = json.dumps([p['content_hash'] for p in pages]) if pages else None
         rows = conn.execute(
             'SELECT status, COUNT(*) c FROM llm_reads WHERE llm_model_id = ? '
@@ -466,13 +483,13 @@ def _prepare(conn, read) -> dict:
         image = page_image(page, model['max_image_edge'])
     except (OSError, ValueError) as exc:
         return {'error': f'the page image could not be read: {exc}'}
-    prompt = llm.effective_prompt(conn, model, read['requested_by'],
-                                  job_prompt(conn, read['job_id']))
-    shown = llm.references(conn, read['requested_by'], read['job_id'])
+    choice = (read['prompt_choice'] if 'prompt_choice' in read.keys() else None) or job_prompt_source(conn, read['job_id'])
+    ask = llm.resolve_ask(conn, read['job_id'], read['requested_by'], choice)
     return {'base_url': connection['base_url'], 'key': key, 'model': model['model'],
-            'parts': llm.ask_parts(prompt, shown, llm.placing(conn, model, read['requested_by'],
-                                                              job_prompt(conn, read['job_id']), shown)),
-            'prompt_hash': llm.ask_digest(prompt, shown), 'image': image,
+            'parts': llm.ask_parts(ask['prompt'], ask['shown'], ask['pictures']),
+            'prompt_hash': ask['prompt_hash'], 'prompt_text': ask['prompt'],
+            'prompt_source': ask['prompt_source'], 'prompt_version': ask['prompt_version'],
+            'image': image,
             'temperature': model['temperature'], 'max_tokens': model['max_tokens'],
             'extra': llm.extra_body(model)}
 
@@ -491,9 +508,11 @@ def _finish(conn, read, result: dict) -> None:
     # re-fetches on the next start - an answer is never paid for twice.
     conn.execute(
         'UPDATE llm_reads SET raw_text = ?, error = NULL, prompt_tokens = ?, completion_tokens = ?, '
-        "prompt_hash = ? WHERE id = ? AND status = 'running'",
+        'prompt_hash = ?, prompt_text = ?, prompt_source = ?, prompt_version = ? '
+        "WHERE id = ? AND status = 'running'",
         (result['text'], result.get('prompt_tokens'), result.get('completion_tokens'),
-         result.get('prompt_hash'), read['id']))
+         result.get('prompt_hash'), result.get('prompt_text'), result.get('prompt_source'),
+         result.get('prompt_version'), read['id']))
     conn.commit()
     stored = conn.execute("SELECT * FROM llm_reads WHERE id = ? AND status = 'running'", (read['id'],)).fetchone()
     if stored is None:

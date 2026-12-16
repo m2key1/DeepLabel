@@ -135,8 +135,10 @@ export interface Job {
    *  dataset training that model, letting it confirm its own targets approves the mistakes
    *  it already makes. */
   llm_consensus_with_ocr?: boolean
-  /** Wording of this dataset's own, which replaces the models'. Empty uses theirs. */
+  /** Wording of this dataset's own, which replaces the personal default. Empty uses yours. */
   llm_prompt?: string
+  llm_prompt_version?: number
+  llm_prompt_source?: 'dataset' | 'user'
   error: string | null
   checked: boolean
   auto_redetect: boolean
@@ -1710,9 +1712,13 @@ export function setJobLlmSettings(jobId: string, body: {
   llm_autocheck?: boolean
   llm_consensus_with_ocr?: boolean
   llm_prompt?: string
+  llm_prompt_source?: 'dataset' | 'user'
   /** The models this dataset is read with, settable without starting a read. */
   llm_model_ids?: number[]
-}): Promise<{ llm_consensus_min: number; llm_autocheck: boolean; llm_prompt: string }> {
+}): Promise<{
+  llm_consensus_min: number; llm_autocheck: boolean; llm_prompt: string
+  llm_prompt_version: number; llm_prompt_source: 'dataset' | 'user'
+}> {
   return request(`/api/jobs/${jobId}`, json('PATCH', body))
 }
 
@@ -3931,9 +3937,11 @@ export function retryLlmReads(jobId: string): Promise<{ queued: number }> {
 /** `pageIds` prices a selection rather than the dataset, so what the dialog promises is
  *  what the run bills. */
 export function getLlmReadPreview(jobId: string, modelIds: number[],
-                                  pageIds?: number[]): Promise<LlmReadPreview> {
+                                  pageIds?: number[],
+                                  promptSource?: 'dataset' | 'user'): Promise<LlmReadPreview> {
   const query = [...modelIds.map((id) => `model_ids=${id}`),
-                 ...(pageIds ?? []).map((id) => `page_ids=${id}`)].join('&')
+                 ...(pageIds ?? []).map((id) => `page_ids=${id}`),
+                 ...(promptSource ? [`prompt_source=${promptSource}`] : [])].join('&')
   return request(`/api/jobs/${jobId}/llm/preview${query ? `?${query}` : ''}`)
 }
 
@@ -3941,19 +3949,22 @@ export function getLlmReadPreview(jobId: string, modelIds: number[],
  *  default, since editing a prompt should not quietly re-bill a whole volume. `pageIds`
  *  reads only those pages; without it the whole dataset is read. */
 export function startLlmRead(jobId: string, modelIds: number[], refresh = false,
-                             pageIds?: number[]): Promise<{
+                             pageIds?: number[], promptSource?: 'dataset' | 'user'): Promise<{
   queued: number; reused: number; refreshed: number; models: { id: number; label: string }[]
 }> {
   return request(`/api/jobs/${jobId}/llm/read`,
-                 json('POST', { model_ids: modelIds, refresh, page_ids: pageIds ?? null }))
+                 json('POST', {
+                   model_ids: modelIds, refresh, page_ids: pageIds ?? null,
+                   prompt_source: promptSource ?? null,
+                 }))
 }
 
-/** The caller's own default wording, and the shipped one it falls back to. */
-export function getLlmPrompt(): Promise<{ prompt: string; default: string }> {
+/** The caller's own default wording, its revision, and the shipped one it falls back to. */
+export function getLlmPrompt(): Promise<{ prompt: string; version: number; default: string }> {
   return request('/api/llm/prompt')
 }
 
-export function putLlmPrompt(prompt: string): Promise<{ prompt: string; default: string }> {
+export function putLlmPrompt(prompt: string): Promise<{ prompt: string; version: number; default: string }> {
   return request('/api/llm/prompt', json('PUT', { prompt }))
 }
 
@@ -3963,6 +3974,8 @@ export interface LlmReference {
   id: number
   job_id: string | null
   filename: string
+  caption: string
+  order_idx: number
   mime: string
   bytes: number
   digest: string
@@ -3986,6 +3999,14 @@ export function addLlmReference(file: File, jobId?: string): Promise<LlmReferenc
   form.append('file', file)
   if (jobId) form.append('job_id', jobId)
   return request('/api/llm/references', { method: 'POST', body: form })
+}
+
+export function patchLlmReference(referenceId: number, caption: string): Promise<LlmReference> {
+  return request(`/api/llm/references/${referenceId}`, json('PATCH', { caption }))
+}
+
+export function reorderLlmReferences(ids: number[], jobId?: string): Promise<{ references: LlmReference[] }> {
+  return request('/api/llm/references/order', json('PUT', { job_id: jobId ?? null, ids }))
 }
 
 export function deleteLlmReference(referenceId: number): Promise<{ ok: boolean }> {

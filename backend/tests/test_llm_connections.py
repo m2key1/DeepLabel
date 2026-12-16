@@ -258,14 +258,14 @@ class TestPersonalDefault:
         # Bob has his own default, and the same shared model reads by his for his runs.
         assert llm.effective_prompt(conn, model, 'bob').startswith('Transcribe every line')
 
-    def test_wording_given_to_a_model_wins_over_the_personal_default(self, client, conn):
+    def test_legacy_model_prompt_is_ignored_in_favour_of_personal_default(self, client, conn):
         created = make_connection(client)
         model = client.post(f"/api/llm/connections/{created['id']}/models",
-                            json={'model': 'gpt-4o', 'prompt': 'This model needs telling twice.'},
+                            json={'model': 'gpt-4o', 'prompt': 'Legacy per-model wording.'},
                             headers=ALICE).json()
         client.put('/api/llm/prompt', json={'prompt': 'Kurrent script.'}, headers=ALICE)
 
-        assert llm.effective_prompt(conn, model, 'alice') == 'This model needs telling twice.'
+        assert llm.effective_prompt(conn, model, 'alice') == 'Kurrent script.'
 
     def test_a_dataset_replaces_both(self, client, conn):
         created = make_connection(client)

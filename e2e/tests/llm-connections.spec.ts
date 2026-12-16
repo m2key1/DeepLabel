@@ -66,7 +66,7 @@ test.describe('Scenario: registering language models for pre-annotation', () => 
     expect(mine.default).toContain('Never expand them')
   })
 
-  test('the prompt and image size are the per-model knobs, and both persist', async ({ page }) => {
+  test('image size and token ceiling are the per-model knobs, and both persist', async ({ page }) => {
     const name = uniqueName('Tunable provider')
     await seedLlmConnection(name, ['stub-perfect'], DEV)
 
@@ -74,16 +74,16 @@ test.describe('Scenario: registering language models for pre-annotation', () => 
     const card = connectionCard(page, name)
     const row = card.locator(`[data-testid="llm-model"][data-label="${name} stub-perfect"]`)
     await row.getByTestId('llm-model-edit').click()
-    await row.getByTestId('llm-prompt').fill('Transcribe verbatim. Kurrent script, 18th century.')
     await row.getByTestId('llm-model-edge').fill('2400')
+    await row.getByTestId('llm-model-tokens').fill('4096')
     await row.getByTestId('llm-prompt-save').click()
 
     await expect.poll(async () => {
       const saved = (await llmSettings(DEV)).connections.find((c) => c.name === name)!
       return saved.models[0]
     }).toMatchObject({
-      prompt: 'Transcribe verbatim. Kurrent script, 18th century.',
       max_image_edge: 2400,
+      max_tokens: 4096,
     })
 
     // Disabling keeps the model but takes it out of what a dataset can be read with.

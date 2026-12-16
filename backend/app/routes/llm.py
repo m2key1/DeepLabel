@@ -87,18 +87,19 @@ class PromptBody(BaseModel):
 
 @router.get('/api/llm/prompt')
 def get_prompt(conn=Depends(get_db), user: dict = Depends(current_user)):
-    """The caller's own default wording, and the shipped one it falls back to."""
-    return {'prompt': llm.user_prompt(conn, user['username']), 'default': llm.DEFAULT_PROMPT}
+    """The caller's own default wording, its revision, and the shipped one it falls back to."""
+    prompt, version = llm.user_prompt_info(conn, user['username'])
+    return {'prompt': prompt, 'version': version, 'default': llm.DEFAULT_PROMPT}
 
 
 @router.put('/api/llm/prompt')
 def put_prompt(body: PromptBody, conn=Depends(get_db), user: dict = Depends(current_user),
                _on=Depends(require_enabled)):
-    """Set the caller's own default. Every model they have not given words of its own
-    follows it from the next run onwards; readings already taken are left alone."""
+    """Set the caller's own default. Readings already taken are left alone."""
     wording = llm.own_pictures_only(conn, user['username'], _clean_prompt(body.prompt))
-    return {'prompt': llm.set_user_prompt(conn, user['username'], wording),
-            'default': llm.DEFAULT_PROMPT}
+    saved = llm.set_user_prompt(conn, user['username'], wording)
+    _, version = llm.user_prompt_info(conn, user['username'])
+    return {'prompt': saved, 'version': version, 'default': llm.DEFAULT_PROMPT}
 
 
 def _reference_scope(conn, job_id: str | None, user: dict, writing: bool) -> str | None:
@@ -161,6 +162,38 @@ def reference_image(reference_id: int, conn=Depends(get_db), user: dict = Depend
     """The picture itself, so a person can see what their models are being shown."""
     row = _own_reference(conn, reference_id, user, writing=False)
     return Response(content=row['bytes'], media_type=row['mime'])
+
+
+class ReferenceOrderBody(BaseModel):
+    job_id: str | None = None
+    ids: list[int]
+
+
+@router.put('/api/llm/references/order')
+def reorder_references(body: ReferenceOrderBody, conn=Depends(get_db),
+                       user: dict = Depends(current_user), _on=Depends(require_enabled)):
+    """Set the order of reference images in one scope (personal default or a dataset)."""
+    scope = _reference_scope(conn, body.job_id, user, writing=True)
+    try:
+        refs = llm.reorder_references(conn, user['username'], scope, body.ids)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {'references': refs}
+
+
+class ReferencePatch(BaseModel):
+    caption: str
+
+
+@router.patch('/api/llm/references/{reference_id}')
+def patch_reference(reference_id: int, body: ReferencePatch, conn=Depends(get_db),
+                    user: dict = Depends(current_user), _on=Depends(require_enabled)):
+    """Set or clear a short caption shown to the model beside this reference image."""
+    _own_reference(conn, reference_id, user, writing=True)
+    try:
+        return llm.set_reference_caption(conn, reference_id, body.caption)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @router.delete('/api/llm/references/{reference_id}')
@@ -412,6 +445,16 @@ class ReadRequest(BaseModel):
     # Read only these pages. Absent reads the dataset; a page of another dataset is refused
     # rather than ignored, so a selection can never quietly read something else.
     page_ids: list[int] | None = None
+    # Which prompt scope to run under: 'dataset' (default) or 'user' (runner's own default).
+    prompt_source: str | None = None
+
+
+def _clean_prompt_source(source: str | None) -> str | None:
+    if source is None:
+        return None
+    if source not in llm.PROMPT_SOURCES:
+        raise HTTPException(400, f'prompt_source must be one of {", ".join(llm.PROMPT_SOURCES)}')
+    return source
 
 
 def _job_models(conn, job_id: str, body: ReadRequest | None) -> list[int]:
@@ -422,7 +465,8 @@ def _job_models(conn, job_id: str, body: ReadRequest | None) -> list[int]:
 
 @router.get('/api/jobs/{job_id}/llm/preview')
 def read_preview(job_id: str, model_ids: list[int] = Query(default=[]),
-                 page_ids: list[int] | None = Query(default=None), conn=Depends(get_db),
+                 page_ids: list[int] | None = Query(default=None),
+                 prompt_source: str | None = Query(default=None), conn=Depends(get_db),
                  user: dict = Depends(current_user)):
     """What reading this dataset would cost: calls per model, and the pages already read -
     here or in any other dataset holding the same scan - which cost nothing. Page ids price
@@ -431,7 +475,8 @@ def read_preview(job_id: str, model_ids: list[int] = Query(default=[]),
     if store.get_job(conn, job_id) is None:
         raise HTTPException(404)
     chosen = model_ids or llm_ocr.selected_models(conn, job_id)
-    return llm_ocr.preview(conn, job_id, chosen, user, selected_pages(conn, job_id, page_ids))
+    return llm_ocr.preview(conn, job_id, chosen, user, selected_pages(conn, job_id, page_ids),
+                           prompt_source=_clean_prompt_source(prompt_source))
 
 
 @router.post('/api/jobs/{job_id}/llm/read')
@@ -446,9 +491,11 @@ def read_dataset(job_id: str, body: ReadRequest | None = None, conn=Depends(get_
     if not chosen:
         raise HTTPException(400, 'choose at least one model to read with')
     data_use.require_llm(conn, job_id, chosen)
+    source = _clean_prompt_source(body.prompt_source if body else None)
     result = llm_ocr.enqueue(conn, job_id, chosen, user,
                              refresh=bool(body and body.refresh),
-                             page_ids=selected_pages(conn, job_id, body.page_ids if body else None))
+                             page_ids=selected_pages(conn, job_id, body.page_ids if body else None),
+                             prompt_source=source)
     if not result['models']:
         raise HTTPException(400, 'none of those models are available to you')
     return result

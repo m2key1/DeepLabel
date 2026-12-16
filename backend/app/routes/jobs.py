@@ -1105,6 +1105,7 @@ class JobPatch(BaseModel):
     llm_autocheck: bool | None = None
     llm_consensus_with_ocr: bool | None = None
     llm_prompt: str | None = None
+    llm_prompt_source: str | None = None
     # Wording for the diplomatic reading that turns a corpus span into ground truth, and
     # how many corpus lines of slack each page's span is given.
     gt_prompt: str | None = None
@@ -1300,9 +1301,22 @@ def apply_patch(conn, job_id: str, job, body: JobPatch, fields: set, user: dict)
         prompt = body.llm_prompt.strip()
         if len(prompt) > llm.MAX_PROMPT_LENGTH:
             raise HTTPException(400, f'the prompt must be at most {llm.MAX_PROMPT_LENGTH} characters')
-        # Replaces the model's wording entirely, so what it says is what the models are
-        # told - the shipped rules included, or not.
-        conn.execute('UPDATE jobs SET llm_prompt = ? WHERE id = ?', (prompt, job_id))
+        prompt = llm.job_pictures_only(conn, job_id, prompt)
+        prev = (job['llm_prompt'] or '').strip()
+        prev_ver = int(job['llm_prompt_version'] or 0)
+        if not prompt:
+            version = 0
+        elif prompt == prev:
+            version = max(1, prev_ver)
+        else:
+            version = prev_ver + 1
+        conn.execute('UPDATE jobs SET llm_prompt = ?, llm_prompt_version = ? WHERE id = ?',
+                     (prompt, version, job_id))
+    if 'llm_prompt_source' in fields and body.llm_prompt_source is not None:
+        if body.llm_prompt_source not in llm.PROMPT_SOURCES:
+            raise HTTPException(400, f'llm_prompt_source must be one of {", ".join(llm.PROMPT_SOURCES)}')
+        conn.execute('UPDATE jobs SET llm_prompt_source = ? WHERE id = ?',
+                     (body.llm_prompt_source, job_id))
     if 'ocr_decode' in fields and body.ocr_decode is not None:
         conn.execute('UPDATE jobs SET ocr_decode = ? WHERE id = ?',
                      (_valid_ocr_decode(body.ocr_decode), job_id))
@@ -1326,7 +1340,7 @@ def patch_job(job_id: str, body: JobPatch, conn=Depends(get_db), user: dict = De
     conn.commit()
     row = conn.execute('SELECT name, checked, auto_redetect, group_id, line_width, model_layout_id, '
                        'model_lines_id, model_ocr_id, ocr_decode, llm_consensus_min, llm_autocheck, '
-                       'llm_prompt, gt_prompt, reference_overlap, gt_autocheck, gt_ordered, line_mode, '
+                       'llm_prompt, llm_prompt_version, llm_prompt_source, gt_prompt, reference_overlap, gt_autocheck, gt_ordered, line_mode, '
                        'run_layout, run_lines, run_ocr, reading_order, tile_size, '
                        'llm_consensus_with_ocr, ocr_convention, new_pages_test FROM jobs WHERE id = ?',
                        (job_id,)).fetchone()
@@ -1340,6 +1354,8 @@ def patch_job(job_id: str, body: JobPatch, conn=Depends(get_db), user: dict = De
             'ocr_convention': json.loads(row['ocr_convention']),
             'llm_consensus_min': row['llm_consensus_min'],
             'llm_autocheck': bool(row['llm_autocheck']), 'llm_prompt': row['llm_prompt'],
+            'llm_prompt_version': int(row['llm_prompt_version'] or 0),
+            'llm_prompt_source': row['llm_prompt_source'] or 'dataset',
             'gt_prompt': row['gt_prompt'], 'reference_overlap': row['reference_overlap'],
             'llm_consensus_with_ocr': bool(row['llm_consensus_with_ocr']),
             'line_mode': row['line_mode'], 'run_layout': bool(row['run_layout']),

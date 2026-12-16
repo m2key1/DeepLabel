@@ -1,22 +1,25 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import {
-  getLlmPrompt, getLlmReadPreview, listUsableLlmModels, setJobLlmSettings, startLlmRead,
-  type LlmModel, type LlmReadPreview,
+  getLlmPrompt, getLlmReadPreview, listLlmReferences, listUsableLlmModels, setJobLlmSettings,
+  startLlmRead, type LlmModel, type LlmReadPreview, type LlmReference, type LlmReferenceList,
 } from '../../api'
 import { KeptOutModels, keptOut } from './DataUseSwitches'
 import { Modal, modalBtn, modalPrimaryBtn } from '../Modal'
 import { LlmReferences } from '../llm/LlmReferences'
+import { PromptEditor } from '../llm/PromptEditor'
 import { VisibilityBadge } from '../llm/VisibilityBadge'
 import { Button } from '../ui/Button'
-import { Input, Textarea } from '../ui/Field'
+import { Input } from '../ui/Field'
 import { Hint } from '../ui/Hint'
 import { DocumentRead } from '../corpus/DocumentRead'
 import { Segmented } from '../ui/Segmented'
 
 
 const SEEN_HINT =
-  'Every page is sent with this wording and these pictures. What a dataset carries of its '
-  + 'own is used in place of yours, for this dataset alone.'
+  'Every page is sent with this wording and these pictures. Pick "Dataset\'s prompt" to use '
+  + 'wording shared across this dataset, or "Your prompt" to run with your personal default '
+  + 'from Settings without overwriting the dataset\'s.'
 const AGREE_HINT =
   'Readings are compared after normalising Unicode, whitespace, quotes and dashes, and '
   + 'models are counted rather than answers. A line that enough of them read the same way is '
@@ -81,8 +84,10 @@ interface LlmReadDialogProps {
   autocheck: boolean
   /** Whether Deep OCR's own reading counts towards the agreement above. */
   consensusWithOcr: boolean
-  /** The dataset's own wording, which replaces the models'. Empty uses theirs. */
+  /** The dataset's own wording, which replaces the personal default. Empty uses yours. */
   prompt: string
+  /** Which prompt scope this dataset ran with last ('dataset' | 'user'). */
+  promptSource?: 'dataset' | 'user'
   /** The dataset keeps its pages from LLM providers outside the house: only models on a
    *  connection an admin marked self-hosted may read them. */
   keptInHouse: boolean
@@ -95,10 +100,11 @@ interface LlmReadDialogProps {
 }
 
 type ReadMode = 'pages' | 'documents'
+type PromptChoice = 'dataset' | 'user'
 
 export function LlmReadDialog({
   jobId, pageIds, pageCount, selected, consensusMin, autocheck, consensusWithOcr, prompt,
-  keptInHouse, onClose, onStarted, onError, withDocuments = false,
+  promptSource = 'dataset', keptInHouse, onClose, onStarted, onError, withDocuments = false,
 }: LlmReadDialogProps) {
   const [mode, setMode] = useState<ReadMode>('pages')
   const [models, setModels] = useState<(LlmModel & { shared: boolean; self_hosted: boolean })[]>([])
@@ -107,19 +113,21 @@ export function LlmReadDialog({
   const [minAgree, setMinAgree] = useState(consensusMin)
   const [autoCheck, setAutoCheck] = useState(autocheck)
   const [withOcr, setWithOcr] = useState(consensusWithOcr)
+  const [sourceChoice, setSourceChoice] = useState<PromptChoice>(promptSource)
   const [ownPrompt, setOwnPrompt] = useState(prompt)
   // Whether the wording was changed here. What this dialog was handed is the dataset as
   // the page last read it, which may predate the prompt saved by the previous read - and
   // sending that back would erase the wording rather than leave it alone.
   const [promptEdited, setPromptEdited] = useState(false)
-  const [editingPrompt, setEditingPrompt] = useState(false)
-  const [inherited, setInherited] = useState('')
+  const [inherited, setInherited] = useState<string | null>(null)
+  const [userPictures, setUserPictures] = useState<LlmReference[]>([])
+  const [datasetPictures, setDatasetPictures] = useState<LlmReference[]>([])
+  const [picturesLoaded, setPicturesLoaded] = useState(false)
+  const [picturesSummary, setPicturesSummary] = useState({ count: 0, inherited: false })
   const [refresh, setRefresh] = useState(false)
   const [busy, setBusy] = useState(false)
-  // Open on arrival when this dataset has wording of its own: what departs from the usual
-  // is worth seeing without a click, and the summary line covers the rest.
-  const [showSeen, setShowSeen] = useState(() => Boolean(prompt.trim()))
-  const [pictures, setPictures] = useState({ count: 0, inherited: false })
+  // Open on arrival when this dataset has wording of its own or explicitly chose 'user'.
+  const [showSeen, setShowSeen] = useState(() => Boolean(prompt.trim()) || promptSource === 'user')
   // A selection is an offer, not a cage: it can be dropped here without closing the dialog
   // and clearing the table's ticks.
   const [scope, setScope] = useState<number[] | undefined>(pageIds)
@@ -129,12 +137,17 @@ export function LlmReadDialog({
       setModels(r.models)
       setChosen((held) => held.filter((id) => r.models.some((m) => m.id === id && !keptOut(keptInHouse, m))))
     }).catch((e: Error) => onError(e.message))
-    // What a model with no wording of its own is asked: the personal default, else the
-    // shipped one. The editor starts from what is in force, so replacing it means editing
-    // the rules rather than losing them.
-    getLlmPrompt().then((r) => setInherited(r.prompt || r.default)).catch(() => undefined)
+    getLlmPrompt().then((r) => setInherited(r.prompt || r.default)).catch(() => setInherited(''))
+    listLlmReferences().then((r) => setUserPictures(r.inherited ? [] : r.references)).catch(() => undefined)
+    listLlmReferences(jobId)
+      .then((r) => {
+        setDatasetPictures(r.inherited ? [] : r.references)
+        setPicturesSummary({ count: r.references.length, inherited: r.inherited })
+      })
+      .catch(() => undefined)
+      .finally(() => setPicturesLoaded(true))
     // onError is stable enough for a dialog that lives as long as one decision.
-  }, [onError])
+  }, [jobId, keptInHouse, onError])
 
   const scopeKey = scope?.join(',')
   useEffect(() => {
@@ -142,35 +155,37 @@ export function LlmReadDialog({
       ? undefined
       : scopeKey.split(',').filter(Boolean).map(Number)
     let live = true
-    getLlmReadPreview(jobId, chosen, pages)
+    getLlmReadPreview(jobId, chosen, pages, sourceChoice)
       .then((next) => { if (live) setPreview(next) })
       .catch((e: Error) => { if (live) onError(e.message) })
     return () => { live = false }
-  }, [jobId, chosen, scopeKey, onError])
+  }, [jobId, chosen, scopeKey, sourceChoice, onError])
 
   const offered = models.filter((m) => !keptOut(keptInHouse, m))
   const toggle = (id: number) =>
     setChosen((current) => (current.includes(id) ? current.filter((c) => c !== id) : [...current, id]))
 
-  // Kept identical when nothing changed, so the reference list reporting itself cannot
-  // loop the dialog back through a render.
-  const onPictures = useCallback((summary: { count: number; inherited: boolean }) => {
-    setPictures((held) =>
-      held.count === summary.count && held.inherited === summary.inherited ? held : summary)
+  const onReferencesChanged = useCallback((listing: LlmReferenceList) => {
+    setDatasetPictures(listing.inherited ? [] : listing.references)
+    setPicturesSummary((held) =>
+      held.count === listing.references.length && held.inherited === listing.inherited
+        ? held
+        : { count: listing.references.length, inherited: listing.inherited })
+    setPicturesLoaded(true)
   }, [])
 
   const start = async () => {
     setBusy(true)
     try {
-      // Only what was changed here is written back.
       const changed = {
         ...(minAgree !== consensusMin ? { llm_consensus_min: minAgree } : {}),
         ...(autoCheck !== autocheck ? { llm_autocheck: autoCheck } : {}),
         ...(withOcr !== consensusWithOcr ? { llm_consensus_with_ocr: withOcr } : {}),
         ...(promptEdited ? { llm_prompt: ownPrompt } : {}),
+        ...(sourceChoice !== promptSource ? { llm_prompt_source: sourceChoice } : {}),
       }
       if (Object.keys(changed).length > 0) await setJobLlmSettings(jobId, changed)
-      const outcome = await startLlmRead(jobId, chosen, refresh, scope)
+      const outcome = await startLlmRead(jobId, chosen, refresh, scope, sourceChoice)
       onClose()
       onStarted(outcome)
     } catch (e) {
@@ -179,23 +194,29 @@ export function LlmReadDialog({
     }
   }
 
-  // What each picked model would be asked without this dataset's wording. The editor starts
-  // from it when they agree; when they differ there is no one wording "used anyway", so it
-  // starts from the usual one and says that the dataset's will replace them all.
-  const inForce = [...new Set(models.filter((m) => chosen.includes(m.id))
-    .map((m) => m.prompt.trim() || inherited))]
-  const seed = inForce.length === 1 ? inForce[0] : inherited
-  const usual = inForce.every((wording) => wording === inherited)
+  // Seed value for the always-open dataset prompt editor: if the dataset has no wording of
+  // its own yet, start from the runner's usual wording (with any dataset images placed in front).
+  const seededDatasetPrompt = inherited !== null
+    ? (datasetPictures.length > 0
+      ? `${datasetPictures.map((p) => `{{image:${p.id}}}`).join('')}\n${inherited}`
+      : inherited)
+    : ''
+  const editorValue = promptEdited ? ownPrompt : (ownPrompt || seededDatasetPrompt)
 
   const reused = preview?.models.reduce((sum, m) => sum + m.reused, 0) ?? 0
-  const seenSummary = [
-    ownPrompt.trim() ? 'its own prompt'
-      : usual ? 'your usual prompt'
-        : inForce.length === 1 ? "the model's own prompt" : `${inForce.length} different prompts`,
-    pictures.count === 0
-      ? 'the page only'
-      : `${pictures.count} image${pictures.count === 1 ? '' : 's'}${pictures.inherited ? ' of yours' : ''}`,
-  ].join(' · ')
+  const seenSummary = sourceChoice === 'user'
+    ? [
+      'your prompt',
+      userPictures.length === 0
+        ? 'the page only'
+        : `${userPictures.length} image${userPictures.length === 1 ? '' : 's'} of yours`,
+    ].join(' · ')
+    : [
+      ownPrompt.trim() ? 'its own prompt' : 'your usual prompt',
+      picturesSummary.count === 0
+        ? 'the page only'
+        : `${picturesSummary.count} image${picturesSummary.count === 1 ? '' : 's'}${picturesSummary.inherited ? ' of yours' : ''}`,
+    ].join(' · ')
 
   const settingLabel = 'flex cursor-pointer items-center gap-2'
   const settingBox = 'cursor-pointer accent-accent'
@@ -221,7 +242,7 @@ export function LlmReadDialog({
   }
 
   return (
-    <Modal title="Transcribe the pages with language models" onClose={onClose}>
+    <Modal title="Transcribe the pages with language models" width="lg" onClose={onClose}>
       {modes}
       {models.length === 0 ? (
         <p className="mb-3 text-sm text-ink-muted" data-testid="llm-none-configured">
@@ -275,37 +296,71 @@ export function LlmReadDialog({
       <Section title="What they see" hint={SEEN_HINT} summary={seenSummary} testId="llm-what-they-see"
                open={showSeen} onToggle={() => setShowSeen((v) => !v)}>
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          <span className="text-sm">Prompt</span>
-          <Button size="xs" onClick={() => setEditingPrompt(!editingPrompt)}
-                  data-testid="dataset-prompt-edit">
-            {editingPrompt ? 'Done' : ownPrompt.trim() ? 'Edit' : 'Give it its own'}
-          </Button>
-          {ownPrompt.trim() && !editingPrompt && (
+          <div data-testid="llm-prompt-choice">
+            <Segmented<PromptChoice>
+              value={sourceChoice}
+              onChange={(next) => { setSourceChoice(next); setRefresh(false) }}
+              options={[
+                { value: 'dataset', label: "Dataset's prompt" },
+                { value: 'user', label: 'Your prompt' },
+              ]}
+            />
+          </div>
+          {sourceChoice === 'dataset' && ownPrompt.trim() && (
             <Button size="xs" variant="ghost"
                     onClick={() => { setOwnPrompt(''); setPromptEdited(true) }}
                     data-testid="dataset-prompt-clear">
-              Use the usual one
+              Back to usual
             </Button>
           )}
         </div>
-        {editingPrompt && !ownPrompt.trim() && inForce.length > 1 && (
-          <p data-testid="dataset-prompt-divergent" className="mb-2 text-xs text-ink-muted">
-            The picked models are asked in {inForce.length} different wordings. This starts
-            from your usual one, and whatever is saved here replaces all of them.
-          </p>
+
+        {sourceChoice === 'dataset' ? (
+          <div className="space-y-2.5">
+            {inherited !== null && picturesLoaded && (
+              <PromptEditor
+                value={editorValue}
+                onChange={(next) => {
+                  const isBackToSeed = !ownPrompt.trim() && next.trim() === seededDatasetPrompt.trim()
+                  setOwnPrompt(isBackToSeed ? '' : next)
+                  setPromptEdited(true)
+                }}
+                pictures={datasetPictures}
+                label="Prompt for this dataset"
+                testId="dataset-prompt"
+              />
+            )}
+            <p className="text-xs text-ink-muted">
+              A model is sent this text with placed pictures in place, then any remaining pictures,
+              then the page.
+            </p>
+            <LlmReferences
+              jobId={jobId}
+              canEdit
+              label="Dataset images"
+              onError={onError}
+              onChanged={onReferencesChanged}
+            />
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {inherited !== null && (
+              <PromptEditor
+                value={inherited}
+                pictures={userPictures}
+                label="Your personal prompt"
+                testId="user-prompt-preview"
+                readOnly
+              />
+            )}
+            <p className="text-xs text-ink-muted">
+              Uses your personal prompt and images without changing the dataset&apos;s own wording.{' '}
+              <Link to="/settings?section=llm" className="text-accent-ink underline hover:no-underline">
+                Edit in Settings
+              </Link>
+            </p>
+          </div>
         )}
-        {editingPrompt && (
-          <Textarea
-            value={ownPrompt || seed}
-            onChange={(e) => { setOwnPrompt(e.target.value); setPromptEdited(true) }}
-            rows={16}
-            aria-label="Prompt for this dataset"
-            data-testid="dataset-prompt"
-            placeholder="Replaces the usual wording entirely"
-            className="mb-2 w-full font-mono text-xs"
-          />
-        )}
-        <LlmReferences jobId={jobId} canEdit label="Images" onError={onError} onSummary={onPictures} />
       </Section>
 
       <Section title="When they agree" hint={AGREE_HINT} testId="llm-when-they-agree">

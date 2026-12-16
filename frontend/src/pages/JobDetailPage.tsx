@@ -1516,6 +1516,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
           autocheck={job.llm_autocheck ?? false}
           consensusWithOcr={job.llm_consensus_with_ocr ?? false}
           prompt={job.llm_prompt ?? ''}
+          promptSource={job.llm_prompt_source ?? 'dataset'}
           keptInHouse={!job.data_use.external_llm}
           withDocuments={documents.length > 0}
           onClose={() => setLlmOpen(false)}

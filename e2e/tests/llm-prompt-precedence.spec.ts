@@ -19,7 +19,7 @@ async function setPersonalPrompt(text: string | null) {
   expect((await backendFetch('/api/llm/prompt', { headers: DEV })).prompt).toBe(text ?? '')
 }
 
-async function seedEchoWithOwnWording(connection: string, wording: string) {
+async function seedEchoWithLegacyModelWording(connection: string, wording: string) {
   const seeded = await seedLlmConnection(connection, [ECHO], DEV)
   const model = seeded.models[0]
   await backendFetch(`/api/llm/models/${model.id}`, {
@@ -27,19 +27,17 @@ async function seedEchoWithOwnWording(connection: string, wording: string) {
     headers: { 'Content-Type': 'application/json', ...DEV },
     body: JSON.stringify({ prompt: wording }),
   })
-  const after = await backendFetch('/api/llm/connections', { headers: DEV })
-  const stored = after.connections.find((c: { id: number }) => c.id === seeded.id).models[0]
-  expect(stored.prompt).toBe(wording)
+  return model.id
 }
 
-test.describe('Scenario: a model with wording of its own', () => {
+test.describe('Scenario: prompt hierarchy and run-time choice (#35)', () => {
   test.afterEach(async () => setPersonalPrompt(null))
 
-  test("the model's wording beats the personal default", async ({ page }) => {
-    const connection = uniqueName('Echo own words')
-    await seedEchoWithOwnWording(connection, 'Model rules.')
+  test('legacy per-model wording is retired; personal default wins and legacy note is clearable', async ({ page }) => {
+    const connection = uniqueName('Echo legacy model')
+    await seedEchoWithLegacyModelWording(connection, 'Legacy model rules.')
     await setPersonalPrompt('My usual rules.')
-    const jobId = await seedDistinctPagesJob(uniqueName('Model wording'), 1, 50)
+    const jobId = await seedDistinctPagesJob(uniqueName('Retired model prompt'), 1, 50)
     await resetLlmStats()
 
     await page.goto(`/jobs/${jobId}`)
@@ -50,23 +48,46 @@ test.describe('Scenario: a model with wording of its own', () => {
     const [pageId] = await jobPageIds(jobId)
     await expect.poll(async () =>
       (await pageCandidates(pageId)).filter((c) => c.source === 'llm').map((c) => c.text),
-    { timeout: 30_000 }).toEqual(['Model rules.'])
+    { timeout: 30_000 }).toEqual(['My usual rules.'])
+
+    // Settings still shows the retired wording read-only so nothing is silently lost.
+    await page.goto('/settings?section=llm')
+    const card = page.locator(`[data-testid="llm-connection"][data-name="${connection}"]`)
+    await card.getByTestId('llm-model-edit').click()
+    await expect(card.getByTestId('llm-legacy-prompt')).toContainText('Legacy model rules.')
+    await card.getByTestId('llm-legacy-prompt-clear').click()
+    await expect(card.getByTestId('llm-legacy-prompt')).toHaveCount(0)
   })
 
-  test("a dataset's own wording starts from the picked model's, the one that would be used",
+  test("switching between Dataset's prompt and Your prompt is remembered without erasing the dataset's",
     async ({ page }) => {
-      const connection = uniqueName('Echo seeded editor')
-      await seedEchoWithOwnWording(connection, 'Model rules.')
-      await setPersonalPrompt('My usual rules.')
-      const jobId = await seedDistinctPagesJob(uniqueName('Editor seed'), 1, 60)
+      const connection = uniqueName('Echo choice')
+      await seedLlmConnection(connection, [ECHO], DEV)
+      await setPersonalPrompt('Personal default rules.')
+      const jobId = await seedDistinctPagesJob(uniqueName('Choice run'), 1, 60)
+      await backendFetch(`/api/jobs/${jobId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...DEV },
+        body: JSON.stringify({ llm_prompt: 'Dataset-specific rules.' }),
+      })
 
       await page.goto(`/jobs/${jobId}`)
       await datasetAction(page, 'llm-read-open')
       await pickModel(page, connection, ECHO).check()
-      const section = page.getByTestId('llm-what-they-see')
-      if ((await section.getAttribute('aria-expanded')) === 'false') await section.click()
-      await page.getByTestId('dataset-prompt-edit').click()
+      // Dataset already has a prompt, so What they see is open on arrival.
+      await expect(page.getByTestId('dataset-prompt')).toHaveText('Dataset-specific rules.')
+      await page.getByTestId('llm-prompt-choice').getByRole('button', { name: 'Your prompt' }).click()
+      await expect(page.getByTestId('user-prompt-preview')).toHaveText('Personal default rules.')
+      await page.getByTestId('llm-start').click()
 
-      await expect(page.getByTestId('dataset-prompt')).toHaveValue('Model rules.')
+      const [pageId] = await jobPageIds(jobId)
+      await expect.poll(async () =>
+        (await pageCandidates(pageId)).filter((c) => c.source === 'llm' && !c.dismissed).map((c) => c.text),
+      { timeout: 30_000 }).toEqual(['Personal default rules.'])
+
+      // Dataset prompt was kept intact, and the choice ('user') was remembered on the job.
+      const job = await backendFetch(`/api/jobs/${jobId}`, { headers: DEV })
+      expect(job.llm_prompt).toBe('Dataset-specific rules.')
+      expect(job.llm_prompt_source).toBe('user')
     })
 })

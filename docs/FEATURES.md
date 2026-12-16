@@ -556,14 +556,20 @@ reader.
   Connections are private; an admin can publish one to everyone, and mark one as
   **Self-hosted** for datasets that keep their pages in the house ([Data use](#data-use)).
   API keys are stored encrypted and never shown again in full.
-- Each model can have its own prompt, token limit and extra request fields. A dataset can
-  have its own prompt and up to four reference images (for example a glyph chart).
+- Each model keeps its own image size, token limit, concurrency cap and extra request
+  fields under **Settings**. Prompts live in two places: **Your default prompt** under
+  Settings and a dataset's own prompt in the transcribe dialog (any older per-model prompt
+  is shown read-only under the model's Settings so it can be copied or cleared).
 - **Your default prompt** under Settings is always open and saves itself as you type; it
   says whether it is the shipped wording or your own, and **Back to shipped** resets it.
-  Place your reference images in it at the cursor: each sits in the text as a small picture
-  you can remove, and a model receives exactly that order - your text with the pictures
-  where they stand, then any of your pictures it does not place, then the page. Deleting a
-  picture takes it out of the wording too.
+  Both personal and dataset prompts let you attach up to four reference images (for example
+  a glyph chart), give each a short caption sent beside the image, reorder them, and place
+  or drag images directly into the prompt text where they belong. A model receives that
+  exact order - text with placed pictures in place, then any remaining pictures, then the
+  page. Deleting a picture takes it out of the wording too.
+- In the transcribe dialog, switch between **Dataset's prompt** and **Your prompt** for a
+  run without overwriting the dataset's wording; the choice is remembered per dataset and
+  every reading records the exact prompt text, source and version it ran with.
 - Start a reading from the dataset, a page selection, or a single page in the viewer. The
   dialog shows the number of calls before anything is sent. A scan already read by the
   same model and prompt is not sent again.

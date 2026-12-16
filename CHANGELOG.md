@@ -10,6 +10,11 @@ the version in the app's footer opens.
 
 ### Changed
 
+- LLM prompts: retired per-model prompts from the active hierarchy (existing ones stay visible
+  read-only to copy or clear), added inline image placement and drag-and-drop chips to dataset
+  prompts, added reference image captions and reordering, added a Dataset's prompt / Your prompt
+  switch in the transcribe dialog (remembered per dataset), and recorded the exact prompt text,
+  source and version on each reading (#35).
 - Account roles: Annotators and Reviewers can now run and re-run models (without discarding
   checked lines), cancel runs, run and remove LLM/ground-truth readings (scoped strictly to the
   current dataset), manage reference documents, edit dataset settings, page types, layout

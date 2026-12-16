@@ -78,7 +78,10 @@ def fetch(prepared: dict) -> dict:
                                        prepared['extra'])
     except llm_client.LlmError as exc:
         return {'error': str(exc)}
-    return {**answer, 'prompt_hash': prepared['prompt_hash']}
+    return {**answer, 'prompt_hash': prepared['prompt_hash'],
+            'prompt_text': prepared.get('prompt_text'),
+            'prompt_source': prepared.get('prompt_source'),
+            'prompt_version': prepared.get('prompt_version')}
 
 
 class _Slots:

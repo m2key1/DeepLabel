@@ -14,11 +14,11 @@ const DEV = identity('dev', 'admin')
 const ECHO = 'stub-echo'
 
 /** The prompt lives in the dialog's "What they see" section, folded away unless the
- *  dataset already has wording of its own. */
+ *  dataset already has wording of its own; once opened, the editor is always ready. */
 async function openPromptEditor(page: import('@playwright/test').Page) {
   const section = page.getByTestId('llm-what-they-see')
   if ((await section.getAttribute('aria-expanded')) === 'false') await section.click()
-  await page.getByTestId('dataset-prompt-edit').click()
+  await expect(page.getByTestId('dataset-prompt')).toBeVisible()
 }
 
 async function readAndEcho(page: import('@playwright/test').Page, jobId: string,
@@ -96,7 +96,7 @@ test.describe('Scenario: deciding how the models are asked', () => {
       await openPromptEditor(page)
       // It starts from what would be used anyway, so replacing means editing rather than
       // starting from nothing and losing the rules underneath.
-      await expect(page.getByTestId('dataset-prompt')).toHaveValue('My usual rules.')
+      await expect(page.getByTestId('dataset-prompt')).toHaveText('My usual rules.')
       await page.getByTestId('dataset-prompt')
         .fill('My usual rules.\nThis volume is a parish register; Coop. stays Coop.')
       await pickModel(page, connection, ECHO).check()
@@ -274,4 +274,53 @@ test.describe('Scenario: a model that thinks before it answers', () => {
       await setPersonalPrompt(page, null)
     }
   })
+
+  test('reference captions and ordering reach the model, and dataset prompts place dataset images (#35)',
+    async ({ page }) => {
+      const connection = uniqueName('Echo captions')
+      await seedLlmConnection(connection, ['stub-echo-all'], DEV)
+      const jobId = await seedDistinctPagesJob(uniqueName('Captioned dataset'), 1, 64)
+
+      await page.goto(`/jobs/${jobId}`)
+      await datasetAction(page, 'llm-read-open')
+      await openPromptEditor(page)
+      await page.getByTestId('llm-reference-file').setInputFiles([
+        { name: 'first.png', mimeType: 'image/png', buffer: scanPng(120, 60, 11) },
+        { name: 'second.png', mimeType: 'image/png', buffer: scanPng(120, 60, 19) },
+      ])
+      await expect(page.getByTestId('llm-reference')).toHaveCount(2)
+
+      // Add a caption to the first image and reorder second before first.
+      const firstCard = page.locator('[data-testid="llm-reference"][data-name="first.png"]')
+      await firstCard.getByTestId('llm-reference-caption').fill('long s chart')
+      await firstCard.getByTestId('llm-reference-caption').press('Enter')
+      await expect.poll(async () => {
+        const list = await backendFetch(`/api/llm/references?job_id=${jobId}`, { headers: DEV })
+        return list.references.find((r: { filename: string }) => r.filename === 'first.png')?.caption
+      }).toBe('long s chart')
+
+      const secondCard = page.locator('[data-testid="llm-reference"][data-name="second.png"]')
+      await secondCard.getByTestId('move-llm-reference-left').click()
+      await expect.poll(async () => {
+        const list = await backendFetch(`/api/llm/references?job_id=${jobId}`, { headers: DEV })
+        return list.references.map((r: { filename: string }) => r.filename)
+      }).toEqual(['second.png', 'first.png'])
+
+      // Place first.png inline in the dataset prompt.
+      const editor = page.getByTestId('dataset-prompt')
+      await editor.fill('Chart: ')
+      await page.locator('[data-testid="prompt-place-picture"][data-name="first.png"]').click()
+      await editor.pressSequentially(' then read.')
+      await pickModel(page, connection, 'stub-echo-all').check()
+      await page.getByTestId('llm-start').click()
+
+      const [pageId] = await jobPageIds(jobId)
+      await expect.poll(async () => (await pageCandidates(pageId))
+        .filter((c) => c.source === 'llm' && !c.dismissed).map((c) => c.text), { timeout: 30_000 })
+        .toEqual([
+          'Chart: [Image: long s chart]\n[image] then read.\n\nBefore the page you are shown 2 reference images. '
+          + 'The last image is the page to transcribe; everything before it is reference material and '
+          + 'is never transcribed.[image][image]',
+        ])
+    })
 })

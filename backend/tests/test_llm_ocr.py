@@ -633,17 +633,19 @@ class TestPrompts:
     def test_asking_for_them_again_re_reads_exactly_the_stale_ones(self, conn, monkeypatch):
         calls = []
         fake_provider(monkeypatch, ['First line', 'Second line'], calls)
-        llm_ocr.enqueue(conn, 'j1', [1, 2], ALICE)
+        llm_ocr.enqueue(conn, 'j1', [1], ALICE)
         llm_ocr.drain_once(conn)
-        # Only the second model is given wording of its own, so only its reading goes stale.
-        conn.execute("UPDATE llm_models SET prompt = 'Read this one differently.' WHERE id = 2")
+        # Prompt changes before model 2 reads, so only model 1's earlier reading is stale.
+        conn.execute("UPDATE jobs SET llm_prompt = 'Read this one differently.' WHERE id = 'j1'")
         conn.commit()
+        llm_ocr.enqueue(conn, 'j1', [2], ALICE)
+        llm_ocr.drain_once(conn)
 
         result = llm_ocr.enqueue(conn, 'j1', [1, 2], ALICE, refresh=True)
 
         assert result['refreshed'] == 1
         assert llm_ocr.drain_once(conn) == 1
-        assert calls == ['stub-perfect', 'stub-second', 'stub-second']
+        assert calls == ['stub-perfect', 'stub-second', 'stub-perfect']
         assert llm_ocr.preview(conn, 'j1', [1, 2], ALICE)['stale_prompt'] == 0
 
     def test_asking_again_for_what_has_not_changed_leaves_the_page_alone(self, conn, monkeypatch):
@@ -704,10 +706,10 @@ class TestPrompts:
         llm_ocr.drain_once(conn)
         assert conn.execute('SELECT llm_agree_count FROM lines WHERE id = 1').fetchone()[0] == 2
 
-        conn.execute("UPDATE llm_models SET prompt = 'Say something else.' WHERE id = 2")
+        conn.execute("UPDATE jobs SET llm_prompt = 'Say something else.' WHERE id = 'j1'")
         conn.commit()
         fake_provider(monkeypatch, ['A lone dissent'], [])
-        llm_ocr.enqueue(conn, 'j1', [1, 2], ALICE, refresh=True)
+        llm_ocr.enqueue(conn, 'j1', [2], ALICE, refresh=True)
         llm_ocr.drain_once(conn)
 
         assert conn.execute('SELECT llm_agree_count FROM lines WHERE id = 1').fetchone()[0] == 1
@@ -771,6 +773,7 @@ class TestWhatTheModelIsShown:
     def test_the_wording_says_which_of_the_pictures_is_the_page(self, conn, monkeypatch):
         """Two pictures and no explanation is how a model comes to transcribe the chart."""
         seen = self.prompts_by(monkeypatch)
+        conn.execute("UPDATE jobs SET llm_prompt = 'transcribe' WHERE id = 'j1'")
         llm.add_reference(conn, 'alice', 'j1', 'chart.png', 'image/png', CHART)
 
         llm_ocr.enqueue(conn, 'j1', [1], ALICE)
@@ -782,6 +785,7 @@ class TestWhatTheModelIsShown:
 
     def test_two_charts_are_counted_as_two(self, conn, monkeypatch):
         seen = self.prompts_by(monkeypatch)
+        conn.execute("UPDATE jobs SET llm_prompt = 'transcribe' WHERE id = 'j1'")
         llm.add_reference(conn, 'alice', 'j1', 'chart.png', 'image/png', CHART)
         llm.add_reference(conn, 'alice', 'j1', 'alphabet.png', 'image/png', CHART + b'x')
 
@@ -793,6 +797,7 @@ class TestWhatTheModelIsShown:
 
     def test_nothing_is_said_about_pictures_when_none_are_sent(self, conn, monkeypatch):
         seen = self.prompts_by(monkeypatch)
+        conn.execute("UPDATE jobs SET llm_prompt = 'transcribe' WHERE id = 'j1'")
 
         llm_ocr.enqueue(conn, 'j1', [1], ALICE)
         llm_ocr.drain_once(conn)
@@ -810,19 +815,19 @@ class TestWhatTheModelIsShown:
         return seen
 
     def test_wording_someone_else_wrote_places_none_of_the_runners_pictures(self, conn, monkeypatch):
-        # A model's wording is its publisher's: were its tokens honoured, they would send the
-        # runner's private pictures to the publisher's endpoint.
+        # A dataset's wording may be written by another collaborator: were private picture
+        # tokens honoured there, they would send the runner's private pictures to the endpoint.
         seen = self.sent_by(monkeypatch)
         private = llm.add_reference(conn, 'alice', None, 'mine.png', 'image/png', CHART + b'private')
         llm.add_reference(conn, 'alice', 'j1', 'chart.png', 'image/png', CHART)
-        conn.execute('UPDATE llm_models SET prompt = ? WHERE id = 1', (f'Read. {{{{image:{private}}}}}',))
+        conn.execute("UPDATE jobs SET llm_prompt = ? WHERE id = 'j1'", (f'Read. {{{{image:{private}}}}}',))
         conn.commit()
 
         llm_ocr.enqueue(conn, 'j1', [1], ALICE)
         llm_ocr.drain_once(conn)
 
         assert pictures(seen[0]) == [('image/png', CHART)]
-        assert wording(seen[0]).startswith(f'Read. {{{{image:{private}}}}}\n\nBefore the page')
+        assert wording(seen[0]).startswith('Read. \n\nBefore the page')
 
     def test_the_runners_own_wording_places_their_pictures_where_they_stand(self, conn, monkeypatch):
         seen = self.sent_by(monkeypatch)

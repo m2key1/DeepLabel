@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   createLlmConnection, createLlmModel, deleteLlmConnection, deleteLlmModel, getLlmPrompt,
-  getLlmSettings, listLlmReferences, patchLlmConnection, patchLlmModel, probeLlmConnection, putLlmPrompt,
+  getLlmSettings, patchLlmConnection, patchLlmModel, probeLlmConnection, putLlmPrompt,
   type LlmConnection, type LlmModel, type LlmReference, type LlmSettings,
 } from '../../api'
 import { useAuth } from '../../auth'
@@ -22,26 +22,34 @@ interface Refresh {
   fail: (error: unknown) => void
 }
 
-function ModelRow({ model, editable, shared, inherited, refresh, fail }:
-Refresh & { model: LlmModel; editable: boolean; shared: boolean; inherited: string }) {
-  const [openPrompt, setOpenPrompt] = useState(false)
-  const [prompt, setPrompt] = useState(model.prompt)
+function ModelRow({ model, editable, shared, refresh, fail }:
+Refresh & { model: LlmModel; editable: boolean; shared: boolean }) {
+  const [openSettings, setOpenSettings] = useState(false)
   const [edge, setEdge] = useState(String(model.max_image_edge))
   const [tokens, setTokens] = useState(model.max_tokens === null ? '' : String(model.max_tokens))
   const [extra, setExtra] = useState(model.extra_body === '{}' ? '' : model.extra_body)
   const [atOnce, setAtOnce] = useState(
     model.max_concurrency === null ? '' : String(model.max_concurrency))
+  const [copiedLegacy, setCopiedLegacy] = useState(false)
 
   const save = async () => {
     try {
       await patchLlmModel(model.id, {
-        prompt,
         max_image_edge: Number(edge),
         max_tokens: tokens.trim() ? Number(tokens) : null,
         max_concurrency: atOnce.trim() ? Number(atOnce) : null,
         extra_body: extra.trim() || '{}',
       })
-      setOpenPrompt(false)
+      setOpenSettings(false)
+      refresh()
+    } catch (error) {
+      fail(error)
+    }
+  }
+
+  const clearLegacyPrompt = async () => {
+    try {
+      await patchLlmModel(model.id, { prompt: '' })
       refresh()
     } catch (error) {
       fail(error)
@@ -81,8 +89,8 @@ Refresh & { model: LlmModel; editable: boolean; shared: boolean; inherited: stri
               <Toggle on={model.enabled} onClick={toggle} data-testid="llm-model-toggle">
                 {model.enabled ? 'Enabled' : 'Disabled'}
               </Toggle>
-              <Button size="xs" onClick={() => setOpenPrompt(!openPrompt)} data-testid="llm-model-edit">
-                Prompt
+              <Button size="xs" onClick={() => setOpenSettings(!openSettings)} data-testid="llm-model-edit">
+                Settings
               </Button>
               <Button size="xs" variant="danger" onClick={remove} data-testid="llm-model-delete">
                 Remove
@@ -91,20 +99,33 @@ Refresh & { model: LlmModel; editable: boolean; shared: boolean; inherited: stri
           )}
         </div>
       </div>
-      {openPrompt && (
+      {openSettings && (
         <div className="mt-2 space-y-2">
-          <Textarea
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            rows={8}
-            placeholder={inherited}
-            aria-label={`Prompt for ${model.label}`}
-            data-testid="llm-prompt"
-            className="w-full font-mono text-xs"
-          />
-          <p className="text-xs text-ink-muted">
-            {prompt.trim() ? 'Its own wording.' : 'Follows your default.'}
-          </p>
+          {model.prompt.trim() && (
+            <div data-testid="llm-legacy-prompt"
+                 className="rounded border border-warn/40 bg-warn/10 p-2 text-xs text-ink">
+              <div className="mb-1 flex flex-wrap items-center gap-2">
+                <span className="font-medium text-warn">Retired per-model prompt (no longer sent)</span>
+                <Button
+                  size="xs"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(model.prompt)
+                    setCopiedLegacy(true)
+                    window.setTimeout(() => setCopiedLegacy(false), 1500)
+                  }}
+                >
+                  {copiedLegacy ? 'Copied' : 'Copy'}
+                </Button>
+                <Button size="xs" variant="ghost" onClick={clearLegacyPrompt}
+                        data-testid="llm-legacy-prompt-clear">
+                  Clear
+                </Button>
+              </div>
+              <pre className="max-h-32 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-ink-muted">
+                {model.prompt}
+              </pre>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-3">
             <label className="text-xs text-ink-muted">
               Longest image edge
@@ -235,8 +256,8 @@ function AddModel({ connection, refresh, fail }: Refresh & { connection: LlmConn
   )
 }
 
-function ConnectionCard({ connection, secretConfigured, inherited, refresh, fail }:
-Refresh & { connection: LlmConnection; secretConfigured: boolean; inherited: string }) {
+function ConnectionCard({ connection, secretConfigured, refresh, fail }:
+Refresh & { connection: LlmConnection; secretConfigured: boolean }) {
   const { isAdmin } = useAuth()
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(connection.name)
@@ -364,7 +385,7 @@ Refresh & { connection: LlmConnection; secretConfigured: boolean; inherited: str
         ) : (
           connection.models.map((model) => (
             <ModelRow key={model.id} model={model} editable={connection.editable}
-                      shared={connection.shared} inherited={inherited} refresh={refresh} fail={fail} />
+                      shared={connection.shared} refresh={refresh} fail={fail} />
           ))
         )}
         {connection.editable && <AddModel connection={connection} refresh={refresh} fail={fail} />}
@@ -407,13 +428,17 @@ export function LlmConnections() {
       })
       .catch(() => undefined)
   }, [])
-  const refreshPictures = useCallback(() => {
-    listLlmReferences()
-      .then((r) => setPictures(r.inherited ? [] : r.references))
+  const onReferencesChanged = useCallback((listing: { inherited: boolean; references: LlmReference[] }) => {
+    setPictures(listing.inherited ? [] : listing.references)
+    setPicturesLoaded(true)
+    // Deleting a reference strips its token server-side; sync the editor if needed.
+    getLlmPrompt()
+      .then((r) => {
+        setPersonal(r.prompt)
+        setWording((cur) => (cur === null || cur === r.prompt || (!r.prompt && cur === r.default) ? cur : (r.prompt || r.default)))
+      })
       .catch(() => undefined)
-      .finally(() => setPicturesLoaded(true))
   }, [])
-  useEffect(refreshPictures, [refreshPictures])
 
   useEffect(refresh, [refresh])
 
@@ -478,9 +503,6 @@ export function LlmConnections() {
 
   if (!settings) return null
 
-  // What a model with no wording of its own is asked with, shown as its placeholder.
-  const inherited = personal || shipped
-
   return (
     <Section
       title="Language models for pre-annotation"
@@ -510,13 +532,14 @@ export function LlmConnections() {
                         label="Your default prompt" testId="default-prompt" />
         )}
         <p className="mt-1 text-xs text-ink-muted">
-          Used by every model without its own wording, on your runs. A model is sent your text with
-          the pictures where they stand, then any of your pictures it does not place, then the page.
+          Used on your runs whenever a dataset has no prompt of its own (or when you pick Your
+          prompt). A model is sent your text with placed pictures in place, then any remaining
+          pictures, then the page.
         </p>
       </div>
 
       <div className="mb-4 rounded border border-line p-3">
-        <LlmReferences canEdit={settings.enabled} onError={setError} onSummary={refreshPictures} />
+        <LlmReferences canEdit={settings.enabled} onError={setError} onChanged={onReferencesChanged} />
       </div>
 
       {!settings.enabled ? (
@@ -547,7 +570,7 @@ export function LlmConnections() {
       ) : (
         settings.connections.map((connection) => (
           <ConnectionCard key={connection.id} connection={connection}
-                          secretConfigured={settings.secret_configured} inherited={inherited}
+                          secretConfigured={settings.secret_configured}
                           refresh={refresh} fail={fail} />
         ))
       )}

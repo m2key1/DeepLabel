@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     -- This dataset's own prompt, which replaces the model's rather than adding to it -
     -- material this specific is usually worth saying in full. Empty uses the model's.
     llm_prompt TEXT NOT NULL DEFAULT '',
+    llm_prompt_version INTEGER NOT NULL DEFAULT 0,
+    llm_prompt_source TEXT NOT NULL DEFAULT 'dataset',
     -- Whether pages added to this dataset arrive as test pages.
     new_pages_test INTEGER NOT NULL DEFAULT 0,
     -- One shared remark on the dataset, and who last wrote it when.
@@ -552,6 +554,7 @@ CREATE TABLE IF NOT EXISTS llm_references (
     job_id TEXT REFERENCES jobs(id) ON DELETE CASCADE,
     order_idx INTEGER NOT NULL DEFAULT 0,
     filename TEXT NOT NULL DEFAULT '',
+    caption TEXT NOT NULL DEFAULT '',
     mime TEXT NOT NULL DEFAULT 'image/png',
     bytes BLOB NOT NULL,
     digest TEXT NOT NULL,
@@ -561,6 +564,7 @@ CREATE INDEX IF NOT EXISTS idx_llm_references_scope ON llm_references(owner, job
 CREATE TABLE IF NOT EXISTS llm_prompts (
     owner TEXT PRIMARY KEY,
     prompt TEXT NOT NULL DEFAULT '',
+    version INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 -- One model a connection offers. Several per connection is the point: one endpoint, one
@@ -671,6 +675,10 @@ CREATE TABLE IF NOT EXISTS llm_reads (
     -- because the prompt changed, but the dataset can see that it was read under older
     -- wording and ask for it again.
     prompt_hash TEXT,
+    prompt_text TEXT,
+    prompt_source TEXT,
+    prompt_version INTEGER,
+    prompt_choice TEXT,
     -- The dataset that asked for it, whose wording was used. A reading serves every
     -- dataset holding the scan, so the others may see it was read under other wording.
     job_id TEXT,
@@ -1165,6 +1173,18 @@ def _prepare_connection(conn: sqlite3.Connection, db_path: Path) -> sqlite3.Conn
         conn.execute('ALTER TABLE llm_reads ADD COLUMN prompt_hash TEXT')
     if 'previous_text' not in read_cols:
         conn.execute('ALTER TABLE llm_reads ADD COLUMN previous_text TEXT')
+    if 'prompt_text' not in read_cols:
+        conn.execute('ALTER TABLE llm_reads ADD COLUMN prompt_text TEXT')
+    if 'prompt_source' not in read_cols:
+        conn.execute('ALTER TABLE llm_reads ADD COLUMN prompt_source TEXT')
+    if 'prompt_version' not in read_cols:
+        conn.execute('ALTER TABLE llm_reads ADD COLUMN prompt_version INTEGER')
+    if 'prompt_choice' not in read_cols:
+        conn.execute('ALTER TABLE llm_reads ADD COLUMN prompt_choice TEXT')
+    if 'caption' not in {row[1] for row in conn.execute('PRAGMA table_info(llm_references)')}:
+        conn.execute("ALTER TABLE llm_references ADD COLUMN caption TEXT NOT NULL DEFAULT ''")
+    if 'version' not in {row[1] for row in conn.execute('PRAGMA table_info(llm_prompts)')}:
+        conn.execute('ALTER TABLE llm_prompts ADD COLUMN version INTEGER NOT NULL DEFAULT 1')
     if 'previous_text' not in {row[1] for row in conn.execute('PRAGMA table_info(gt_reads)')}:
         conn.execute('ALTER TABLE gt_reads ADD COLUMN previous_text TEXT')
     candidate_cols = {row[1] for row in conn.execute('PRAGMA table_info(candidates)')}
@@ -1176,6 +1196,10 @@ def _prepare_connection(conn: sqlite3.Connection, db_path: Path) -> sqlite3.Conn
         conn.execute('ALTER TABLE candidates ADD COLUMN set_aside_at INTEGER')
     if 'llm_prompt' not in job_cols:
         conn.execute("ALTER TABLE jobs ADD COLUMN llm_prompt TEXT NOT NULL DEFAULT ''")
+    if 'llm_prompt_version' not in job_cols:
+        conn.execute('ALTER TABLE jobs ADD COLUMN llm_prompt_version INTEGER NOT NULL DEFAULT 0')
+    if 'llm_prompt_source' not in job_cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN llm_prompt_source TEXT NOT NULL DEFAULT 'dataset'")
     if 'llm_model_ids' not in job_cols:
         # Which language models this dataset is read with, as a JSON list of llm_models ids
         # (the trainings.dataset_job_ids precedent), how many must agree before a line is
@@ -2072,6 +2096,8 @@ def job_row_to_dict(row: sqlite3.Row) -> dict:
     job['ocr_convention_read'] = json.loads(read) if read is not None else None
     job['llm_consensus_min'] = int(job.get('llm_consensus_min') or 2)
     job['llm_autocheck'] = bool(job.get('llm_autocheck', 0))
+    job['llm_prompt_version'] = int(job.get('llm_prompt_version') or 0)
+    job['llm_prompt_source'] = job.get('llm_prompt_source') or 'dataset'
     job['double_keying'] = bool(job.get('double_keying', 0))
     job['keying_from_empty'] = bool(job.get('keying_from_empty', 0))
     job['llm_consensus_with_ocr'] = bool(job.get('llm_consensus_with_ocr', 0))

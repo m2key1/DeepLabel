@@ -19,6 +19,8 @@ from app import config
 
 MAX_NAME_LENGTH = 80
 MAX_PROMPT_LENGTH = 8000
+MAX_CAPTION_LENGTH = 200
+PROMPT_SOURCES = ('dataset', 'user')
 MIN_IMAGE_EDGE = 256
 MAX_IMAGE_EDGE = 6000
 KEY_HINT_CHARS = 4
@@ -283,28 +285,43 @@ def user_prompt(conn, username: str) -> str:
     return row['prompt'] if row else ''
 
 
+def user_prompt_info(conn, username: str) -> tuple[str, int]:
+    """This person's own default wording and its revision number, or ('', 0) when unset."""
+    row = conn.execute('SELECT prompt, version FROM llm_prompts WHERE owner = ?', (username,)).fetchone()
+    if not row or not row['prompt']:
+        return '', 0
+    return row['prompt'], int(row['version'] or 1)
+
+
 def set_user_prompt(conn, username: str, prompt: str) -> str:
     """Save a personal default. Empty restores the shipped one rather than asking a model
     to transcribe with no instructions at all."""
     prompt = prompt.strip()
+    existing = conn.execute('SELECT prompt, version FROM llm_prompts WHERE owner = ?', (username,)).fetchone()
+    if not prompt:
+        version = 0
+    elif existing is not None and existing['prompt'] == prompt:
+        version = max(1, int(existing['version'] or 1))
+    else:
+        version = (int(existing['version'] or 0) if existing is not None else 0) + 1
     conn.execute(
-        'INSERT INTO llm_prompts (owner, prompt, updated_at) VALUES (?,?,datetime(\'now\')) '
-        "ON CONFLICT(owner) DO UPDATE SET prompt = excluded.prompt, updated_at = datetime('now')",
-        (username, prompt))
+        'INSERT INTO llm_prompts (owner, prompt, version, updated_at) VALUES (?,?,?,datetime(\'now\')) '
+        "ON CONFLICT(owner) DO UPDATE SET prompt = excluded.prompt, version = excluded.version, "
+        "updated_at = datetime('now')",
+        (username, prompt, version))
     conn.commit()
     return prompt
 
 
-def effective_prompt(conn, model: dict, username: str, job_prompt: str = '') -> str:
-    """What this model is actually asked with, most specific first: the dataset's own
-    wording, then the model's, then the running person's default, then the shipped one.
-
-    The dataset replaces rather than extends - material that needs saying in full usually
-    needs saying in full - which is why the dialog seeds its box with what is in force
-    rather than an empty one.
-    """
-    return (job_prompt or '').strip() or (model.get('prompt') or '').strip() \
-        or user_prompt(conn, username) or DEFAULT_PROMPT
+def effective_prompt(conn, model: dict | None, username: str, job_prompt: str = '',
+                     prompt_source: str = 'dataset') -> str:
+    """What this reading is asked with: when `prompt_source` is 'user', the running
+    person's default (or the shipped one); otherwise the dataset's own wording, falling
+    back to the running person's default and then the shipped one. Per-model prompts are
+    retired from the active hierarchy."""
+    if prompt_source == 'user':
+        return user_prompt(conn, username) or DEFAULT_PROMPT
+    return (job_prompt or '').strip() or user_prompt(conn, username) or DEFAULT_PROMPT
 
 
 def effective_gt_prompt(job_prompt: str = '') -> str:
@@ -325,14 +342,26 @@ def placeable(conn, username: str, shown: list) -> dict:
     return {row['id']: row for row in [*_held_references(conn, username, None), *shown]}
 
 
-def placing(conn, model: dict, username: str, job_prompt: str, shown: list) -> dict | None:
-    """What the wording in force may place, or None where it places nothing: only a
-    person's own wording places their pictures. A dataset's wording or a model's is
-    someone else's to write, and honoured there it would send the runner's private
-    pictures to wherever the model is."""
-    own = not (job_prompt or '').strip() and not (model.get('prompt') or '').strip() \
-        and user_prompt(conn, username)
-    return placeable(conn, username, shown) if own else None
+def placing(conn, model: dict | None, username: str, job_prompt: str, shown: list,
+            job_id: str | None = None, prompt_source: str = 'dataset') -> dict | None:
+    """What the wording in force may place, or None where it places nothing: a dataset's
+    wording may place only that dataset's own pictures (never the runner's private ones),
+    and a person's own wording may place their own pictures."""
+    if prompt_source == 'user':
+        return placeable(conn, username, shown) if user_prompt(conn, username) else None
+    if (job_prompt or '').strip():
+        if job_id:
+            return {row['id']: row for row in _held_references(conn, username, job_id)}
+        dataset_pics = {row['id']: row for row in shown if row['job_id'] is not None}
+        return dataset_pics or None
+    return placeable(conn, username, shown) if user_prompt(conn, username) else None
+
+
+def _row_caption(row) -> str:
+    try:
+        return (row['caption'] or '').strip()
+    except (KeyError, IndexError, TypeError):
+        return ''
 
 
 def ask_parts(prompt: str, shown: list, pictures: dict | None) -> list[dict]:
@@ -356,12 +385,21 @@ def ask_parts(prompt: str, shown: list, pictures: dict | None) -> list[dict]:
     for i, piece in enumerate(IMAGE_TOKEN.split(prompt) if pictures is not None else [prompt]):
         row = pictures.get(int(piece)) if i % 2 and pictures is not None else None
         if row is not None:
+            caption = _row_caption(row)
+            if caption:
+                say(f'[Image: {caption}]\n')
             parts.append({'mime': row['mime'], 'data': row['bytes']})
             placed.add(row['id'])
         elif not i % 2:
             say(piece)
-    rest = [{'mime': row['mime'], 'data': row['bytes']} for row in shown if row['id'] not in placed]
-    count = sum(1 for part in parts if 'mime' in part) + len(rest)
+    unplaced = [row for row in shown if row['id'] not in placed]
+    rest: list[dict] = []
+    for row in unplaced:
+        caption = _row_caption(row)
+        if caption:
+            rest.append({'text': f'[Image: {caption}]\n'})
+        rest.append({'mime': row['mime'], 'data': row['bytes']})
+    count = sum(1 for part in parts if 'mime' in part) + len(unplaced)
     if count:
         note = REFERENCE_NOTE.format(count=count, plural='' if count == 1 else 's')
         say(f'\n\n{note}' if parts and 'text' in parts[-1] else note)
@@ -374,6 +412,40 @@ def own_pictures_only(conn, username: str, prompt: str) -> str:
     return IMAGE_TOKEN.sub(lambda found: found.group(0) if int(found.group(1)) in own else '', prompt)
 
 
+def job_pictures_only(conn, job_id: str, prompt: str) -> str:
+    """The wording with any picture that does not belong to this dataset taken out."""
+    dataset_pics = {row['id'] for row in _held_references(conn, '', job_id)}
+    return IMAGE_TOKEN.sub(
+        lambda found: found.group(0) if int(found.group(1)) in dataset_pics else '', prompt)
+
+
+def resolve_ask(conn, job_id: str | None, username: str, prompt_choice: str = 'dataset') -> dict:
+    """Resolve the wording, reference pictures, placement map, source provenance, and digest
+    for one run under `prompt_choice` ('dataset' or 'user')."""
+    choice = prompt_choice if prompt_choice in PROMPT_SOURCES else 'dataset'
+    if choice == 'user':
+        up, uver = user_prompt_info(conn, username)
+        prompt, source, version = (up, 'user', uver) if up else (DEFAULT_PROMPT, 'default', 0)
+        shown = references(conn, username, job_id, prompt_source='user')
+        pictures = placeable(conn, username, shown) if up else None
+    else:
+        job = conn.execute('SELECT llm_prompt, llm_prompt_version FROM jobs WHERE id = ?',
+                           (job_id,)).fetchone() if job_id else None
+        jp = (job['llm_prompt'] if job else '') or ''
+        jver = int(job['llm_prompt_version'] or 0) if job else 0
+        shown = references(conn, username, job_id, prompt_source='dataset')
+        if jp.strip():
+            prompt, source, version = jp.strip(), 'dataset', jver or 1
+            pictures = {row['id']: row for row in _held_references(conn, username, job_id)} if job_id else None
+        else:
+            up, uver = user_prompt_info(conn, username)
+            prompt, source, version = (up, 'user', uver) if up else (DEFAULT_PROMPT, 'default', 0)
+            pictures = placeable(conn, username, shown) if up else None
+    return {'prompt': prompt, 'shown': shown, 'pictures': pictures,
+            'prompt_source': source, 'prompt_version': version,
+            'prompt_hash': ask_digest(prompt, shown)}
+
+
 # What a model can be shown before the page, and how much of it. Small because every
 # picture is sent with every page: a chart is a chart, not an album.
 MAX_REFERENCES = 4
@@ -381,10 +453,12 @@ MAX_REFERENCE_BYTES = 4 * 1024 * 1024
 REFERENCE_MIMES = ('image/png', 'image/jpeg', 'image/webp', 'image/gif')
 
 
-def references(conn, username: str, job_id: str | None = None) -> list:
-    """The pictures shown before the page, in the order they are sent: the dataset's own
-    set where it has one, otherwise this person's default. A dataset replaces rather than
-    extends, the way its prompt does - a corpus with its own chart wants only that one."""
+def references(conn, username: str, job_id: str | None = None, prompt_source: str = 'dataset') -> list:
+    """The pictures shown before the page, in the order they are sent: under 'user' always
+    the person's own set; otherwise the dataset's own set where it has one, else this
+    person's default."""
+    if prompt_source == 'user':
+        return _held_references(conn, username, None)
     own = _held_references(conn, username, job_id) if job_id else []
     return own or _held_references(conn, username, None)
 
@@ -425,30 +499,66 @@ def add_reference(conn, owner: str, job_id: str | None, filename: str, mime: str
 
 
 def delete_reference(conn, reference_id: int) -> bool:
-    """Forget a picture, and take it out of the wording of whoever placed it."""
-    row = conn.execute('SELECT owner FROM llm_references WHERE id = ?', (reference_id,)).fetchone()
+    """Forget a picture, and take it out of the wording of whichever scope placed it."""
+    row = conn.execute('SELECT owner, job_id FROM llm_references WHERE id = ?', (reference_id,)).fetchone()
     deleted = conn.execute('DELETE FROM llm_references WHERE id = ?', (reference_id,)).rowcount
     if row is not None:
-        held = user_prompt(conn, row['owner'])
-        kept = IMAGE_TOKEN.sub(lambda found: '' if int(found.group(1)) == reference_id else found.group(0), held)
-        if kept != held:
-            conn.execute('UPDATE llm_prompts SET prompt = ? WHERE owner = ?', (kept, row['owner']))
+        if row['job_id']:
+            job_row = conn.execute('SELECT llm_prompt FROM jobs WHERE id = ?', (row['job_id'],)).fetchone()
+            held = (job_row['llm_prompt'] if job_row else '') or ''
+            kept = IMAGE_TOKEN.sub(
+                lambda found: '' if int(found.group(1)) == reference_id else found.group(0), held)
+            if kept != held:
+                conn.execute('UPDATE jobs SET llm_prompt = ? WHERE id = ?', (kept, row['job_id']))
+        else:
+            held = user_prompt(conn, row['owner'])
+            kept = IMAGE_TOKEN.sub(
+                lambda found: '' if int(found.group(1)) == reference_id else found.group(0), held)
+            if kept != held:
+                conn.execute('UPDATE llm_prompts SET prompt = ? WHERE owner = ?', (kept, row['owner']))
     conn.commit()
     return bool(deleted)
+
+
+def set_reference_caption(conn, reference_id: int, caption: str) -> dict:
+    """Set or clear a short caption sent alongside a reference image."""
+    clean = caption.strip()
+    if len(clean) > MAX_CAPTION_LENGTH:
+        raise ValueError(f'caption must be at most {MAX_CAPTION_LENGTH} characters')
+    conn.execute('UPDATE llm_references SET caption = ? WHERE id = ?', (clean, reference_id))
+    conn.commit()
+    row = conn.execute('SELECT * FROM llm_references WHERE id = ?', (reference_id,)).fetchone()
+    return reference_payload(row)
+
+
+def reorder_references(conn, owner: str, job_id: str | None, ids: list[int]) -> list[dict]:
+    """Reorder one scope's reference images; `ids` must list every image in that scope once."""
+    held = _held_references(conn, owner, job_id)
+    expected = {row['id'] for row in held}
+    if len(ids) != len(expected) or set(ids) != expected:
+        raise ValueError('ids must list every reference image in this scope exactly once')
+    for idx, ref_id in enumerate(ids):
+        conn.execute('UPDATE llm_references SET order_idx = ? WHERE id = ?', (idx, ref_id))
+    conn.commit()
+    return [reference_payload(row) for row in _held_references(conn, owner, job_id)]
 
 
 def reference_payload(row) -> dict:
     """What a reference looks like over the wire - everything but the bytes, which are
     fetched on their own so a list of charts does not carry megabytes."""
     return {'id': row['id'], 'job_id': row['job_id'], 'filename': row['filename'],
+            'caption': _row_caption(row), 'order_idx': row['order_idx'],
             'mime': row['mime'], 'bytes': len(row['bytes']), 'digest': row['digest'][:16],
             'created_at': row['created_at']}
 
 
 def ask_digest(prompt: str, reference_rows: list) -> str:
-    """What a reading was taken under: the wording and the pictures together, in order. A
-    new chart makes the readings taken under the old one stale, exactly as new wording does."""
-    parts = [prompt, *(row['digest'] for row in reference_rows)]
+    """What a reading was taken under: the wording, pictures, and any captions together, in
+    order. A new chart or caption makes readings taken under the old one stale."""
+    parts = [prompt]
+    for row in reference_rows:
+        caption = _row_caption(row)
+        parts.append(f"{row['digest']}:{caption}" if caption else row['digest'])
     return hashlib.sha256('\n'.join(parts).encode()).hexdigest()[:16]
 
 
