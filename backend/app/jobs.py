@@ -224,10 +224,16 @@ def _worker_loop():
     requeue_interrupted(conn)
     swept = 0.0
     while True:
-        if time.monotonic() - swept > SWEEP_SECONDS:
-            recognize_async.sweep(conn)
-            swept = time.monotonic()
-        work = _next_work(conn)
+        try:
+            if time.monotonic() - swept > SWEEP_SECONDS:
+                recognize_async.sweep(conn)
+                swept = time.monotonic()
+            work = _next_work(conn)
+        except Exception:
+            traceback.print_exc()
+            conn.rollback()
+            time.sleep(1)
+            continue
         if work is None:
             time.sleep(1)
             continue
@@ -248,6 +254,12 @@ WORK_TABLES = {'job': 'jobs', 'training': 'trainings', 'evaluation': 'evaluation
 def _fail_work(conn, kind: str, work_id, error: str):
     """One piece of work that raised must not stop the queue, nor be picked up again."""
     conn.rollback()
+    if kind == 'recognition':
+        conn.execute("UPDATE recognition_requests SET status = 'error', error = ?, "
+                     "finished_at = datetime('now') WHERE id = ? AND status IN ('queued', 'running')",
+                     (error, work_id))
+        conn.commit()
+        return
     conn.execute(f"UPDATE {WORK_TABLES[kind]} SET status = 'error', error = ?, pid = NULL "
                  "WHERE id = ? AND status IN ('queued', 'preparing', 'running')", (error, work_id))
     conn.commit()
@@ -373,17 +385,21 @@ def _reocr_batch_loop():
     while True:
         _next_reocr_pass = time.time() + REOCR_INTERVAL
         time.sleep(REOCR_INTERVAL)
-        rows = conn.execute(
-            "SELECT DISTINCT p.job_id FROM lines l "
-            "JOIN elements e ON l.element_id = e.id JOIN pages p ON e.page_id = p.id "
-            "JOIN jobs j ON j.id = p.job_id "
-            "WHERE l.needs_ocr = 1 AND l.deleted = 0 AND j.run_ocr = 1 "
-            f"AND j.status NOT IN ({store.JOB_BUSY_SQL}, 'uploading')").fetchall()
-        for row in rows:
-            conn.execute(
-                "UPDATE jobs SET status = 'queued', phase = NULL, error = NULL "
-                f"WHERE id = ? AND status NOT IN ({store.JOB_BUSY_SQL}, 'uploading')", (row['job_id'],))
-        conn.commit()
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT p.job_id FROM lines l "
+                "JOIN elements e ON l.element_id = e.id JOIN pages p ON e.page_id = p.id "
+                "JOIN jobs j ON j.id = p.job_id "
+                "WHERE l.needs_ocr = 1 AND l.deleted = 0 AND j.run_ocr = 1 "
+                f"AND j.status NOT IN ({store.JOB_BUSY_SQL}, 'uploading')").fetchall()
+            for row in rows:
+                conn.execute(
+                    "UPDATE jobs SET status = 'queued', phase = NULL, error = NULL "
+                    f"WHERE id = ? AND status NOT IN ({store.JOB_BUSY_SQL}, 'uploading')", (row['job_id'],))
+            conn.commit()
+        except Exception:
+            traceback.print_exc()
+            conn.rollback()
 
 
 def start_reocr_batcher():

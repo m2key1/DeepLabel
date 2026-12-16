@@ -1023,20 +1023,30 @@ def review_queue(job_id: str, max_conf: float = 0.85, include_checked: bool = Fa
                        'confidence': r['confidence'], 'flagged': bool(r['flagged'])} for r in rows]}
 
 
-@router.get('/api/jobs/{job_id}/events')
-async def job_events(job_id: str, user: dict = Depends(current_user)):
-    """Server-sent events: status, phase and counters as the dataset progresses."""
+def _job_event_snapshot(job_id: str) -> dict | None:
+    conn = store.connect(config.DB_PATH)
+    try:
+        return store.get_job(conn, job_id)
+    finally:
+        conn.close()
+
+
+def _check_job_event_access(job_id: str, user: dict) -> None:
     conn = store.connect(config.DB_PATH)
     try:
         require_job_access(conn, job_id, user)
     finally:
         conn.close()
 
+
+@router.get('/api/jobs/{job_id}/events')
+async def job_events(job_id: str, request: Request, user: dict = Depends(current_user)):
+    """Server-sent events: status, phase and counters as the dataset progresses."""
+    await asyncio.to_thread(_check_job_event_access, job_id, user)
+
     async def stream():
-        while True:
-            conn = store.connect(config.DB_PATH)
-            job = store.get_job(conn, job_id)
-            conn.close()
+        while not await request.is_disconnected():
+            job = await asyncio.to_thread(_job_event_snapshot, job_id)
             if job is None:
                 break
             payload = {'status': job['status'], 'phase': job['phase'], 'counters': job['counters']}

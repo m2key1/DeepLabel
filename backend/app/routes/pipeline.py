@@ -358,7 +358,15 @@ def rerun_job(job_id: str, body: Rerun, conn=Depends(get_db), me: dict = Depends
     result = rerun_one(conn, job_id, body.from_phase, body.force, user,
                        keep_checked=body.keep_checked, keep_text=body.keep_text, only_missing=body.only_missing)
     conn.commit()
+    drop_box_crops(job_id, body.from_phase)
     return result
+
+
+def drop_box_crops(job_id: str, from_phase: str) -> None:
+    """Element ids change when boxes are re-detected, so every cached crop becomes garbage.
+    Done after the commit so disk deletes never hold SQLite's write lock."""
+    if from_phase in BOX_PHASES:
+        shutil.rmtree(config.job_dir(job_id) / 'crops', ignore_errors=True)
 
 
 def require_rerun_manager(conn, job: dict, user: dict) -> None:
@@ -397,9 +405,8 @@ def rerun_one(conn, job_id: str, from_phase: str, force: bool, user: str,
     reset_to, match = RERUN_FROM[body.from_phase]
     match = _missing(body.from_phase) if only_missing else f'{match} AND {kept_by_type(body.from_phase)}'
     require_rerun(conn, job, body.from_phase, body.force, match)
-    since = store.begin_span(conn)
-
     discarded = rerun_discards(conn, job_id, body.from_phase, only_missing)
+    since = store.begin_span(conn)
     # Deleted pages must never be handed back to the runner.
     pages = f"SELECT id FROM pages WHERE job_id = ? AND deleted = 0 AND {match}"
     realign = body.from_phase in ('align', 'reference')
@@ -461,8 +468,6 @@ def rerun_one(conn, job_id: str, from_phase: str, force: bool, user: str,
         for page_id in marked:
             store.log_revision(conn, 'page', page_id, job_id, f'system:rerun@{user}', 'update',
                                {'id': page_id, 'layout_checked': False})
-        # Element ids change, so every cached crop becomes garbage.
-        shutil.rmtree(config.job_dir(job_id) / 'crops', ignore_errors=True)
     conn.execute(f'UPDATE pages SET status = ? WHERE job_id = ? AND deleted = 0 AND {match}',
                  (reset_to, job_id))
     # Only the pages a switched-on step missed: nothing else is switched on with it, unless
@@ -473,7 +478,7 @@ def rerun_one(conn, job_id: str, from_phase: str, force: bool, user: str,
     store.note_run(conn, job_id, user, f'rerun:{body.from_phase}', since)
     # The counters still describe the discarded work, so the bars would read against
     # stale totals (e.g. 76/75) until the re-run happens to overwrite each one.
-    store.recount_pages(conn, job_id)
+    store.recount_pages(conn, job_id, commit=False)
     return {'ok': True, 'from_phase': body.from_phase, 'discarded': discarded}
 
 
@@ -535,6 +540,8 @@ def newer_models_run(job_id: str, body: NewerModelsRun, conn=Depends(get_db),
     else:
         result = rerun_one(conn, job_id, first, force, user['username'])
     conn.commit()
+    if first != 'ocr':
+        drop_box_crops(job_id, first)
     return result
 
 

@@ -56,8 +56,8 @@ def _readable_pages(conn, job_id: str, page_ids: list[int] | None = None) -> lis
              f'AND {counted_page()} AND content_hash IS NOT NULL')
     args: list = [job_id]
     if page_ids is not None:
-        query += f" AND id IN ({','.join('?' * len(page_ids))})"
-        args.extend(page_ids)
+        query += ' AND id IN (SELECT value FROM json_each(?))'
+        args.append(json.dumps(list(page_ids)))
     return conn.execute(query, args).fetchall()
 
 
@@ -86,9 +86,9 @@ def _stale_reads(conn, job_id: str, model: dict, username: str, hashes: list) ->
         return []
     return conn.execute(
         "SELECT id, content_hash FROM llm_reads WHERE llm_model_id = ? AND status = 'done' "
-        f"AND content_hash IN ({','.join('?' * len(hashes))}) "
+        'AND content_hash IN (SELECT value FROM json_each(?)) '
         'AND (prompt_hash IS NULL OR prompt_hash != ?)',
-        (model['id'], *hashes, expected_digest(conn, model, username, job_id))).fetchall()
+        (model['id'], json.dumps(list(hashes)), expected_digest(conn, model, username, job_id))).fetchall()
 
 
 def preview(conn, job_id: str, model_ids: list[int], user: dict,
@@ -153,10 +153,11 @@ def enqueue(conn, job_id: str, model_ids: list[int], user: dict, refresh: bool =
                 "UPDATE llm_reads SET status = 'pending', error = NULL "
                 "WHERE content_hash = ? AND llm_model_id = ? AND status = 'error'",
                 (page['content_hash'], model['id']))
+        hashes_json = json.dumps([p['content_hash'] for p in pages]) if pages else None
         rows = conn.execute(
-            'SELECT status, COUNT(*) c FROM llm_reads WHERE llm_model_id = ? AND content_hash IN '
-            f"({','.join('?' * len(pages))}) GROUP BY status",
-            (model['id'], *[p['content_hash'] for p in pages])).fetchall() if pages else []
+            'SELECT status, COUNT(*) c FROM llm_reads WHERE llm_model_id = ? '
+            'AND content_hash IN (SELECT value FROM json_each(?)) GROUP BY status',
+            (model['id'], hashes_json)).fetchall() if hashes_json else []
         for row in rows:
             if row['status'] == 'done':
                 reused += row['c']
@@ -170,10 +171,11 @@ def enqueue(conn, job_id: str, model_ids: list[int], user: dict, refresh: bool =
     # ever taken across the instance.
     hashes = [page['content_hash'] for page in pages]
     if hashes:
+        hashes_json = json.dumps(hashes)
         for model in models:
             for row in conn.execute(
                     "SELECT * FROM llm_reads WHERE llm_model_id = ? AND status = 'done' "
-                    f"AND content_hash IN ({','.join('?' * len(hashes))})", (model['id'], *hashes)):
+                    'AND content_hash IN (SELECT value FROM json_each(?))', (model['id'], hashes_json)):
                 distribute(conn, row, job_id=job_id)
     return {'queued': queued, 'reused': reused, 'refreshed': refreshed,
             'models': [{'id': m['id'], 'label': m['label']} for m in models]}
@@ -198,8 +200,9 @@ def retry_failed(conn, job_id: str, user: dict) -> dict:
     failed: dict[int, list[int]] = {}
     for row in conn.execute(
             "SELECT llm_model_id, content_hash FROM llm_reads WHERE status = 'error' "
-            f"AND content_hash IN ({','.join('?' * len(pages))}) "
-            f"AND llm_model_id IN ({','.join('?' * len(models))})", (*pages, *models)):
+            'AND content_hash IN (SELECT value FROM json_each(?)) '
+            'AND llm_model_id IN (SELECT value FROM json_each(?))',
+            (json.dumps(list(pages)), json.dumps(list(models)))):
         failed.setdefault(row['llm_model_id'], []).append(pages[row['content_hash']])
     queued = sum(enqueue(conn, job_id, [model], user, page_ids=ids)['queued'] for model, ids in failed.items())
     return {'queued': queued}
@@ -211,17 +214,18 @@ def status(conn, job_id: str, page_ids: list[int] | None = None) -> dict:
     still working through the rest of the dataset is not this page being read."""
     pages = _readable_pages(conn, job_id, page_ids)
     hashes = [page['content_hash'] for page in pages]
+    hashes_json = json.dumps(hashes) if hashes else None
     model_ids = selected_models(conn, job_id)
     counts = {'pending': 0, 'running': 0, 'done': 0, 'error': 0}
     per_model = []
     for model_id in model_ids:
         row_counts = {'pending': 0, 'running': 0, 'done': 0, 'error': 0}
         label = ''
-        if hashes:
+        if hashes_json:
             for row in conn.execute(
                     'SELECT status, label, COUNT(*) c FROM llm_reads WHERE llm_model_id = ? '
-                    f"AND content_hash IN ({','.join('?' * len(hashes))}) GROUP BY status",
-                    (model_id, *hashes)):
+                    'AND content_hash IN (SELECT value FROM json_each(?)) GROUP BY status',
+                    (model_id, hashes_json)):
                 row_counts[row['status']] = row['c']
                 label = label or row['label']
         for key, value in row_counts.items():
@@ -231,10 +235,10 @@ def status(conn, job_id: str, page_ids: list[int] | None = None) -> dict:
     # reading of the same scan is not this dataset's problem to report.
     errors = [{**dict(row), **_split_error(row['error'])} for row in conn.execute(
         "SELECT llm_model_id id, label, error, COUNT(*) c FROM llm_reads WHERE status = 'error' "
-        f"AND content_hash IN ({','.join('?' * len(hashes))}) "
-        f"AND llm_model_id IN ({','.join('?' * len(model_ids))}) "
+        'AND content_hash IN (SELECT value FROM json_each(?)) '
+        'AND llm_model_id IN (SELECT value FROM json_each(?)) '
         'GROUP BY llm_model_id, label, error LIMIT 5',
-        (*hashes, *model_ids))] if hashes and model_ids else []
+        (hashes_json, json.dumps(list(model_ids))))] if hashes_json and model_ids else []
     return {'pages': len(pages), 'models': per_model, 'errors': errors,
             # Whether the dataset is still waiting on anything, next to the counts that
             # say what it is waiting on.
@@ -259,11 +263,11 @@ def cancel(conn, job_id: str, page_ids: list[int] | None = None, in_flight: bool
     withdrawn = conn.execute(
         f"SELECT id, COALESCE(raw_text, previous_text) kept FROM llm_reads r "
         f"WHERE status IN ({','.join('?' * len(statuses))}) "
-        f"AND content_hash IN ({','.join('?' * len(hashes))}) AND CASE "
+        'AND content_hash IN (SELECT value FROM json_each(?)) AND CASE '
         'WHEN COALESCE(raw_text, previous_text) IS NOT NULL THEN job_id = ? '
         'ELSE EXISTS (SELECT 1 FROM llm_read_jobs a WHERE a.read_id = r.id AND a.job_id = ?) '
         '  OR (job_id = ? AND NOT EXISTS (SELECT 1 FROM llm_read_jobs a WHERE a.read_id = r.id)) '
-        'END', (*statuses, *hashes, job_id, job_id, job_id)).fetchall()
+        'END', (*statuses, json.dumps(hashes), job_id, job_id, job_id)).fetchall()
     for read in withdrawn:
         if read['kept'] is not None:
             conn.execute("UPDATE llm_reads SET status = 'done', raw_text = ? WHERE id = ?",
@@ -302,14 +306,15 @@ def removable(conn, job_id: str, page_id: int | None = None) -> list[dict]:
     hashes = _scans(conn, job_id, page_id)
     if not hashes:
         return []
-    marks = ','.join('?' * len(hashes))
+    hashes_json = json.dumps(hashes)
     return [dict(row) for row in conn.execute(
-        f'SELECT r.llm_model_id id, MAX(r.label) label, COUNT(*) readings, '
-        f'(SELECT COUNT(DISTINCT p.job_id) FROM pages p JOIN candidates c ON c.page_id = p.id '
-        f" WHERE p.content_hash IN ({marks}) AND p.job_id != ? AND p.deleted = 0 AND c.source = 'llm' "
-        f'   AND c.llm_model_id = r.llm_model_id) other_datasets '
-        f'FROM llm_reads r WHERE r.content_hash IN ({marks}) GROUP BY r.llm_model_id ORDER BY r.llm_model_id',
-        (*hashes, job_id, *hashes))]
+        'SELECT r.llm_model_id id, MAX(r.label) label, COUNT(*) readings, '
+        '(SELECT COUNT(DISTINCT p.job_id) FROM pages p JOIN candidates c ON c.page_id = p.id '
+        " WHERE p.content_hash IN (SELECT value FROM json_each(?)) AND p.job_id != ? AND p.deleted = 0 "
+        "   AND c.source = 'llm' AND c.llm_model_id = r.llm_model_id) other_datasets "
+        'FROM llm_reads r WHERE r.content_hash IN (SELECT value FROM json_each(?)) '
+        'GROUP BY r.llm_model_id ORDER BY r.llm_model_id',
+        (hashes_json, job_id, hashes_json))]
 
 
 def remove(conn, job_id: str, model_id: int | None = None, page_id: int | None = None) -> dict:
@@ -321,20 +326,23 @@ def remove(conn, job_id: str, model_id: int | None = None, page_id: int | None =
     hashes = _scans(conn, job_id, page_id)
     if not hashes:
         return {'readings': 0}
-    marks = ','.join('?' * len(hashes))
+    hashes_json = json.dumps(hashes)
     only_model = '' if model_id is None else ' AND llm_model_id = ?'
     model_args = () if model_id is None else (model_id,)
-    reads = conn.execute(f'SELECT id FROM llm_reads WHERE content_hash IN ({marks}){only_model}',
-                         (*hashes, *model_args)).fetchall()
+    reads = conn.execute(
+        f'SELECT id FROM llm_reads WHERE content_hash IN (SELECT value FROM json_each(?)){only_model}',
+        (hashes_json, *model_args)).fetchall()
     for read in reads:
         conn.execute('DELETE FROM llm_read_jobs WHERE read_id = ?', (read['id'],))
         conn.execute('DELETE FROM llm_reads WHERE id = ?', (read['id'],))
     pages = [row['id'] for row in conn.execute(
-        f'SELECT id FROM pages WHERE content_hash IN ({marks}) AND deleted = 0', hashes)]
+        'SELECT id FROM pages WHERE content_hash IN (SELECT value FROM json_each(?)) AND deleted = 0',
+        (hashes_json,))]
     if pages:
         conn.execute(
-            f"DELETE FROM candidates WHERE source = 'llm' AND page_id IN ({','.join('?' * len(pages))})"
-            f'{only_model} AND NOT ({ON_A_CHECKED_LINE})', (*pages, *model_args))
+            "DELETE FROM candidates WHERE source = 'llm' "
+            f'AND page_id IN (SELECT value FROM json_each(?)){only_model} AND NOT ({ON_A_CHECKED_LINE})',
+            (json.dumps(pages), *model_args))
     conn.commit()
     for page_id in pages:
         consensus.settle_page(conn, page_id)

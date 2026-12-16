@@ -145,11 +145,12 @@ def set_aside_readings(conn, line_ids: list[int], revision: int) -> int:
     again. Set aside under the edit's revision, so taking that edit back offers them
     again. A transcription that remembers its geometry is left to find its own way back.
     Returns how many were set aside."""
-    marks = ','.join('?' * len(line_ids))
+    if not line_ids:
+        return 0
     return conn.execute(
         'UPDATE candidates SET dismissed = 1, line_id = NULL, similarity = NULL, set_aside_at = ? '
-        f"WHERE line_id IN ({marks}) AND source = 'llm' AND dismissed = 0",
-        (revision, *line_ids)).rowcount
+        "WHERE line_id IN (SELECT value FROM json_each(?)) AND source = 'llm' AND dismissed = 0",
+        (revision, json.dumps(list(line_ids)))).rowcount
 
 
 def revert_set_aside(conn, page_id: int, from_rev: int, to_rev: int, direction: str) -> int:

@@ -45,7 +45,7 @@ def counted_page(alias: str = '') -> str:
 _progress: dict[str, tuple[float, tuple, dict[str, dict[str, int]]]] = {}
 _progress_lock = threading.Lock()
 _recounting: set[str] = set()
-PROGRESS_TTL = 15
+PROGRESS_TTL = 300
 
 
 def change_stamp(conn) -> tuple:
@@ -98,31 +98,44 @@ def job_progress(conn) -> dict[str, dict[str, int]]:
     a row without adding one anywhere: past it the held answer is still served and the
     full count runs aside, since a request that waited for it showed no datasets at all."""
     key = db_key(conn)
+    stamp = change_stamp(conn)
     with _progress_lock:
-        stamp = change_stamp(conn)
         held = _progress.get(key)
-        moved = moved_jobs(conn, held[1], stamp) if held is not None and held[1] != stamp else set()
-        if held is not None and moved is not None:
-            counted_at, _since, rollup = held
-            if moved:
-                rollup = {job_id: entry for job_id, entry in rollup.items() if job_id not in moved}
-                rollup.update(_count_progress(conn, moved))
+    moved = moved_jobs(conn, held[1], stamp) if held is not None and held[1] != stamp else set()
+    if held is not None and moved is not None:
+        counted_at, _since, rollup = held
+        if moved:
+            updated = _count_progress(conn, moved)
+            with _progress_lock:
+                current = _progress.get(key)
+                base = current[2] if current is not None else rollup
+                rollup = {job_id: entry for job_id, entry in base.items() if job_id not in moved}
+                rollup.update(updated)
                 _progress[key] = (counted_at, stamp, rollup)
-            if time.time() - counted_at >= PROGRESS_TTL:
+        if time.time() - counted_at >= PROGRESS_TTL:
+            with _progress_lock:
                 _recount_aside(key)
-            return rollup
-        rollup = _count_progress(conn)
-        _progress[key] = (time.time(), stamp, rollup)
         return rollup
+    rollup = _count_progress(conn)
+    with _progress_lock:
+        _progress[key] = (time.time(), stamp, rollup)
+    return rollup
 
 
 def refresh_progress(conn, job_id: str):
     """Count one dataset again now, for a write that adds no row the stamp would see."""
     key = db_key(conn)
     with _progress_lock:
+        if key not in _progress:
+            return
+    updated = _count_progress(conn, {job_id})
+    with _progress_lock:
         held = _progress.get(key)
         if held is not None:
-            held[2].update(_count_progress(conn, {job_id}))
+            rollup = {**held[2], **updated}
+            if job_id not in updated:
+                rollup.pop(job_id, None)
+            _progress[key] = (held[0], held[1], rollup)
 
 
 def warm_progress(conn):

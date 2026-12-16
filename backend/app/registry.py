@@ -119,12 +119,11 @@ def line_readers(conn, line_ids) -> dict[int, str]:
     ids = list(line_ids)
     if not ids:
         return {}
-    marks = ','.join('?' * len(ids))
     rows = conn.execute(
         'SELECT r.target_id, r.author, r.job_id FROM revisions r JOIN ('
         "SELECT MAX(id) mid FROM revisions WHERE target_type = 'line' "
-        f"AND author LIKE 'model:ocr@%' AND target_id IN ({marks}) "
-        'GROUP BY target_id) latest ON latest.mid = r.id', (*ids,)).fetchall()
+        "AND author LIKE 'model:ocr@%' AND target_id IN (SELECT value FROM json_each(?)) "
+        'GROUP BY target_id) latest ON latest.mid = r.id', (json.dumps(ids),)).fetchall()
     readers = {}
     named = {line_id: '' for line_id in ids}
     for row in rows:

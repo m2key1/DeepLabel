@@ -1206,3 +1206,42 @@ class TestRemoving:
         with pytest.raises(llm_ocr.CannotRemove, match='checked'):
             llm_ocr.remove_candidate(read, on_checked)
         assert (1, 1, 2) in self._candidates(read)
+
+
+def test_large_datasets_do_not_exceed_sqlite_variable_limit(conn):
+    """Over SQLite's variable ceiling, interpolating IN (?, ...) crashes; json_each avoids the limit (#179)."""
+    import sqlite3
+    from app import registry
+    conn.executemany(
+        "INSERT INTO pages (job_id, idx, filename, source_file, status, content_hash) "
+        "VALUES ('j1', ?, ?, '/p.png', 'done', ?)",
+        [(i, f'p{i}.png', f'hash-{i}') for i in range(10, 610)])
+    conn.commit()
+    conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+
+    assert llm_ocr.removable(conn, 'j1') == []
+    ids = list(range(1, 1201))
+    assert len(store.latest_revisions(conn, 'line', ids)) == 1200
+    assert len(registry.line_readers(conn, ids)) == 1200
+
+
+def test_llm_queue_drain_once_shuts_down_its_thread_pool(conn, monkeypatch):
+    """drain_once must not leak a live ThreadPoolExecutor on every call (#179)."""
+    pools = []
+    real_tpe = llm_queue.ThreadPoolExecutor
+
+    class TrackedPool(real_tpe):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.was_shut_down = False
+            pools.append(self)
+
+        def shutdown(self, *args, **kwargs):
+            self.was_shut_down = True
+            return super().shutdown(*args, **kwargs)
+
+    monkeypatch.setattr(llm_queue, 'ThreadPoolExecutor', TrackedPool)
+
+    llm_ocr.drain_once(conn)
+
+    assert pools and all(p.was_shut_down for p in pools)

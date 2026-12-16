@@ -1233,8 +1233,14 @@ def connect(db_path: Path) -> sqlite3.Connection:
         conn.execute('ALTER TABLE trainings ADD COLUMN preflight_id INTEGER REFERENCES training_preflights(id)')
     if 'lm_build' not in training_cols:
         conn.execute('ALTER TABLE trainings ADD COLUMN lm_build TEXT')
+    if 'content_hash' not in page_cols:
+        conn.execute('ALTER TABLE pages ADD COLUMN content_hash TEXT')
     if 'is_test' not in page_cols:
         _mark_former_test_sets(conn)
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_pages_content_hash '
+                 'ON pages(content_hash) WHERE content_hash IS NOT NULL')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_pages_test_hash '
+                 'ON pages(content_hash) WHERE is_test = 1 AND deleted = 0 AND content_hash IS NOT NULL')
     for table in ('jobs', 'pages'):
         if 'note' not in {row[1] for row in conn.execute(f'PRAGMA table_info({table})')}:
             for column in ('note', 'note_by', 'note_at'):
@@ -1840,10 +1846,10 @@ def latest_revisions(conn: sqlite3.Connection, target_type: str, target_ids) -> 
     ids = list(target_ids)
     if not ids:
         return {}
-    marks = ','.join('?' * len(ids))
     rows = conn.execute(
-        f'SELECT target_id, MAX(id) AS revision FROM revisions '
-        f'WHERE target_type = ? AND target_id IN ({marks}) GROUP BY target_id', (target_type, *ids))
+        'SELECT target_id, MAX(id) AS revision FROM revisions '
+        'WHERE target_type = ? AND target_id IN (SELECT value FROM json_each(?)) GROUP BY target_id',
+        (target_type, json.dumps(ids)))
     latest = {target_id: 0 for target_id in ids}
     latest.update({r['target_id']: r['revision'] for r in rows})
     return latest

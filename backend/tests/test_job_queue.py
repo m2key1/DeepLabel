@@ -318,6 +318,35 @@ class TestTheWorkerSurvivesAFailingPiece:
 
         assert len(polls) == 2
 
+    def test_a_failing_async_recognition_is_marked_error_without_key_error(self, conn):
+        conn.execute(
+            "INSERT INTO recognition_requests (id, account, route, status, files, names, fields) "
+            "VALUES ('r1', 'alice', 'pages', 'running', 1, '[]', '{}')")
+        conn.commit()
+
+        jobs._fail_work(conn, 'recognition', 'r1', 'RuntimeError: boom')
+
+        row = conn.execute("SELECT status, error FROM recognition_requests WHERE id = 'r1'").fetchone()
+        assert (row['status'], row['error']) == ('error', 'RuntimeError: boom')
+
+    def test_transient_lock_error_in_next_work_does_not_kill_worker_loop(self, conn, tmp_path, monkeypatch):
+        monkeypatch.setattr('app.config.DB_PATH', tmp_path / 'app.db')
+        monkeypatch.setattr(jobs.time, 'sleep', lambda _s: None)
+        calls = []
+
+        def flaky_next(worker_conn):
+            calls.append(1)
+            if len(calls) == 1:
+                raise sqlite3.OperationalError('database is locked')
+            raise self.Stop
+
+        monkeypatch.setattr(jobs, '_next_work', flaky_next)
+
+        with pytest.raises(self.Stop):
+            jobs._worker_loop()
+
+        assert len(calls) == 2
+
 
 class TestAFinishedRunIsAlwaysSynced:
     class Runner:

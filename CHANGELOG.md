@@ -143,6 +143,14 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- Prevented SQLite write-lock stalls, SQL variable-limit crashes on large datasets, SSE event-loop
+  blocking, and background worker thread deaths: `ocr_phase` no longer holds an uncommitted write
+  across remote inference, dynamic `IN (...)` lookups use `json_each`, SSE routes poll SQLite off
+  the asyncio event loop with safe `Last-Event-ID` parsing, bulk/consensus/batch-text writes commit
+  in bounded chunks while `revert` and `rerun` keep planning and disk deletes outside their locks,
+  `pages` gains `content_hash` indexes with a `NOT EXISTS` test-page filter, the list progress
+  backstop runs every 5 minutes off the global lock, and worker loops recover from transient lock
+  errors without leaking LLM thread pools (#179).
 - IIIF thumbnails accept only safe raster image types (JPEG, PNG, WebP, GIF) with sandbox headers,
   IIIF downloads enforce the pixel ceiling and tolerate string widths and bad Content-Length
   headers, and outbound IIIF and LLM requests pin validated public IPs (internal LLM hosts need

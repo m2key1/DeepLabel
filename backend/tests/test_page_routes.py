@@ -446,3 +446,22 @@ class TestTurningAPage:
 
     def test_a_stranger_is_not_told_the_page_exists(self, client):
         assert client.post('/api/pages/1/turn', json={'degrees': 90}, headers=BOB).status_code == 404
+
+
+def test_page_events_ignores_malformed_last_event_id_header(client, conn, tmp_path, monkeypatch):
+    """A non-numeric Last-Event-ID header falls back to `since` rather than crashing with 500 (#179)."""
+    from app.routes import pages as page_routes
+
+    monkeypatch.setattr('app.config.DB_PATH', tmp_path / 'app.db')
+    seen_cursors = []
+
+    async def fake_stream(page_id, job_id, cursor, request):
+        seen_cursors.append(cursor)
+        yield ': ok\n\n'
+
+    monkeypatch.setattr(page_routes, 'page_change_events', fake_stream)
+    response = client.get('/api/pages/1/events?since=7',
+                          headers={**ALICE, 'Last-Event-ID': 'not-a-number'})
+
+    assert response.status_code == 200
+    assert seen_cursors == [7]

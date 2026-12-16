@@ -2,12 +2,10 @@
 
 A group is a project, so what can be asked of one dataset has to be askable of all of
 them. Rather than a second implementation per action, each route resolves the selection
-and then calls the same per-dataset function the single-dataset route calls, one savepoint
+and then calls the same per-dataset function the single-dataset route calls, one transaction
 at a time: a dataset that refuses is reported and rolled back on its own, and the rest of
 the selection still runs. Nothing here decides what an action means.
 """
-import sqlite3
-
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -61,23 +59,10 @@ def _selected(conn, job_ids: list[str], user: dict) -> list[dict]:
     return jobs
 
 
-def _close_savepoint(conn, undo: bool) -> None:
-    """A dataset that commits partway through - re-running does, through
-    store.update_counters - releases every savepoint with it. There is then nothing left
-    to undo, and what it wrote is exactly what the single-dataset route would have left
-    behind, so the selection carries on rather than failing on the bookkeeping."""
-    try:
-        if undo:
-            conn.execute('ROLLBACK TO bulk_item')
-        conn.execute('RELEASE bulk_item')
-    except sqlite3.OperationalError:
-        pass
-
-
 def each_isolated(conn, jobs: list, run) -> tuple[list[dict], list[dict]]:
-    """Run over the datasets one savepoint at a time, so one that refuses is undone in
+    """Run over the datasets one transaction at a time, so one that refuses is undone in
     full - a dataset that refuses the third setting must not be left wearing the first
-    two - and the rest still run. Answers what was done and what was skipped, and why."""
+    two - and the rest still run without holding one write lock across the whole selection."""
     done, skipped = [], []
     for job in jobs:
         named = {'id': job['id'], 'name': job['name']}
@@ -86,14 +71,16 @@ def each_isolated(conn, jobs: list, run) -> tuple[list[dict], list[dict]]:
         # where taking the lock up front makes either side wait for the other.
         if not conn.in_transaction:
             conn.execute('BEGIN IMMEDIATE')
-        conn.execute('SAVEPOINT bulk_item')
         try:
             result = run(job)
         except HTTPException as refusal:
-            _close_savepoint(conn, undo=True)
+            conn.rollback()
             skipped.append({**named, 'reason': refusal.detail})
+        except BaseException:
+            conn.rollback()
+            raise
         else:
-            _close_savepoint(conn, undo=False)
+            conn.commit()
             done.append({**named, **(result or {})})
     return done, skipped
 
@@ -104,10 +91,8 @@ def _each(conn, jobs: list[dict], run) -> dict:
     still re-read the rest and say which three it left alone."""
     done, skipped = each_isolated(conn, jobs, run)
     if not done:
-        # Nothing was changed, so nothing is committed; answer with the first reason
-        # rather than a success that did nothing.
+        # Nothing was changed; answer with the first reason rather than a success that did nothing.
         raise HTTPException(400, skipped[0]['reason'] if skipped else 'nothing to do')
-    conn.commit()
     return {'ok': True, 'changed': done, 'skipped': skipped}
 
 
@@ -118,9 +103,12 @@ def bulk_rerun(body: BulkRerun, conn=Depends(get_db), user: dict = Depends(curre
     _require_rerun_manager(conn, jobs, user)
     if body.from_phase not in pipeline.RERUN_FROM:
         raise HTTPException(400, f'from_phase must be one of {sorted(pipeline.RERUN_FROM)}')
-    return _each(conn, jobs, lambda job: pipeline.rerun_one(
+    answer = _each(conn, jobs, lambda job: pipeline.rerun_one(
         conn, job['id'], body.from_phase, body.force, user['username'],
         keep_checked=body.keep_checked, keep_text=body.keep_text))
+    for item in answer['changed']:
+        pipeline.drop_box_crops(item['id'], body.from_phase)
+    return answer
 
 
 @router.post('/api/bulk/reocr')

@@ -65,6 +65,7 @@ def revert_span(conn, page_id: int, job_id: str, from_rev: int, to_rev: int,
     readings = candidates.revert_set_aside(conn, page_id, from_rev, to_rev, direction)
     span = store.end_span(conn, mark)
     conn.commit()
+    _drop_crops(conn, touched)
 
     # What the routes do once an edit has landed.
     if touched['lines'] or readings:
@@ -205,7 +206,8 @@ def refuse_missing_class(conn, job_id: str, class_id: int) -> None:
 
 
 def _apply(conn, goals, user) -> dict:
-    touched = {'lines': set(), 'elements': set(), 'reverted_elements': set(), 'regions': set(), 'pages': set()}
+    touched = {'lines': set(), 'elements': set(), 'reverted_elements': set(), 'regions': set(), 'pages': set(),
+               'drop_line_crops': [], 'drop_element_crops': []}
     for kind, target_id, snap in goals:
         current = conn.execute(f'SELECT * FROM {TABLES[kind]} WHERE id = ?', (target_id,)).fetchone()
         if current is None:
@@ -216,7 +218,8 @@ def _apply(conn, goals, user) -> dict:
             if snap is None:
                 conn.execute('UPDATE lines SET deleted = 1 WHERE id = ?', (target_id,))
             else:
-                _restore_line(conn, target_id, snap, current)
+                if _restore_line(conn, target_id, snap, current):
+                    touched['drop_line_crops'].append(target_id)
                 touched['elements'].add(snap['element_id'])
             store.log_line(conn, target_id, user, 'revert')
         elif kind == 'element':
@@ -225,7 +228,8 @@ def _apply(conn, goals, user) -> dict:
             if snap is None:
                 conn.execute('UPDATE elements SET deleted = 1 WHERE id = ?', (target_id,))
             else:
-                _restore_element(conn, target_id, snap, current)
+                if _restore_element(conn, target_id, snap, current):
+                    touched['drop_element_crops'].append(target_id)
             store.log_element(conn, target_id, user, 'revert')
         elif kind == 'page':
             touched['pages'].add(target_id)
@@ -242,45 +246,47 @@ def _apply(conn, goals, user) -> dict:
     return touched
 
 
-def _restore_line(conn, line_id: int, snap: dict, current) -> None:
+def _drop_crops(conn, touched: dict) -> None:
+    for line_id in touched['drop_line_crops']:
+        caches.drop_line_crop(conn, line_id)
+    for element_id in touched['drop_element_crops']:
+        caches.drop_element_crop(conn, element_id)
+
+
+def _restore_line(conn, line_id: int, snap: dict, current) -> bool:
     # order_idx is left to resequence_lines, as every line route leaves it.
+    # Coalesced into one UPDATE so FTS5 and sign-off triggers fire once per row.
+    orientation = snap['orientation'] if 'orientation' in snap else current['orientation']
+    check_source = snap['check_source'] if 'check_source' in snap else current['check_source']
+    conf_profile = None if snap['text'] != current['text'] else current['conf_profile']
+    needs_ocr = 0 if (snap['checked'] or snap['corrected_text']) else current['needs_ocr']
     conn.execute(
         'UPDATE lines SET element_id = ?, polygon = ?, text = ?, corrected_text = ?, confidence = ?, '
-        'checked = ?, deleted = ? WHERE id = ?',
+        'checked = ?, deleted = ?, orientation = ?, check_source = ?, corrected_by = ?, '
+        'conf_profile = ?, needs_ocr = ? WHERE id = ?',
         (snap['element_id'], json.dumps(snap['polygon']), snap['text'], snap['corrected_text'],
-         snap['confidence'], int(snap['checked']), int(snap['deleted']), line_id))
-    if 'orientation' in snap:
-        conn.execute('UPDATE lines SET orientation = ? WHERE id = ?', (snap['orientation'], line_id))
-    if 'check_source' in snap:
-        conn.execute('UPDATE lines SET check_source = ? WHERE id = ?', (snap['check_source'], line_id))
-    # A snapshot from before the author was kept names nobody, and nobody is read as a person.
-    conn.execute('UPDATE lines SET corrected_by = ? WHERE id = ?', (snap.get('corrected_by'), line_id))
-    if snap['text'] != current['text']:
-        conn.execute('UPDATE lines SET conf_profile = NULL WHERE id = ?', (line_id,))
-    if snap['checked'] or snap['corrected_text']:
-        conn.execute('UPDATE lines SET needs_ocr = 0 WHERE id = ?', (line_id,))  # review cancels re-OCR
-    if snap['polygon'] != json.loads(current['polygon']):
-        caches.drop_line_crop(conn, line_id)
+         snap['confidence'], int(snap['checked']), int(snap['deleted']), orientation, check_source,
+         snap.get('corrected_by'), conf_profile, needs_ocr, line_id))
+    return snap['polygon'] != json.loads(current['polygon'])
 
 
-def _restore_element(conn, element_id: int, snap: dict, current) -> None:
-    conn.execute(
-        'UPDATE elements SET order_idx = ?, class_name = ?, raw_class_name = ?, bbox = ?, conf = ?, '
-        'kind = ?, checked = ?, deleted = ? WHERE id = ?',
-        (snap['order_idx'], snap['class_name'], snap['raw_class_name'], json.dumps(snap['bbox']),
-         snap['conf'], snap['kind'], int(snap['checked']), int(snap['deleted']), element_id))
-    if 'lines_bbox' in snap:
-        conn.execute('UPDATE elements SET lines_bbox = ? WHERE id = ?',
-                     (json.dumps(snap['lines_bbox']) if snap['lines_bbox'] is not None else None, element_id))
+def _restore_element(conn, element_id: int, snap: dict, current) -> bool:
+    lines_bbox = (json.dumps(snap['lines_bbox']) if snap['lines_bbox'] is not None else None) \
+        if 'lines_bbox' in snap else current['lines_bbox']
     if 'polygon' in snap:
-        conn.execute('UPDATE elements SET polygon = ? WHERE id = ?',
-                     (json.dumps(snap['polygon']) if snap['polygon'] else None, element_id))
+        polygon = json.dumps(snap['polygon']) if snap['polygon'] else None
     elif current['polygon']:
         # Recorded before elements had outlines: the one it has now follows the box back.
-        conn.execute('UPDATE elements SET polygon = ? WHERE id = ?', (json.dumps(geometry.fit_ring(
-            json.loads(current['polygon']), json.loads(current['bbox']), snap['bbox'])), element_id))
-    if snap['bbox'] != json.loads(current['bbox']):
-        caches.drop_element_crop(conn, element_id)
+        polygon = json.dumps(geometry.fit_ring(
+            json.loads(current['polygon']), json.loads(current['bbox']), snap['bbox']))
+    else:
+        polygon = current['polygon']
+    conn.execute(
+        'UPDATE elements SET order_idx = ?, class_name = ?, raw_class_name = ?, bbox = ?, conf = ?, '
+        'kind = ?, checked = ?, deleted = ?, lines_bbox = ?, polygon = ? WHERE id = ?',
+        (snap['order_idx'], snap['class_name'], snap['raw_class_name'], json.dumps(snap['bbox']),
+         snap['conf'], snap['kind'], int(snap['checked']), int(snap['deleted']), lines_bbox, polygon, element_id))
+    return snap['bbox'] != json.loads(current['bbox'])
 
 
 def _restore_region(conn, region_id: int, snap: dict) -> None:
@@ -450,27 +456,36 @@ def _settle_status(conn, page_id: int) -> None:
 
 
 def revert_run(conn, job_id: str, run_id: int, user: str) -> dict:
-    """Put back what the run replaced, as plan_run_revert says, under the write lock so no
-    edit lands between the plan and the writes. Logged as a machine's writes in the person's
-    name, like a re-run's: taking a run back is not anybody's edit of the rows."""
-    store.write_lock(conn)
+    """Put back what the run replaced, as plan_run_revert says. The read-only plan runs
+    before taking the write lock and is re-checked only if a revision landed meanwhile, so
+    concurrent users do not wait on planning."""
+    before = store.revision_mark(conn)
     preview, goals = plan_run_revert(conn, run_id, user)
+    store.write_lock(conn)
+    if store.revision_mark(conn) != before:
+        preview, goals = plan_run_revert(conn, run_id, user)
     if preview['refused']:
+        conn.rollback()
         raise Conflict({'message': preview['refused']})
-    if not goals and not _layout_marks_taken(conn, run_id):
+    marked = _layout_marks_taken(conn, run_id)
+    if not goals and not marked:
+        conn.rollback()
         # Marked reverted, it could never be taken back once something of it showed again.
         raise Conflict({'message': 'Nothing this run changed is left to put back'})
-    _refuse_missing_classes(conn, job_id, goals)
+    try:
+        _refuse_missing_classes(conn, job_id, goals)
+    except Conflict:
+        conn.rollback()
+        raise
     touched = _apply(conn, goals, f'system:revert@{user}')
     for element_id in touched['elements']:
         geometry.resequence_lines(conn, element_id)
     pages = [row['page_id'] for row in conn.execute(
-        f"SELECT DISTINCT page_id FROM elements WHERE id IN ({', '.join('?' * len(touched['elements']))})",
-        tuple(touched['elements']))]
+        'SELECT DISTINCT page_id FROM elements WHERE id IN (SELECT value FROM json_each(?))',
+        (json.dumps(list(touched['elements'])),))] if touched['elements'] else []
     for page_id in pages:
         geometry.resequence_page(conn, page_id)
         _settle_status(conn, page_id)
-    marked = _layout_marks_taken(conn, run_id)
     for page_id in marked:
         conn.execute('UPDATE pages SET layout_checked = 1 WHERE id = ?', (page_id,))
         store.log_revision(conn, 'page', page_id, job_id, f'system:revert@{user}', 'revert',
@@ -478,6 +493,7 @@ def revert_run(conn, job_id: str, run_id: int, user: str) -> dict:
     store.recount_pages(conn, job_id, commit=False)
     conn.execute("UPDATE runs SET reverted_at = datetime('now'), reverted_by = ? WHERE id = ?", (user, run_id))
     conn.commit()
+    _drop_crops(conn, touched)
 
     for page_id in pages:
         candidates.rematch_page(conn, page_id)

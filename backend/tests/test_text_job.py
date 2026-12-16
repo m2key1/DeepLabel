@@ -331,3 +331,33 @@ def test_a_reread_records_only_the_step_it_ran(conn, backend, tmp_path):
     run(conn, tmp_path)
     assert [json.loads(r['phases']) for r in conn.execute('SELECT phases FROM runs ORDER BY id')] == [
         ['ingest', 'layout', 'lines', 'ocr'], ['ocr']]
+
+
+def test_ocr_phase_does_not_hold_a_write_transaction_across_inference_after_degenerate_crop(conn, tmp_path):
+    """A degenerate line crop must not leave an uncommitted UPDATE holding SQLite's write lock
+    while remote OCR inference runs (#179)."""
+    from app import ocr_phase
+
+    scan = tmp_path / 'p.png'
+    Image.new('RGB', (400, 600), 'white').save(scan)
+    conn.executescript(f"""
+        UPDATE pages SET source_file = '{scan}', width = 400, height = 600, status = 'lines_done' WHERE id = 1;
+        INSERT INTO elements (id, page_id, order_idx, class_name, bbox, kind)
+            VALUES (1, 1, 0, 'Paragraph', '[0.1,0.1,0.9,0.9]', 'content');
+        INSERT INTO lines (id, element_id, order_idx, polygon) VALUES
+            (1, 1, 0, '[[0.5,0.5],[0.5,0.5],[0.5,0.5]]'),
+            (2, 1, 1, '[[0.15,0.2],[0.85,0.2],[0.85,0.3],[0.15,0.3]]');
+    """)
+    conn.commit()
+
+    in_tx = []
+
+    def fake_read(images, contexts):
+        in_tx.append(conn.in_transaction)
+        return (['ok'] * len(images), [0.9] * len(images), [None] * len(images))
+
+    ocr_phase.run(conn, 'j1', fake_read, author='model:ocr@test', model_id=1, chunk_lines=1)
+
+    assert in_tx == [False]
+    rows = {r['id']: r['text'] for r in conn.execute('SELECT id, text FROM lines')}
+    assert rows == {1: '', 2: 'ok'}

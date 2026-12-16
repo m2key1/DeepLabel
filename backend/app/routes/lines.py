@@ -113,6 +113,7 @@ def _write_text(conn, row, line_id: int, text: str | None, checked: bool, user: 
 
 
 MAX_TEXTS_PER_REQUEST = 5000
+TEXT_WRITE_CHUNK = 200
 
 
 class LineText(BaseModel):
@@ -131,23 +132,25 @@ def set_texts(body: list[LineText], conn=Depends(get_db), user: str = Depends(ge
     be written is listed with the reason, and the rest are written."""
     if len(body) > MAX_TEXTS_PER_REQUEST:
         raise HTTPException(413, f'at most {MAX_TEXTS_PER_REQUEST} lines per request')
-    store.write_lock(conn)
     written, failed = [], []
-    for item in body:
-        row = _line_row(conn, item.id)
-        reason = _unwritable(conn, item, row, auth)
-        if reason:
-            failed.append({'id': item.id, 'reason': reason})
-            continue
-        if keying.role(conn, row['page_id'], auth['username']):
-            keying.type_text(conn, item.id, auth['username'], item.text)
+    for start in range(0, len(body), TEXT_WRITE_CHUNK):
+        chunk = body[start:start + TEXT_WRITE_CHUNK]
+        store.write_lock(conn)
+        for item in chunk:
+            row = _line_row(conn, item.id)
+            reason = _unwritable(conn, item, row, auth)
+            if reason:
+                failed.append({'id': item.id, 'reason': reason})
+                continue
+            if keying.role(conn, row['page_id'], auth['username']):
+                keying.type_text(conn, item.id, auth['username'], item.text)
+                written.append(item.id)
+                continue
+            store.ensure_origin(conn, 'line', item.id, user)
+            _write_text(conn, row, item.id, item.text, item.checked, user)
+            store.log_line(conn, item.id, user, 'update')
             written.append(item.id)
-            continue
-        store.ensure_origin(conn, 'line', item.id, user)
-        _write_text(conn, row, item.id, item.text, item.checked, user)
-        store.log_line(conn, item.id, user, 'update')
-        written.append(item.id)
-    conn.commit()
+        conn.commit()
     for line_id in written:
         training.enqueue(line_id)
     return {'written': written, 'failed': failed}

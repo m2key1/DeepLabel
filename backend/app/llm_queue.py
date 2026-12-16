@@ -155,7 +155,7 @@ def _fail(conn, queue: Queue, read, error: str) -> None:
     conn.commit()
 
 
-def drain_once(conn, queues: list[Queue]) -> int:
+def drain_once(conn, queues: list[Queue], slots: _Slots | None = None) -> int:
     """Readings started and seen through, never leaving a slot idle while anything waits.
     Returns how many were written down, so the loop knows whether to wait.
 
@@ -164,29 +164,35 @@ def drain_once(conn, queues: list[Queue]) -> int:
     one of the four returned from neither the call nor its timeout. Waiting for the batch
     also left the other slots idle for as long as its slowest reading, which at a ten
     minute ceiling is most of an hour of a four-slot worker doing nothing."""
-    slots = _Slots()
+    owned = slots is None
+    if slots is None:
+        slots = _Slots()
     tables = [queue.table for queue in queues]
     banked = 0
-    while True:
-        for queue in queues:
-            for read in claimable(conn, queue, tables, slots.free()):
-                # A re-read still holds the answer it is replacing. Cleared here, text on a
-                # running row is always the new answer, which is what `recover` relies on;
-                # the old one is kept in previous_text, for a failure, a restart or a
-                # withdrawal to put back.
-                conn.execute(f"UPDATE {queue.table} SET status = 'running', "
-                             'previous_text = raw_text, raw_text = NULL WHERE id = ?',
-                             (read['id'],))
-                conn.commit()
-                slots.start(conn, queue, read)
-        if not slots.out:
-            return banked
-        landed = slots.landed(conn)
-        banked += landed
-        # Something is still out. Wait a beat unless an answer just came in, which is
-        # exactly when there is a free slot worth filling straight away.
-        if not landed:
-            time.sleep(POLL_SECONDS)
+    try:
+        while True:
+            for queue in queues:
+                for read in claimable(conn, queue, tables, slots.free()):
+                    # A re-read still holds the answer it is replacing. Cleared here, text on a
+                    # running row is always the new answer, which is what `recover` relies on;
+                    # the old one is kept in previous_text, for a failure, a restart or a
+                    # withdrawal to put back.
+                    conn.execute(f"UPDATE {queue.table} SET status = 'running', "
+                                 'previous_text = raw_text, raw_text = NULL WHERE id = ?',
+                                 (read['id'],))
+                    conn.commit()
+                    slots.start(conn, queue, read)
+            if not slots.out:
+                return banked
+            landed = slots.landed(conn)
+            banked += landed
+            # Something is still out. Wait a beat unless an answer just came in, which is
+            # exactly when there is a free slot worth filling straight away.
+            if not landed:
+                time.sleep(POLL_SECONDS)
+    finally:
+        if owned:
+            slots.pool.shutdown(wait=False)
 
 
 def recover(conn, queues: list[Queue]) -> None:
@@ -217,11 +223,13 @@ def recover(conn, queues: list[Queue]) -> None:
 def _loop(queues: list[Queue]) -> None:
     conn = store.connect(config.DB_PATH)
     recover(conn, queues)
+    slots = _Slots()
     while True:
         try:
-            if not drain_once(conn, queues):
+            if not drain_once(conn, queues, slots=slots):
                 time.sleep(POLL_SECONDS)
         except Exception as exc:  # a bad row must not take the worker down with it
+            conn.rollback()
             print(f'llm worker: {type(exc).__name__}: {exc}', flush=True)
             time.sleep(POLL_SECONDS)
 

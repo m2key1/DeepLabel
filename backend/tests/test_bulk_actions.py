@@ -450,3 +450,37 @@ def test_a_selection_is_filed_while_a_running_job_writes_meanwhile(conn, tmp_pat
 
     assert ([d['id'] for d in done], skipped) == (['j1'], [])
     assert conn.execute("SELECT group_id FROM jobs WHERE id = 'j1'").fetchone()['group_id'] == 2
+
+
+def test_each_isolated_commits_per_dataset_and_rolls_back_refusals(conn, tmp_path):
+    """Bulk actions commit each dataset on its own rather than holding one write lock across
+    the whole selection, and never leave an open transaction when all items fail (#179)."""
+    from fastapi import HTTPException
+    from app.routes import bulk
+
+    observer = sqlite3.connect(tmp_path / 'app.db', timeout=0.5)
+    seen_during_second = []
+
+    def step(job):
+        if job['id'] == 'j1':
+            conn.execute("UPDATE jobs SET name = 'Committed first' WHERE id = 'j1'")
+            return {'step': 1}
+        seen_during_second.append(
+            observer.execute("SELECT name FROM jobs WHERE id = 'j1'").fetchone()[0])
+        conn.execute("UPDATE jobs SET name = 'Should roll back' WHERE id = 'j2'")
+        raise HTTPException(409, 'refused')
+
+    done, skipped = bulk.each_isolated(
+        conn, [{'id': 'j1', 'name': 'Volume I'}, {'id': 'j2', 'name': 'Volume II'}], step)
+    observer.close()
+
+    assert not conn.in_transaction
+    assert [d['id'] for d in done] == ['j1']
+    assert [s['id'] for s in skipped] == ['j2']
+    assert seen_during_second == ['Committed first']
+    assert conn.execute("SELECT name FROM jobs WHERE id = 'j2'").fetchone()['name'] != 'Should roll back'
+
+    with pytest.raises(HTTPException):
+        bulk._each(conn, [{'id': 'j2', 'name': 'Volume II'}],
+                   lambda j: (_ for _ in ()).throw(HTTPException(409, 'nope')))
+    assert not conn.in_transaction

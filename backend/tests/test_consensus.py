@@ -521,7 +521,7 @@ class TestSettlingAWholeDataset:
         assert consensus.settle_preview(conn, 'j1') == {'lines': 3, 'fill': 3, 'clear': 0}
         assert len([s for s in seen if 'FROM candidates' in s]) == 1
 
-    def test_the_dataset_is_settled_in_one_commit(self, conn):
+    def test_the_dataset_is_settled_one_page_commit_at_a_time(self, conn):
         self._second_page(conn)
         for model_id in (1, 2):
             read(conn, model_id, 'Joh. Bapt. Mayr, Cooperator', line_id=1)
@@ -533,7 +533,7 @@ class TestSettlingAWholeDataset:
 
         assert [line(conn, i)['corrected_text'] for i in (1, 5)] == \
             ['Joh. Bapt. Mayr, Cooperator', 'Pfarrer zu Linz']
-        assert len([s for s in seen if s.strip().upper() == 'COMMIT']) == 1
+        assert len([s for s in seen if s.strip().upper() == 'COMMIT']) == 2
 
     def test_every_page_is_scored_before_anything_is_written(self, conn):
         """Scoring is the slow part, and done inside the write it would hold every other

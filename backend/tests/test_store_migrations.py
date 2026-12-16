@@ -1554,6 +1554,7 @@ class TestTestPages:
         conn.commit()
         conn.close()
         raw = sqlite3.connect(db)
+        raw.execute('DROP INDEX IF EXISTS idx_pages_test_hash')
         raw.execute('ALTER TABLE pages DROP COLUMN is_test')
         raw.execute('ALTER TABLE jobs DROP COLUMN new_pages_test')
         raw.commit()
@@ -2057,3 +2058,19 @@ def test_reopening_an_unchanged_database_skips_schema_ddl(tmp_path, monkeypatch)
     reopened = store.connect(db)
     assert 'page_assignees' in {r[0] for r in reopened.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     reopened.close()
+
+
+def test_pages_content_hash_indexes_exist_and_page_filter_uses_them(tmp_path):
+    """LLM reads and training previews must not full-scan pages by content_hash (#179)."""
+    from app import train_snapshot
+
+    conn = store.connect(tmp_path / 'app.db')
+    indexes = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+    assert 'idx_pages_content_hash' in indexes
+    assert 'idx_pages_test_hash' in indexes
+    plan = ' '.join(
+        str(r[3]) for r in conn.execute(
+            f"EXPLAIN QUERY PLAN SELECT p.id FROM pages p WHERE p.job_id = 'j1' AND {train_snapshot.page_filter('p')}"))
+    assert 'idx_pages_test_hash' in plan, plan
+    assert 'NOT EXISTS' in train_snapshot.page_filter('p').upper()
+    conn.close()

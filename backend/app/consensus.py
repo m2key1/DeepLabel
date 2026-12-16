@@ -209,19 +209,20 @@ def settle_preview(conn, job_id: str) -> dict:
 def settle_job(conn, job_id: str) -> dict:
     """Settle every live page of the dataset from the readings already on file. No model is
     asked - this is the agreement settings being applied, not a read. Every page is scored
-    first and the result written in one short change, so a failure part-way leaves it as
-    it was rather than half settled, and nobody's save waits on the scoring."""
+    first and written page by page so concurrent edits never wait out a whole dataset."""
     counts = _no_changes()
     settings = _settings(conn, job_id)
     if settings is None:
         return counts
     minimum, autocheck, with_ocr = settings
     plans = [_plan(conn, page_id, minimum, with_ocr) for page_id in _live_pages(conn, job_id)]
-    store.write_lock(conn)
     for agreed, changes in plans:
         counts['agreed'] += agreed
+        if not changes:
+            continue
+        store.write_lock(conn)
         _write(conn, changes, autocheck, counts)
-    conn.commit()
+        conn.commit()
     return counts
 
 

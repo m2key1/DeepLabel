@@ -155,22 +155,39 @@ def page_results(job_id: str, page_id: int, conn=Depends(get_db), user: dict = D
             'my_role': role_on_job(conn, job_id, user)}
 
 
+def _page_event_job(page_id: int, user: dict) -> str | None:
+    conn = store.connect(config.DB_PATH)
+    try:
+        require_page_access(conn, page_id, user)
+        page = conn.execute('SELECT job_id FROM pages WHERE id = ?', (page_id,)).fetchone()
+        return page['job_id'] if page is not None else None
+    finally:
+        conn.close()
+
+
+def _poll_page_changes(page_id: int, job_id: str, cursor: int):
+    conn = store.connect(config.DB_PATH)
+    try:
+        return store.page_changes_since(conn, page_id, job_id, cursor)
+    finally:
+        conn.close()
+
+
 @router.get('/api/pages/{page_id}/events')
 async def page_events(page_id: int, request: Request, since: int = 0, user: dict = Depends(current_user)):
     """Server-sent events: which lines, elements and regions on this page changed, by whom,
     as they change - so a second person's edits show up without a reload. `since` is a
     revision id, normally the page payload's job_revision; a browser that reconnects
     resumes from the Last-Event-ID it saw."""
-    conn = store.connect(config.DB_PATH)
-    try:
-        require_page_access(conn, page_id, user)
-        page = conn.execute('SELECT job_id FROM pages WHERE id = ?', (page_id,)).fetchone()
-    finally:
-        conn.close()
-    if page is None:
+    job_id = await asyncio.to_thread(_page_event_job, page_id, user)
+    if job_id is None:
         raise HTTPException(404)
-    cursor = int(request.headers.get('Last-Event-ID') or since)
-    return StreamingResponse(page_change_events(page_id, page['job_id'], cursor, request),
+    raw_cursor = request.headers.get('Last-Event-ID')
+    try:
+        cursor = int(raw_cursor) if raw_cursor else since
+    except ValueError:
+        cursor = since
+    return StreamingResponse(page_change_events(page_id, job_id, cursor, request),
                              media_type='text/event-stream')
 
 
@@ -183,11 +200,7 @@ async def page_change_events(page_id: int, job_id: str, cursor: int, request: Re
     - otherwise a closed tab would keep polling the database until the next write failed."""
     quiet = 0
     while not await request.is_disconnected():
-        conn = store.connect(config.DB_PATH)
-        try:
-            cursor, changes = store.page_changes_since(conn, page_id, job_id, cursor)
-        finally:
-            conn.close()
+        cursor, changes = await asyncio.to_thread(_poll_page_changes, page_id, job_id, cursor)
         if changes:
             quiet = 0
             yield f'id: {cursor}\ndata: {json.dumps({"revision": cursor, "changes": changes})}\n\n'
@@ -412,17 +425,18 @@ def patch_pages(job_id: str, body: PagesPatch, conn=Depends(get_db), user: str =
         raise HTTPException(409, 'job is queued or running')
     if not body.page_ids:
         return {'updated': 0, 'pages_total': store.recount_pages(conn, job_id)}
-    marks = ','.join('?' * len(body.page_ids))
+    page_ids_json = json.dumps(list(body.page_ids))
     rows = conn.execute(
-        f'SELECT id, source_file FROM pages WHERE job_id = ? AND id IN ({marks})',
-        (job_id, *body.page_ids)).fetchall()
+        'SELECT id, source_file FROM pages WHERE job_id = ? AND id IN (SELECT value FROM json_each(?))',
+        (job_id, page_ids_json)).fetchall()
     if not body.deleted:
         # A purged page has no scan to come back to, and would crash the exporter.
         gone = [r['id'] for r in rows if not Path(r['source_file']).exists()]
         if gone:
             raise HTTPException(409, f'{len(gone)} page(s) were purged and cannot be restored')
-    conn.execute(f'UPDATE pages SET deleted = ? WHERE job_id = ? AND id IN ({marks})',
-                 (int(body.deleted), job_id, *body.page_ids))
+    conn.execute(
+        'UPDATE pages SET deleted = ? WHERE job_id = ? AND id IN (SELECT value FROM json_each(?))',
+        (int(body.deleted), job_id, page_ids_json))
     for row in rows:
         store.log_revision(conn, 'page', row['id'], job_id, user,
                            'delete' if body.deleted else 'update', {'id': row['id'], 'deleted': body.deleted})

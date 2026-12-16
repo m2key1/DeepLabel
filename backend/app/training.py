@@ -78,11 +78,10 @@ def flush_pending(conn, page_ids: list) -> int:
     writes identical bytes or finds the source gone and no-ops."""
     if not config.SAVE_OCR_DATA or not page_ids:
         return 0
-    marks = ','.join('?' * len(page_ids))
     rows = conn.execute(
-        f'SELECT l.id FROM lines l JOIN elements e ON l.element_id = e.id '
-        f'WHERE e.page_id IN ({marks}) AND l.deleted = 0 AND l.checked = 1 '
-        "AND trim(coalesce(l.corrected_text, l.text, '')) != ''", page_ids).fetchall()
+        'SELECT l.id FROM lines l JOIN elements e ON l.element_id = e.id '
+        'WHERE e.page_id IN (SELECT value FROM json_each(?)) AND l.deleted = 0 AND l.checked = 1 '
+        "AND trim(coalesce(l.corrected_text, l.text, '')) != ''", (json.dumps(list(page_ids)),)).fetchall()
     for row in rows:
         write_pair(conn, row['id'])
     return len(rows)

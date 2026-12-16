@@ -1092,7 +1092,7 @@ def _slurm_poll_loop():
         try:
             _poll_slurm_once(conn)
         except Exception:
-            pass
+            conn.rollback()
 
 
 def start_slurm_poller():

@@ -75,8 +75,9 @@ def page_filter(alias: str = '', pages: str = 'train') -> str:
         return '1 = 1'
     if pages == 'test':
         return f'{a}is_test = 1'
-    return (f'{a}is_test = 0 AND ({a}content_hash IS NULL OR {a}content_hash NOT IN ('
-            'SELECT content_hash FROM pages WHERE is_test = 1 AND deleted = 0 AND content_hash IS NOT NULL))')
+    return (f'{a}is_test = 0 AND ({a}content_hash IS NULL OR NOT EXISTS ('
+            'SELECT 1 FROM pages tp WHERE tp.is_test = 1 AND tp.deleted = 0 '
+            f'AND tp.content_hash = {a}content_hash))')
 
 
 def _kept_out(key: str, scans: set[str]) -> bool:

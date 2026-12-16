@@ -168,12 +168,14 @@ def run(conn, request_id: str) -> None:
     conn.commit()
     if not claimed.rowcount:
         return
-    row = _row(conn, request_id)
-    account, route = row['account'], row['route']
-    names = json.loads(row['names'])
-    parts_folder = _folder(request_id) / 'batches'
-    parts_folder.mkdir(exist_ok=True)
     try:
+        row = _row(conn, request_id)
+        if row is None:
+            return
+        account, route = row['account'], row['route']
+        names = json.loads(row['names'])
+        parts_folder = _folder(request_id) / 'batches'
+        parts_folder.mkdir(parents=True, exist_ok=True)
         if row['batches_done'] == 0:
             recognize.check_cap(conn, account)
         plan = _plan(conn, account, route, names, json.loads(row['fields']))

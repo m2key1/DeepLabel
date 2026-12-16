@@ -334,3 +334,18 @@ def test_a_fresh_start_counts_before_anyone_asks(conn):
 
     seen = statements_of(conn, lambda: caches.job_progress(conn))
     assert not any(COUNTING in sql for sql in seen)
+
+
+def test_progress_ttl_is_at_least_five_minutes_and_refresh_does_not_mutate_returned_rollup(conn):
+    """The background full-DB recount is a backstop, not a 15s WAL-pinning storm, and
+    refresh_progress must replace the dict instead of mutating a caller's copy in place (#179)."""
+    assert caches.PROGRESS_TTL >= 300
+    before = caches.job_progress(conn)
+    snapshot = dict(before)
+    conn.execute("UPDATE lines SET checked = 0 WHERE id = 1")
+    conn.commit()
+
+    caches.refresh_progress(conn, 'j1')
+
+    assert before == snapshot
+    assert caches.job_progress(conn)['j1']['lines_done'] == 1
