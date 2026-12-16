@@ -23,6 +23,8 @@ import { EditQueue, isTemporary, temporaryId } from '../editor/editQueue'
 import type { QueueHooks } from '../editor/editQueue'
 import { regionSteps, tileEdit } from '../editor/tileEdits'
 import type { TileChange } from '../editor/tileEdits'
+import { applyRegionOverlay } from '../editor/gestureOverlay'
+import type { RegionOverlay } from '../editor/gestureOverlay'
 import { usePageLiveFeed } from '../editor/usePageLiveFeed'
 import { comboLabel, eventCombo, useSettings } from '../settings'
 import { PresenceBanner } from '../components/presence/PresenceBanner'
@@ -133,6 +135,7 @@ interface EraseStroke {
   after: Map<number, Region> // latest geometry of every region hit
   deletedIds: Set<number> // regions that fell below their floor mid-stroke
   loaded: Map<number, number> // the revision each was at when the brush first reached it
+  regions: Region[] // snapshot of displayed regions (including queued temp-ID shapes) at stroke start
   last: Pt // previous cursor position, so each move erases along a segment, not a dot
 }
 
@@ -159,8 +162,11 @@ export function TileEditorPage() {
   }))
   const [queueVersion, setQueueVersion] = useState(0)
   useEffect(() => edits.subscribe(() => setQueueVersion((v) => v + 1)), [edits])
-  const regions = useMemo(() => edits.view(baseRegions, page?.id),
+  const queuedRegions = useMemo(() => edits.view(baseRegions, page?.id),
     [baseRegions, edits, page?.id, queueVersion])
+  const [gestureOverlay, setGestureOverlay] = useState<RegionOverlay | null>(null)
+  const regions = useMemo(() => applyRegionOverlay(queuedRegions, gestureOverlay),
+    [queuedRegions, gestureOverlay])
   const [book] = useState(() => new RevisionBook())
   const [error, setError] = useState<string | null>(null)
   useAutoClear(error, setError)
@@ -400,8 +406,17 @@ export function TileEditorPage() {
     setPage(null)
     setRegions([])
     setSelectedId(null)
+    setHoveredId(null)
     setDraft(null)
+    setStrokeFrom(null)
     setCursor(null)
+    setMergeSet(new Set())
+    setPicks([])
+    setCutArmed(false)
+    setAreaDraft(null)
+    setMarquee(null)
+    setGestureOverlay(null)
+    setBusy(false)
     setError(null)
     if (!jobId || !pageId) return
     getPage(jobId, pageId)
@@ -688,9 +703,11 @@ export function TileEditorPage() {
       setMarquee(null)
       setCursor(null)
       if (!page || readOnly || busy || area.length < 3) return
+      const originPageId = page.id
       setBusy(true)
       try {
-        const { regions: created, span } = await detectRegions(page.id, { method: edgeMethod, area, class_id: activeClassId })
+        const { regions: created, span } = await detectRegions(originPageId, { method: edgeMethod, area, class_id: activeClassId })
+        if (routePageId.current !== originPageId) return
         created.forEach(upsertLocal)
         // One span for the whole run: a detection you did not want is one undo away,
         // however many lines it produced.
@@ -701,9 +718,9 @@ export function TileEditorPage() {
       } catch (e) {
         // A detector that is missing, slow or unhappy with one selection is something to
         // try again or work around, not a reason to throw the annotator out of the tile.
-        flash((e as Error).message, 'error')
+        if (routePageId.current === originPageId) flash((e as Error).message, 'error')
       } finally {
-        setBusy(false)
+        if (routePageId.current === originPageId) setBusy(false)
       }
     },
     [page, readOnly, busy, edgeMethod, edgeMethodsFailed, activeClassId, upsertLocal, recordEdit, flash],
@@ -1222,39 +1239,32 @@ export function TileEditorPage() {
   // --- eraser brush ---------------------------------------------------------
 
   // One brush pass: erase along the segment prev→cur across every region the brush can
-  // reach. Local only — the stroke is persisted in one go on release.
+  // reach, shown through gestureOverlay on top of EditQueue so queued or temp-ID shapes
+  // erase smoothly without touching baseRegions.
   const applyBrush = useCallback(
     (s: EraseStroke, a: Pt, b: Pt) => {
-      setRegions((rs) => {
-        // Mirror the canvas' visibility filter: what you cannot see, you cannot erase.
-        const only = showOnly && selectedId !== null ? selectedId : null
-        let changed = false
-        const next: Region[] = []
-        for (const r of rs) {
-          if (only !== null && r.id !== only) {
-            next.push(r)
-            continue
-          }
-          const res = eraseFromGeom(r, a, b, brushPx, displayW, displayH, isLine(r) ? 2 : 3)
-          if (!res.changed) {
-            next.push(r)
-            continue
-          }
-          changed = true
-          s.touched.add(r.id)
-          if (!s.loaded.has(r.id)) s.loaded.set(r.id, r.revision)
-          if (res.geom === null) {
-            // Dropped from `regions`, so the rest of the stroke no longer sees it.
-            s.deletedIds.add(r.id)
-            s.after.delete(r.id)
-            continue
-          }
-          const erased = { ...r, points: res.geom.points, holes: res.geom.holes }
-          s.after.set(r.id, erased)
-          next.push(erased)
+      // Mirror the canvas' visibility filter: what you cannot see, you cannot erase.
+      const only = showOnly && selectedId !== null ? selectedId : null
+      let changed = false
+      for (const orig of s.regions) {
+        if (s.deletedIds.has(orig.id)) continue
+        if (only !== null && orig.id !== only) continue
+        const r = s.after.get(orig.id) ?? orig
+        const res = eraseFromGeom(r, a, b, brushPx, displayW, displayH, isLine(r) ? 2 : 3)
+        if (!res.changed) continue
+        changed = true
+        s.touched.add(r.id)
+        if (!s.loaded.has(r.id)) s.loaded.set(r.id, orig.revision)
+        if (res.geom === null) {
+          s.deletedIds.add(r.id)
+          s.after.delete(r.id)
+          continue
         }
-        return changed ? next : rs
-      })
+        s.after.set(r.id, { ...r, points: res.geom.points, holes: res.geom.holes })
+      }
+      if (changed) {
+        setGestureOverlay({ updated: new Map(s.after), deleted: new Set(s.deletedIds) })
+      }
     },
     [brushPx, showOnly, selectedId, displayW, displayH],
   )
@@ -1263,6 +1273,7 @@ export function TileEditorPage() {
   // softly, so undo brings it back.
   const persistStroke = useCallback(
     (s: EraseStroke) => {
+      setGestureOverlay(null)
       if (s.touched.size === 0) return // swept empty space
       const at = (id: number) => ({ id, revision: s.loaded.get(id) ?? 0 })
       pushTile({
@@ -1286,7 +1297,9 @@ export function TileEditorPage() {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     e.preventDefault()
     const pt = toNorm(e.clientX, e.clientY)
-    const stroke: EraseStroke = { touched: new Set(), after: new Map(), deletedIds: new Set(), loaded: new Map(), last: pt }
+    const stroke: EraseStroke = {
+      touched: new Set(), after: new Map(), deletedIds: new Set(), loaded: new Map(), regions: regions.slice(), last: pt,
+    }
     applyBrush(stroke, pt, pt)
     drag.begin(e, {
       onMove: (ev) => {
@@ -1302,8 +1315,8 @@ export function TileEditorPage() {
 
   // --- vertex dragging ------------------------------------------------------
 
-  // The drag owns the ring it is reshaping: `regions` mirrors it for display, and the
-  // release persists from the drag's copy rather than reading `regions` back.
+  // The drag owns the ring it is reshaping: `gestureOverlay` displays it on top of
+  // EditQueue, and the release persists from the drag's copy.
   const startVertexDrag = (e: React.PointerEvent, r: Region, ringIdx: number, index: number) => {
     if (readOnly || handHeld || e.button !== 0) return
     e.stopPropagation()
@@ -1321,10 +1334,11 @@ export function TileEditorPage() {
         ring[index] = snapPoint(toNorm(ev.clientX, ev.clientY), r.id)
         if (seam) ring[ring.length - 1] = ring[0]
         const reshaped = withRing(r, ringIdx, ring.slice())
-        setRegions((rs) => rs.map((x) => (x.id === r.id ? reshaped : x)))
+        setGestureOverlay({ updated: new Map([[r.id, reshaped]]), deleted: new Set() })
       },
       onEnd: async () => {
         swallowNextClick.current = true // the click that follows must neither select nor place a point
+        setGestureOverlay(null)
         if (!moved) {
           clickVertex(r, ringIdx, index)
           return
@@ -1332,7 +1346,7 @@ export function TileEditorPage() {
         const reshaped = withRing(r, ringIdx, ring)
         pushTile({ patch: [{ region: r, points: reshaped.points, holes: reshaped.holes }] }, 'Move corner')
       },
-      onCancel: () => upsertLocal(r),
+      onCancel: () => setGestureOverlay(null),
     })
   }
 
@@ -1373,11 +1387,12 @@ export function TileEditorPage() {
         const [dx, dy] = clampShift(pts, target[0] - grabbed[0], target[1] - grabbed[1])
         shift = [dx, dy]
         const byId = new Map(shifted(dx, dy).map((x) => [x.id, x]))
-        setRegions((rs) => rs.map((x) => byId.get(x.id) ?? x))
+        setGestureOverlay({ updated: byId, deleted: new Set() })
         setPicks(group.map((p) => ({ ...p, pt: [p.pt[0] + dx, p.pt[1] + dy] as Pt })))
       },
       onEnd: async () => {
         swallowNextClick.current = true // the click that follows must neither select nor place a point
+        setGestureOverlay(null)
         if (!shift) {
           // A lone pick clicked in place is an ordinary dot click: start a redraw from it.
           if (group.length === 1) {
@@ -1391,7 +1406,7 @@ export function TileEditorPage() {
           'Move corners')
       },
       onCancel: () => {
-        before.forEach(upsertLocal)
+        setGestureOverlay(null)
         setPicks(group)
       },
     })
@@ -1478,11 +1493,12 @@ export function TileEditorPage() {
         if (!moved && !farEnough) return
         const shown = translateRegion(r, pt[0] - from[0], pt[1] - from[1])
         moved = shown
-        setRegions((rs) => rs.map((x) => (x.id === r.id ? shown : x)))
+        setGestureOverlay({ updated: new Map([[r.id, shown]]), deleted: new Set() })
       },
       onEnd: async () => {
         swallowNextClick.current = true
         cancelDeselect()
+        setGestureOverlay(null)
         if (!moved) {
           if (shift) toggleGathered(r.id)
           else setSelectedId(r.id)
@@ -1490,7 +1506,7 @@ export function TileEditorPage() {
         }
         pushTile({ patch: [{ region: r, points: moved.points, holes: moved.holes }] }, 'Move shape')
       },
-      onCancel: () => upsertLocal(r),
+      onCancel: () => setGestureOverlay(null),
     })
   }
 
@@ -1631,13 +1647,15 @@ export function TileEditorPage() {
   // Flips at once; put back if the server refuses.
   const toggleReviewed = async () => {
     if (!page || !canCheck) return
+    const originPageId = page.id
     const next = !page.layout_checked
     setPage({ ...page, layout_checked: next })
     try {
-      const saved = await setPageLayoutChecked(page.id, next, book.of('page', page.id, page.revision))
-      book.note('page', page.id, saved.revision)
+      const saved = await setPageLayoutChecked(originPageId, next, book.of('page', originPageId, page.revision))
+      book.note('page', originPageId, saved.revision)
     } catch (e) {
-      setPage((p) => (p ? { ...p, layout_checked: !next } : p))
+      if (routePageId.current !== originPageId) return
+      setPage((p) => (p && p.id === originPageId ? { ...p, layout_checked: !next } : p))
       flash(`Reviewed refused - ${(e as Error).message}`, 'error')
     }
   }
@@ -1701,8 +1719,7 @@ export function TileEditorPage() {
       resetHistory() // an earlier span may want the removed class back
       await reloadClasses()
       const p = await getPage(jobId, pageId) // regions were deleted/merged server-side
-      setPage(p)
-      setRegions(p.regions ?? [])
+      showTile(p)
       flash(mode === 'merge'
         ? `Merged ${res.regions_affected} region(s)`
         : `Removed class + ${res.regions_affected} region(s)`)

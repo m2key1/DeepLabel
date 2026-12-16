@@ -91,6 +91,8 @@ import {
   splitBox, splitLineEdit,
 } from '../editor/pageEdits'
 import { keyedQueue, RevisionBook, useGuardedSave } from '../editor/guardedSave'
+import { applyLineEraseOverlay } from '../editor/gestureOverlay'
+import type { LineEraseOverlay } from '../editor/gestureOverlay'
 import { usePageLiveFeed } from '../editor/usePageLiveFeed'
 import { simplifyPolyline } from '../lib/geometry/core'
 import { eraseFromGeom } from '../lib/geometry/region'
@@ -189,6 +191,7 @@ interface EraseStroke {
   after: Map<number, Ring>
   deletedIds: Set<number>
   spared: Set<number> // checked or corrected lines the brush passed over and left alone
+  lines: Map<number, Line>
   last: Pt
 }
 
@@ -273,8 +276,11 @@ export function PageViewerPage() {
   }))
   const [queueVersion, setQueueVersion] = useState(0)
   useEffect(() => edits.subscribe(() => setQueueVersion((v) => v + 1)), [edits])
-  const page = useMemo(() => (basePage ? edits.view(basePage, basePage.id) : null),
+  const [eraseOverlay, setEraseOverlay] = useState<LineEraseOverlay | null>(null)
+  const queuedPage = useMemo(() => (basePage ? edits.view(basePage, basePage.id) : null),
     [basePage, edits, queueVersion])
+  const page = useMemo(() => applyLineEraseOverlay(queuedPage, eraseOverlay),
+    [queuedPage, eraseOverlay])
   const pageAssignee = job?.pages.find((p) => p.id === page?.id)?.assignee ?? null
   // What a sign-off waits for: the page's lines still unchecked, a container's own aside (#36).
   const uncheckedLines = useMemo(
@@ -533,6 +539,26 @@ export function PageViewerPage() {
     setHoveredLine(null)
     setActiveLine(null)
     setEditingId(null)
+    setMergeSet(new Set())
+    setConflict(null)
+    setResolving(false)
+    setArmed(null)
+    armedRef.current = null
+    setDropLine(null)
+    setReading(null)
+    setReadings(null)
+    setReadingCursor(null)
+    setCutArmed(false)
+    setCutPos(null)
+    setSheetFor(null)
+    setPendingOrient(new Map())
+    setEraseOverlay(null)
+    setErasedNotice(null)
+    setDragView(null)
+    setLineDraft(null)
+    setBoxDraft(null)
+    setPolyDraft(null)
+    setStrokeFrom(null)
     let live = true
     getPage(jobId, pageId!).then(showPage).catch((e: Error) => { if (live) setError(e.message) })
     // Every reading this page has ever had, so a line can be chosen from rather than typed.
@@ -1783,85 +1809,75 @@ export function PageViewerPage() {
     line.checked || (line.corrected_text !== null && !isMachineAuthor(line.corrected_by))
 
   // One brush pass: sweep the corners along the segment a-b off every drawn line the brush
-  // can reach. Local only - the sweep is written back in one go on release. A line whose
-  // corners fall below a triangle goes with them, which is how a stray detection is swept
-  // away rather than whittled down.
+  // can reach. Displayed via eraseOverlay on top of EditQueue so neither queued edits nor
+  // failed saves corrupt basePage.
   const applyBrush = (stroke: EraseStroke, a: Pt, b: Pt, takeChecked: boolean) => {
     const [w, h] = drawnSize()
-    setPage((p) => {
-      if (!p) return p
-      let changed = false
-      const elements = p.elements.map((el) => {
-        const lines: Line[] = []
-        for (const line of el.lines) {
-          if (!drawnLineIds.has(line.id)) {
-            lines.push(line)
-            continue
-          }
-          const res = eraseFromGeom({ points: line.polygon, holes: [] }, a, b, brushPx, w, h, 3)
-          if (!res.changed) {
-            lines.push(line)
-            continue
-          }
-          // Somebody has read this one. It is left standing and counted, unless the sweep
-          // was made with Shift, which says to take it too.
-          if (!takeChecked && readByAPerson(line)) {
-            stroke.spared.add(line.id)
-            lines.push(line)
-            continue
-          }
-          changed = true
-          stroke.touched.add(line.id)
-          if (res.geom === null) {
-            stroke.deletedIds.add(line.id)
-            stroke.after.delete(line.id)
-            continue
-          }
-          stroke.after.set(line.id, res.geom.points)
-          lines.push({ ...line, polygon: res.geom.points })
-        }
-        return changed ? { ...el, lines } : el
-      })
-      return changed ? { ...p, elements } : p
-    })
+    let changed = false
+    for (const [id, line] of stroke.lines) {
+      if (stroke.deletedIds.has(id) || !drawnLineIds.has(id)) continue
+      const currentPoly = stroke.after.get(id) ?? line.polygon
+      const res = eraseFromGeom({ points: currentPoly, holes: [] }, a, b, brushPx, w, h, 3)
+      if (!res.changed) continue
+      // Somebody has read this one. It is left standing and counted, unless the sweep
+      // was made with Shift, which says to take it too.
+      if (!takeChecked && readByAPerson(line)) {
+        stroke.spared.add(id)
+        continue
+      }
+      changed = true
+      stroke.touched.add(id)
+      if (res.geom === null) {
+        stroke.deletedIds.add(id)
+        stroke.after.delete(id)
+        continue
+      }
+      stroke.after.set(id, res.geom.points)
+    }
+    if (changed) {
+      setEraseOverlay({ updated: new Map(stroke.after), deleted: new Set(stroke.deletedIds) })
+    }
   }
 
   const persistStroke = async (stroke: EraseStroke) => {
+    const originPageId = routePageId.current
     const kept = stroke.spared.size
     if (stroke.touched.size === 0) {
-      setErasedNotice(kept
-        ? { text: `${kept} checked ${kept === 1 ? 'line' : 'lines'} left alone - Shift takes those too`, tone: 'info' }
-        : null)
+      setEraseOverlay(null)
+      if (routePageId.current === originPageId) {
+        setErasedNotice(kept
+          ? { text: `${kept} checked ${kept === 1 ? 'line' : 'lines'} left alone - Shift takes those too`, tone: 'info' }
+          : null)
+      }
       return
     }
     const spans: EditSpan[] = []
-    // A line somebody changed since it was loaded - corrected, say, from another tab - is
-    // refused by the server and shown as theirs; the brush leaves it alone like a checked
-    // one and says so, rather than failing the whole sweep. A line the brush would take
-    // whole is judged the same way, so a colleague's reshape is left standing, not erased.
     let gone = 0
     let changedSince = 0
     try {
       for (const id of stroke.touched) {
-        const loaded = findLine(id)
-        if (!loaded) continue
+        const snapshot = stroke.lines.get(id)
+        if (!snapshot) continue
         try {
+          const realId = await edits.whenReal(id)
+          const target = { ...snapshot, id: realId }
           if (stroke.deletedIds.has(id)) {
             // Soft, so one undo brings it back.
-            spans.push((await guardedSave('line', loaded, (revision) => deleteLine(id, revision))).span)
+            spans.push((await guardedSave('line', target, (revision) => deleteLine(realId, revision))).span)
             gone += 1
             continue
           }
           const poly = stroke.after.get(id)
           if (!poly) continue
-          const line = await guardedSave('line', loaded, (revision) => patchLinePolygon(id, poly, revision))
-          applyLine(line)
+          const line = await guardedSave('line', target, (revision) => patchLinePolygon(realId, poly, revision))
+          if (routePageId.current === originPageId) applyLine(line)
           spans.push(line.span)
         } catch (e) {
           if (!conflictOf(e)) throw e
           changedSince += 1
         }
       }
+      if (routePageId.current !== originPageId) return
       // One span for the whole sweep: it undoes in a single step.
       if (spans.length) recordEdit(spanOf(...spans))
       const reshaped = stroke.touched.size - gone - changedSince
@@ -1872,15 +1888,21 @@ export function PageViewerPage() {
         ].filter(Boolean).join(' · '),
         tone: 'info',
       })
-      if (gone) await reloadPage()
+      if (gone || changedSince) await reloadPage()
     } catch (e) {
-      fail(e)
+      if (routePageId.current === originPageId) fail(e)
+    } finally {
+      if (routePageId.current === originPageId) setEraseOverlay(null)
     }
   }
 
   const beginEraseStroke = (e: React.PointerEvent, pt: Pt) => {
+    const lines = new Map<number, Line>()
+    for (const el of page?.elements ?? []) {
+      for (const line of el.lines) lines.set(line.id, line)
+    }
     const stroke: EraseStroke = {
-      touched: new Set(), after: new Map(), deletedIds: new Set(), spared: new Set(), last: pt,
+      touched: new Set(), after: new Map(), deletedIds: new Set(), spared: new Set(), lines, last: pt,
     }
     const takeChecked = e.shiftKey
     setErasedNotice(null)
@@ -2128,8 +2150,12 @@ export function PageViewerPage() {
   }
 
   // Every reading on offer for the page, read again after the server moved one.
-  const reloadCandidates = async () =>
-    setCandidates((await getPageCandidates(Number(pageId))).candidates)
+  const reloadCandidates = useCallback(async () => {
+    const requested = pageId
+    if (!requested) return
+    const res = await getPageCandidates(Number(requested))
+    if (routePageId.current === requested) setCandidates(res.candidates)
+  }, [pageId])
 
   // A refused save is not an error to show and forget: the other person's reading is
   // in the response, so offer the choice instead of silently overwriting either. What was
@@ -3418,38 +3444,46 @@ export function PageViewerPage() {
     }
   }
 
-  // A reading runs on the worker's own cadence, so nothing here waits on it: the pill
-  // below polls while anything is in flight and reloads the page once the queue drains -
-  // agreement may have filled a line in the meantime.
-  const reloadReadings = useCallback(async () => {
-    if (!page) return
-    await reloadPage()
-    await reloadCandidates()
-  }, [page, reloadPage])
-
   // The pill speaks for the page on screen, so every ask is for that page alone - a run
   // working through the rest of the dataset is not this page being read, which is what it
   // used to go on claiming after an arrow key.
   const readsWithModels = (job?.llm_model_ids ?? []).length > 0
   const shownPage = page?.id ?? null
+
+  // A reading runs on the worker's own cadence, so nothing here waits on it: the pill
+  // below polls while anything is in flight and reloads the page once the queue drains -
+  // agreement may have filled a line in the meantime.
+  const reloadReadings = useCallback(async () => {
+    if (shownPage === null) return
+    await reloadPage()
+    await reloadCandidates()
+  }, [shownPage, reloadPage, reloadCandidates])
+
   useEffect(() => {
     if (shownPage === null || !readsWithModels) return
-    getLlmReadStatus(jobId, [shownPage]).then(setReading).catch(() => undefined)
+    let live = true
+    getLlmReadStatus(jobId, [shownPage]).then((s) => { if (live) setReading(s) }).catch(() => undefined)
+    return () => { live = false }
   }, [jobId, shownPage, readsWithModels])
 
   // Poll only while something is in flight, and reload once it stops - the same shape the
   // dataset page uses for the same worker.
   useEffect(() => {
     if (!reading?.active || shownPage === null) return
+    let live = true
     const timer = window.setInterval(() => {
       getLlmReadStatus(jobId, [shownPage])
         .then((status) => {
+          if (!live) return
           setReading(status)
           if (!status.active) void reloadReadings()
         })
         .catch(() => undefined)
     }, 1500)
-    return () => window.clearInterval(timer)
+    return () => {
+      live = false
+      window.clearInterval(timer)
+    }
   }, [reading?.active, jobId, shownPage, reloadReadings])
 
   // While the page is being read, the chip's x stops that reading - the call in flight

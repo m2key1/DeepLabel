@@ -143,6 +143,10 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- Turning to another page or tile now clears all page-scoped editor state (gathered merges, armed
+  readings, conflicts, cuts, picks and drafts), stale async completions from an earlier page or
+  tile can no longer overwrite the current one or its undo history, and live drags and eraser
+  strokes render via a transient overlay over the edit queue instead of mutating base state (#181).
 - Blob deduplication now replaces dataset scans atomically under a cross-process lock so link
   failures or concurrent purges can never delete a scan, retrying failed LLM readings preserves
   the dataset's other selected models, and retried local trainings start from a clean output
