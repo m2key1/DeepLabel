@@ -148,6 +148,12 @@ def test_base_urls_are_normalized_and_nonsense_is_refused(client):
         assert response.status_code == 400, bad
         assert 'http://' in response.json()['detail']
 
+    for bad in ('https://api.example.com/v1?x=1', 'https://api.example.com/v1#frag',
+                'https://user:pass@api.example.com/v1'):
+        response = client.post('/api/llm/connections',
+                               json={'name': f'Tricky {bad}', 'base_url': bad}, headers=ALICE)
+        assert response.status_code == 400, bad
+
 
 def test_a_name_is_unique_per_person_not_per_instance(client):
     make_connection(client, headers=ALICE, name='OpenAI')

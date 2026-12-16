@@ -224,6 +224,31 @@ class TestAddressChecks:
         with pytest.raises(iiif.IiifError, match='not an http or https address'):
             iiif.read('file:///etc/passwd')
 
+    def test_dns_rebinding_connects_only_to_the_first_validated_ip(self, monkeypatch):
+        """A domain that flips from a public IP to loopback on a second lookup is pinned to
+        the validated IP and never resolved a second time."""
+        from app import outbound
+
+        lookups = []
+        answers = ['93.184.216.34', '127.0.0.1']
+
+        def flaky_dns(host, *args, **kwargs):
+            lookups.append(host)
+            ip = answers[min(len(lookups) - 1, len(answers) - 1)]
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, 0))]
+
+        connected = []
+        monkeypatch.setattr(outbound.httpcore.SyncBackend, 'connect_tcp',
+                            lambda self, host, port, **kw: connected.append((host, port)))
+
+        backend = outbound.PinnedBackend(lambda: frozenset(), resolver=flaky_dns)
+        ip = outbound.resolve_public('rebind.example', frozenset(), resolver=flaky_dns)
+        backend.pin('rebind.example', ip)
+        backend.connect_tcp('rebind.example', 443)
+
+        assert lookups == ['rebind.example']
+        assert connected == [('93.184.216.34', 443)]
+
     @pytest.mark.parametrize('declared', [True, False], ids=['declared size', 'streamed'])
     def test_an_image_over_the_limit_is_refused(self, archive, monkeypatch, tmp_path, declared):
         routes, _ = archive
@@ -253,6 +278,49 @@ class TestDownload:
 
         with pytest.raises(iiif.IiifError, match='did not send a readable image'):
             iiif.download(f'{ARCHIVE}/x.jpg', tmp_path / 'x.jpg')
+
+    def test_string_canvas_width_is_parsed_without_crashing(self):
+        canvas = {**V2['sequences'][0]['canvases'][0], 'width': '8000',
+                  'images': [{'resource': {**V2['sequences'][0]['canvases'][0]['images'][0]['resource'],
+                                           'width': '8000'}}]}
+        manifest = iiif.parse({**V2, 'sequences': [{'canvases': [canvas]}]}, V2['@id'])
+
+        assert manifest['canvases'][0]['image'] == f'{ARCHIVE}/img/1/full/6000,/0/default.jpg'
+
+    def test_malformed_content_length_does_not_crash(self, archive, tmp_path):
+        routes, _ = archive
+        routes[f'{ARCHIVE}/plain.jpg'] = httpx.Response(
+            200, content=jpeg(200, 300), headers={'content-length': 'not-a-number'})
+
+        written = iiif.download(f'{ARCHIVE}/plain.jpg', tmp_path / 'p.jpg')
+
+        assert Image.open(written).size == (200, 300)
+
+    def test_image_over_max_image_pixels_is_refused(self, archive, monkeypatch, tmp_path):
+        routes, _ = archive
+        monkeypatch.setattr('app.config.MAX_IMAGE_PIXELS', 1000)
+        monkeypatch.setattr(Image, 'MAX_IMAGE_PIXELS', None)
+        routes[f'{ARCHIVE}/huge.jpg'] = httpx.Response(200, content=jpeg(100, 100))
+
+        with pytest.raises(iiif.IiifError, match='too many pixels'):
+            iiif.download(f'{ARCHIVE}/huge.jpg', tmp_path / 'huge.jpg')
+        assert not (tmp_path / 'huge.jpg').exists()
+
+    def test_svg_thumbnail_is_refused_and_raster_gets_sandbox_headers(self, api):
+        client, _, routes, _ = api
+        routes[f'{ARCHIVE}/evil.svg'] = httpx.Response(
+            200, content=b'<svg onload="alert(1)"/>', headers={'content-type': 'image/svg+xml'})
+        routes[f'{ARCHIVE}/ok.jpg'] = httpx.Response(
+            200, content=jpeg(50, 50), headers={'content-type': 'image/jpeg; charset=utf-8'})
+
+        refused = client.get('/api/iiif/thumbnail', params={'url': f'{ARCHIVE}/evil.svg'}, headers=MEMBER)
+        assert refused.status_code == 502
+
+        ok = client.get('/api/iiif/thumbnail', params={'url': f'{ARCHIVE}/ok.jpg'}, headers=MEMBER)
+        assert ok.status_code == 200
+        assert ok.headers['content-type'].startswith('image/jpeg')
+        assert ok.headers['x-content-type-options'] == 'nosniff'
+        assert 'sandbox' in ok.headers['content-security-policy']
 
 
 @pytest.fixture

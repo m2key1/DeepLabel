@@ -184,8 +184,12 @@ def normalize_base_url(url: str) -> str:
     dropped so two people writing the same endpoint differently still match."""
     url = url.strip().rstrip('/')
     parsed = urlparse(url)
-    if parsed.scheme not in ('http', 'https') or not parsed.netloc:
+    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
         raise ValueError('base URL must start with http:// or https://')
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError('base URL must not contain embedded credentials')
+    if parsed.query or parsed.fragment:
+        raise ValueError('base URL must not contain a query string or fragment')
     return url
 
 

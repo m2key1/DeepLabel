@@ -1,5 +1,4 @@
 import io
-import ipaddress
 import json
 import re
 import socket
@@ -10,7 +9,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from PIL import Image
 
-from app import config, metadata
+from app import config, metadata, outbound
 
 TIMEOUT = 30
 # The whole of one fetch: TIMEOUT is per read, so a server sending a byte at a time would
@@ -23,29 +22,36 @@ THUMBNAIL_WIDTH = 240
 LABEL_LANGUAGES = ('none', 'en', 'de')
 
 
+SAFE_THUMBNAIL_TYPES = frozenset({'image/jpeg', 'image/png', 'image/webp', 'image/gif'})
+
+
 class IiifError(Exception):
     """Something about a manifest or an image that the person importing it can act on."""
 
 
 def _client() -> httpx.Client:
-    return httpx.Client(timeout=TIMEOUT, follow_redirects=False,
-                        headers={'Accept': 'application/ld+json, application/json, image/*;q=0.9, */*;q=0.5'})
+    return outbound.pinned_client(
+        allowed_hosts=lambda: config.IIIF_ALLOWED_HOSTS,
+        timeout=TIMEOUT,
+        headers={'Accept': 'application/ld+json, application/json, image/*;q=0.9, */*;q=0.5'},
+        resolver=lambda *a, **k: socket.getaddrinfo(*a, **k),
+    )
 
 
-def _require_public(host: str) -> None:
+def _require_public(host: str) -> str | None:
     """Refuses a host that resolves to a private, loopback, link-local or otherwise
     internal address, unless the deployment allows it by name."""
-    if host.lower() in config.IIIF_ALLOWED_HOSTS:
-        return
     try:
-        infos = socket.getaddrinfo(host, None)
-    except socket.gaierror:
-        raise IiifError(f'{host} could not be found')
-    for info in infos:
-        address = ipaddress.ip_address(info[4][0].split('%')[0])
-        address = getattr(address, 'ipv4_mapped', None) or address
-        if not address.is_global or address.is_multicast:
-            raise IiifError(f'{host} is a private or internal address, which DeepLabel does not fetch from')
+        return outbound.resolve_public(host, config.IIIF_ALLOWED_HOSTS, resolver=socket.getaddrinfo)
+    except outbound.BlockedAddress as exc:
+        raise IiifError(str(exc)) from None
+
+
+def _declared_length(response: httpx.Response) -> int:
+    try:
+        return int(response.headers.get('content-length') or 0)
+    except ValueError:
+        return 0
 
 
 def fetch(url: str, max_bytes: int, what: str) -> tuple[bytes, str]:
@@ -57,7 +63,8 @@ def fetch(url: str, max_bytes: int, what: str) -> tuple[bytes, str]:
             parts = urlsplit(url)
             if parts.scheme not in ('http', 'https') or not parts.hostname:
                 raise IiifError(f'{url} is not an http or https address')
-            _require_public(parts.hostname)
+            ip = _require_public(parts.hostname)
+            outbound.pin(client, parts.hostname, ip)
             try:
                 with client.stream('GET', url) as response:
                     if response.is_redirect and 'location' in response.headers:
@@ -65,7 +72,7 @@ def fetch(url: str, max_bytes: int, what: str) -> tuple[bytes, str]:
                         continue
                     if response.status_code != 200:
                         raise IiifError(f'the server answered {response.status_code} for {what}')
-                    if int(response.headers.get('content-length') or 0) > max_bytes:
+                    if _declared_length(response) > max_bytes:
                         raise IiifError(f'{what} is larger than {_size(max_bytes)}')
                     body = bytearray()
                     for chunk in response.iter_bytes():
@@ -75,6 +82,8 @@ def fetch(url: str, max_bytes: int, what: str) -> tuple[bytes, str]:
                         if time.monotonic() - started > FETCH_SECONDS:
                             raise IiifError(f'{what} took longer than {FETCH_SECONDS} s to arrive')
                     return bytes(body), response.headers.get('content-type', '')
+            except outbound.BlockedAddress as exc:
+                raise IiifError(str(exc)) from None
             except httpx.HTTPError as error:
                 raise IiifError(f'{what} could not be fetched: {error}')
     raise IiifError(f'{what} redirects more than {MAX_REDIRECTS} times')
@@ -288,7 +297,7 @@ def _dimension(value) -> int | None:
 def _canvas(canvas: dict, v3: bool) -> dict:
     resource = _image_resource(canvas, v3)
     service = _image_service(resource)
-    width = resource.get('width') or canvas.get('width')
+    width = _dimension(resource.get('width')) or _dimension(canvas.get('width'))
     image = (f'{service}/full/{min(width, config.IIIF_MAX_WIDTH)},/0/default.jpg' if service and width
              else _id(resource))
     thumbnail = (f'{service}/full/{THUMBNAIL_WIDTH},/0/default.jpg' if service
@@ -353,9 +362,10 @@ def read(url: str) -> dict:
 
 def thumbnail(url: str) -> tuple[bytes, str]:
     body, content_type = fetch(url, MAX_THUMBNAIL_BYTES, 'the thumbnail')
-    if not content_type.startswith('image/'):
-        raise IiifError('the thumbnail is not an image')
-    return body, content_type
+    media = content_type.split(';', 1)[0].strip().lower()
+    if media not in SAFE_THUMBNAIL_TYPES:
+        raise IiifError('the thumbnail is not a supported image')
+    return body, media
 
 
 def download(image_url: str, target: Path) -> Path:
@@ -364,6 +374,11 @@ def download(image_url: str, target: Path) -> Path:
     body, _ = fetch(image_url, int(config.IIIF_MAX_MB * (1 << 20)), 'the image')
     try:
         img = Image.open(io.BytesIO(body))
+    except Exception:
+        raise IiifError('the image server did not send a readable image')
+    if config.MAX_IMAGE_PIXELS and img.width * img.height > config.MAX_IMAGE_PIXELS:
+        raise IiifError('the image has too many pixels to import')
+    try:
         img.load()
     except Exception:
         raise IiifError('the image server did not send a readable image')

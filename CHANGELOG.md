@@ -143,6 +143,11 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- IIIF thumbnails accept only safe raster image types (JPEG, PNG, WebP, GIF) with sandbox headers,
+  IIIF downloads enforce the pixel ceiling and tolerate string widths and bad Content-Length
+  headers, and outbound IIIF and LLM requests pin validated public IPs (internal LLM hosts need
+  `LLM_ALLOWED_HOSTS`), disallow redirects and query/fragment/credential tricks on LLM base URLs,
+  and stop echoing raw non-JSON upstream error bodies (#178).
 - Wrong codes at the second factor count until the whole sign-in succeeds, so signing in with the
   password again no longer starts the count afresh (#155).
 - Reading a checked line again takes its check off, and a sign-off of its page with it (#156).

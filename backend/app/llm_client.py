@@ -9,10 +9,11 @@ a stack trace.
 import base64
 from collections.abc import Sequence
 import json
+from urllib.parse import urlsplit
 
 import httpx
 
-from app import config
+from app import config, llm, outbound
 
 PROBE_TIMEOUT = 15.0
 
@@ -26,9 +27,48 @@ def _headers(api_key: str | None) -> dict:
     return {'Authorization': f'Bearer {api_key}'} if api_key else {}
 
 
+def _client(request_timeout) -> httpx.Client:
+    return outbound.pinned_client(
+        allowed_hosts=lambda: config.LLM_ALLOWED_HOSTS,
+        timeout=request_timeout,
+    )
+
+
+def _validated_target(base_url: str) -> tuple[str, str, str | None]:
+    try:
+        clean = llm.normalize_base_url(base_url)
+    except ValueError as exc:
+        raise LlmError(str(exc)) from None
+    host = urlsplit(clean).hostname or ''
+    try:
+        ip = outbound.resolve_public(host, config.LLM_ALLOWED_HOSTS)
+    except outbound.BlockedAddress as exc:
+        raise LlmError(str(exc)) from None
+    return clean, host, ip
+
+
 def _said(response: httpx.Response) -> str:
-    body = response.text.strip().replace('\n', ' ')
-    return f': {body[:200]}' if body else ''
+    """Only structured JSON error messages are surfaced; raw HTML or plain text from an
+    unexpected upstream is never echoed into stored read errors."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return ''
+    if not isinstance(payload, dict):
+        return ''
+    error = payload.get('error')
+    if isinstance(error, dict) and isinstance(error.get('message'), str):
+        detail = error['message']
+    elif isinstance(error, str):
+        detail = error
+    elif isinstance(payload.get('detail'), str):
+        detail = payload['detail']
+    elif isinstance(payload.get('message'), str):
+        detail = payload['message']
+    else:
+        return ''
+    clean = detail.strip().replace('\n', ' ')
+    return f': {clean[:200]}' if clean else ''
 
 
 def _describe(exc: Exception, model: str | None = None) -> str:
@@ -91,10 +131,15 @@ def probe_failure(exc: Exception) -> str:
 def list_models(base_url: str, api_key: str | None) -> list[str]:
     """Model ids the endpoint offers, so the UI can present real choices instead of a
     free-text field. Doubles as the connection test."""
+    clean, host, ip = _validated_target(base_url)
     try:
-        response = httpx.get(f'{base_url}/models', headers=_headers(api_key), timeout=PROBE_TIMEOUT)
-        response.raise_for_status()
-        payload = response.json()
+        with _client(PROBE_TIMEOUT) as client:
+            outbound.pin(client, host, ip)
+            response = client.get(f'{clean}/models', headers=_headers(api_key))
+            response.raise_for_status()
+            payload = response.json()
+    except outbound.BlockedAddress as exc:
+        raise LlmError(str(exc)) from None
     except Exception as exc:
         raise LlmError(probe_failure(exc)) from exc
     data = payload.get('data') if isinstance(payload, dict) else None
@@ -170,16 +215,20 @@ def _about_reasoning(text: str) -> bool:
 
 
 def _ask(base_url: str, api_key: str | None, body: dict) -> dict:
+    clean, host, ip = _validated_target(base_url)
     try:
-        response = httpx.post(f'{base_url}/chat/completions', json=body,
-                              headers=_headers(api_key), timeout=timeout())
-        if (response.status_code == 400 and _about_reasoning(response.text)
-                and 'reasoning' in body):
-            raise _RefusedTheSwitch(response.text)
-        response.raise_for_status()
-        return response.json()
-    except _RefusedTheSwitch:
+        with _client(timeout()) as client:
+            outbound.pin(client, host, ip)
+            response = client.post(f'{clean}/chat/completions', json=body, headers=_headers(api_key))
+            if (response.status_code == 400 and _about_reasoning(response.text)
+                    and 'reasoning' in body):
+                raise _RefusedTheSwitch(response.text)
+            response.raise_for_status()
+            return response.json()
+    except (_RefusedTheSwitch, LlmError):
         raise
+    except outbound.BlockedAddress as exc:
+        raise LlmError(str(exc)) from None
     except Exception as exc:
         raise LlmError(_describe(exc, body.get('model'))) from exc
 

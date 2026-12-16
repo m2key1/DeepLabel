@@ -14,21 +14,12 @@ CHART = b'a chart of glyphs'
 ALPHABET = b'a specimen alphabet'
 
 
-class Response:
-    def __init__(self, payload, status=200):
-        self._payload = payload
-        self.status_code = status
-
-    @property
-    def text(self):
-        return json.dumps(self._payload)
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            raise httpx.HTTPStatusError('refused', request=None, response=self)
-
-    def json(self):
-        return self._payload
+def mock_http(monkeypatch, handler):
+    """Stubs llm_client's HTTP client with a MockTransport and allowlists the test host `llm`."""
+    monkeypatch.setattr('app.config.LLM_ALLOWED_HOSTS', frozenset({'llm'}))
+    monkeypatch.setattr(llm_client, '_client',
+                        lambda *a, **k: httpx.Client(follow_redirects=False,
+                                                     transport=httpx.MockTransport(handler)))
 
 
 @pytest.fixture
@@ -36,13 +27,13 @@ def sent(monkeypatch):
     """Captures the body of the one call, and answers with a plain transcription."""
     captured = {}
 
-    def post(url, json=None, headers=None, timeout=None):
-        captured['url'] = url
-        captured['body'] = json
-        captured['headers'] = headers
-        return Response({'choices': [{'message': {'content': 'A line'}}], 'usage': {}})
+    def handle(request: httpx.Request) -> httpx.Response:
+        captured['url'] = str(request.url)
+        captured['body'] = json.loads(request.content)
+        captured['headers'] = dict(request.headers)
+        return httpx.Response(200, json={'choices': [{'message': {'content': 'A line'}}], 'usage': {}})
 
-    monkeypatch.setattr('app.llm_client.httpx.post', post)
+    mock_http(monkeypatch, handle)
     return captured
 
 
@@ -104,11 +95,9 @@ class TestWithSomethingToShow:
 
 class TestTheAnswer:
     def test_the_transcription_comes_back_with_what_it_cost(self, monkeypatch):
-        def post(url, json=None, headers=None, timeout=None):
-            return Response({'choices': [{'message': {'content': 'A line\nAnother'}}],
-                             'usage': {'prompt_tokens': 11, 'completion_tokens': 3}})
-
-        monkeypatch.setattr('app.llm_client.httpx.post', post)
+        mock_http(monkeypatch, lambda req: httpx.Response(
+            200, json={'choices': [{'message': {'content': 'A line\nAnother'}}],
+                       'usage': {'prompt_tokens': 11, 'completion_tokens': 3}}))
 
         answer = llm_client.transcribe('http://llm/v1', None, 'a-model', 'Transcribe.', PAGE)
 
@@ -116,10 +105,10 @@ class TestTheAnswer:
         assert (answer['prompt_tokens'], answer['completion_tokens']) == (11, 3)
 
     def test_a_provider_that_fails_says_so(self, monkeypatch):
-        def post(url, json=None, headers=None, timeout=None):
+        def fail(request: httpx.Request):
             raise RuntimeError('connection refused')
 
-        monkeypatch.setattr('app.llm_client.httpx.post', post)
+        mock_http(monkeypatch, fail)
 
         with pytest.raises(llm_client.LlmError):
             llm_client.transcribe('http://llm/v1', None, 'a-model', 'Transcribe.', PAGE)
@@ -160,15 +149,15 @@ class TestAnEndpointThatRefusesTheSwitch:
         """400s anything carrying the switch, and answers whatever comes without it."""
         calls = []
 
-        def post(url, json=None, headers=None, timeout=None):
-            calls.append(json)
-            if 'reasoning' in json:
-                return Response({'error': {'message': 'Reasoning is mandatory for this '
-                                                      'endpoint and cannot be disabled.'}},
-                                status=400)
-            return Response({'choices': [{'message': {'content': 'A line'}}], 'usage': {}})
+        def handle(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content)
+            calls.append(body)
+            if 'reasoning' in body:
+                return httpx.Response(400, json={'error': {'message': 'Reasoning is mandatory for this '
+                                                                      'endpoint and cannot be disabled.'}})
+            return httpx.Response(200, json={'choices': [{'message': {'content': 'A line'}}], 'usage': {}})
 
-        monkeypatch.setattr('app.llm_client.httpx.post', post)
+        mock_http(monkeypatch, handle)
         return calls
 
     def test_it_asks_again_without_it(self, refuses):
@@ -190,11 +179,11 @@ class TestAnEndpointThatRefusesTheSwitch:
         """Asking twice would double a cost that the first answer already explained."""
         calls = []
 
-        def post(url, json=None, headers=None, timeout=None):
-            calls.append(json)
-            return Response({'error': {'message': 'context length exceeded'}}, status=400)
+        def handle(request: httpx.Request) -> httpx.Response:
+            calls.append(json.loads(request.content))
+            return httpx.Response(400, json={'error': {'message': 'context length exceeded'}})
 
-        monkeypatch.setattr('app.llm_client.httpx.post', post)
+        mock_http(monkeypatch, handle)
 
         with pytest.raises(llm_client.LlmError, match='context length'):
             llm_client.transcribe('http://llm/v1', None, 'a-model', 'Transcribe.', PAGE)
@@ -267,8 +256,7 @@ class TestReadingTheAnswer:
 
 class TestAnAnswerThatIsNotATranscription:
     def answer(self, monkeypatch, payload):
-        monkeypatch.setattr('app.llm_client.httpx.post',
-                            lambda *a, **k: Response(payload))
+        mock_http(monkeypatch, lambda req: httpx.Response(200, json=payload))
 
     def test_a_payload_with_no_message_at_all_says_so(self, monkeypatch):
         self.answer(monkeypatch, {'choices': []})
@@ -359,24 +347,18 @@ class TestWhenTheEndpointMisbehaves:
 
         assert 'API key' in llm_client._describe(error, model='a-model')
 
-    def test_a_failed_reading_names_the_model_that_was_refused(self):
+    def test_a_failed_reading_names_the_model_that_was_refused(self, monkeypatch):
         """The message is stored on the failed read, where the model column is the only
         other thing saying which one it was."""
-        def refuse(url, **kwargs):
-            return httpx.Response(404, text='no such model', request=httpx.Request('POST', url))
+        mock_http(monkeypatch, lambda req: httpx.Response(404, json={'error': {'message': 'no such model'}}))
 
-        monkeypatch = pytest.MonkeyPatch()
-        monkeypatch.setattr(httpx, 'post', refuse)
-        try:
-            with pytest.raises(llm_client.LlmError, match='z-ai/glm-5.3'):
-                llm_client.transcribe('http://llm/v1', None, 'z-ai/glm-5.3', 'Transcribe.', PAGE)
-        finally:
-            monkeypatch.undo()
+        with pytest.raises(llm_client.LlmError, match='z-ai/glm-5.3'):
+            llm_client.transcribe('http://llm/v1', None, 'z-ai/glm-5.3', 'Transcribe.', PAGE)
 
     def test_any_other_status_carries_what_the_endpoint_said(self):
         error = httpx.HTTPStatusError(
             'x', request=httpx.Request('POST', 'http://llm/v1/chat/completions'),
-            response=httpx.Response(500, text='image input is not supported - provide the mmproj'))
+            response=httpx.Response(500, json={'error': {'message': 'image input is not supported - provide the mmproj'}}))
 
         message = llm_client._describe(error)
 
@@ -395,37 +377,86 @@ class TestWhenTheEndpointMisbehaves:
             response=httpx.Response(502, text='{"detail":"upstream_error"}'))
 
         assert llm_client._describe(error) == \
-            'the provider had a temporary failure (502) - try again later: {"detail":"upstream_error"}'
+            'the provider had a temporary failure (502) - try again later: upstream_error'
 
     def test_anything_else_is_named_by_its_type(self):
         assert llm_client._describe(ValueError('nonsense')) == 'ValueError: nonsense'
 
+    def test_raw_non_json_error_body_is_not_echoed(self):
+        error = httpx.HTTPStatusError(
+            'x', request=httpx.Request('POST', 'https://api.example.com/v1/chat/completions'),
+            response=httpx.Response(500, text='<html>internal admin stacktrace secret</html>'))
+
+        message = llm_client._describe(error)
+
+        assert '500' in message
+        assert 'secret' not in message
+        assert '<html>' not in message
+
+
+class TestOutboundAddressGuards:
+    @pytest.mark.parametrize('ip', ['127.0.0.1', '10.0.0.7', '169.254.169.254', '::ffff:192.168.1.4'])
+    def test_internal_addresses_are_refused_for_probe_and_transcribe(self, monkeypatch, ip):
+        import socket
+        monkeypatch.setattr('app.config.LLM_ALLOWED_HOSTS', frozenset())
+        monkeypatch.setattr('app.outbound.socket.getaddrinfo',
+                            lambda host, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (ip, 0))])
+
+        with pytest.raises(llm_client.LlmError, match='private or internal address'):
+            llm_client.list_models('https://internal.example/v1', None)
+        with pytest.raises(llm_client.LlmError, match='private or internal address'):
+            llm_client.transcribe('https://internal.example/v1', None, 'm', 'Transcribe.', PAGE)
+
+    def test_allowlisted_internal_host_is_permitted(self, monkeypatch):
+        import socket
+        monkeypatch.setattr('app.config.LLM_ALLOWED_HOSTS', frozenset({'vllm.internal'}))
+        monkeypatch.setattr('app.outbound.socket.getaddrinfo',
+                            lambda host, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('10.0.0.7', 0))])
+        monkeypatch.setattr(llm_client, '_client', lambda *a, **k: httpx.Client(
+            transport=httpx.MockTransport(lambda req: httpx.Response(200, json={'data': [{'id': 'qwen'}]}))))
+
+        assert llm_client.list_models('http://vllm.internal:8000/v1', None) == ['qwen']
+
+    def test_redirects_are_not_followed_on_llm_calls(self, monkeypatch):
+        import socket
+        monkeypatch.setattr('app.config.LLM_ALLOWED_HOSTS', frozenset())
+        monkeypatch.setattr('app.outbound.socket.getaddrinfo',
+                            lambda host, *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('93.184.216.34', 0))])
+        monkeypatch.setattr(llm_client, '_client', lambda *a, **k: httpx.Client(
+            follow_redirects=False,
+            transport=httpx.MockTransport(lambda req: httpx.Response(
+                302, headers={'location': 'http://127.0.0.1:8000/secret'}))))
+
+        with pytest.raises(llm_client.LlmError, match='302'):
+            llm_client.list_models('https://api.example.com/v1', None)
+        with pytest.raises(llm_client.LlmError, match='302'):
+            llm_client.transcribe('https://api.example.com/v1', None, 'm', 'Transcribe.', PAGE)
+
 
 class TestAskingWhatItOffers:
     def test_the_model_ids_come_back_sorted_and_deduplicated(self, monkeypatch):
-        monkeypatch.setattr('app.llm_client.httpx.get', lambda *a, **k: Response(
-            {'data': [{'id': 'qwen-vl'}, {'id': 'gemma'}, {'id': 'qwen-vl'}]}))
+        mock_http(monkeypatch, lambda req: httpx.Response(
+            200, json={'data': [{'id': 'qwen-vl'}, {'id': 'gemma'}, {'id': 'qwen-vl'}]}))
 
         assert llm_client.list_models('http://llm/v1', None) == ['gemma', 'qwen-vl']
 
     def test_entries_that_are_not_models_are_ignored(self, monkeypatch):
-        monkeypatch.setattr('app.llm_client.httpx.get', lambda *a, **k: Response(
-            {'data': [{'id': 'qwen-vl'}, 'not an entry', {'no_id': True}, {'id': 7}]}))
+        mock_http(monkeypatch, lambda req: httpx.Response(
+            200, json={'data': [{'id': 'qwen-vl'}, 'not an entry', {'no_id': True}, {'id': 7}]}))
 
         assert llm_client.list_models('http://llm/v1', None) == ['qwen-vl']
 
     def test_something_that_is_not_a_model_list_is_refused(self, monkeypatch):
-        monkeypatch.setattr('app.llm_client.httpx.get',
-                            lambda *a, **k: Response({'models': ['qwen-vl']}))
+        mock_http(monkeypatch, lambda req: httpx.Response(200, json={'models': ['qwen-vl']}))
 
         with pytest.raises(llm_client.LlmError, match='not an OpenAI model list'):
             llm_client.list_models('http://llm/v1', None)
 
     def test_an_endpoint_that_cannot_be_reached_is_reported_as_such(self, monkeypatch):
-        def refuse(*args, **kwargs):
+        def refuse(request: httpx.Request):
             raise httpx.ConnectError('connection refused')
 
-        monkeypatch.setattr('app.llm_client.httpx.get', refuse)
+        mock_http(monkeypatch, refuse)
 
         with pytest.raises(llm_client.LlmError, match='could not connect'):
             llm_client.list_models('http://llm/v1', None)
@@ -433,8 +464,8 @@ class TestAskingWhatItOffers:
     def test_what_the_endpoint_answered_is_never_repeated(self, monkeypatch):
         """Any address may be probed, so an echoed body would read out whatever an internal
         service answers to a GET."""
-        monkeypatch.setattr('app.llm_client.httpx.get', lambda url, **k: httpx.Response(
-            500, text='internal admin page: db password hunter2', request=httpx.Request('GET', url)))
+        mock_http(monkeypatch, lambda req: httpx.Response(
+            500, text='internal admin page: db password hunter2'))
 
         with pytest.raises(llm_client.LlmError) as raised:
             llm_client.list_models('http://llm/v1', None)
@@ -476,25 +507,25 @@ class TestTheProbeFailure:
     def test_the_key_is_sent_as_a_bearer_token(self, monkeypatch):
         seen = {}
 
-        def get(url, headers=None, timeout=None):
-            seen['headers'] = headers
-            return Response({'data': []})
+        def handle(request: httpx.Request) -> httpx.Response:
+            seen['headers'] = dict(request.headers)
+            return httpx.Response(200, json={'data': []})
 
-        monkeypatch.setattr('app.llm_client.httpx.get', get)
+        mock_http(monkeypatch, handle)
 
         llm_client.list_models('http://llm/v1', 'sk-secret')
 
-        assert seen['headers']['Authorization'] == 'Bearer sk-secret'
+        assert seen['headers']['authorization'] == 'Bearer sk-secret'
 
     def test_a_connection_without_a_key_sends_no_authorization(self, monkeypatch):
         seen = {}
 
-        def get(url, headers=None, timeout=None):
-            seen['headers'] = headers
-            return Response({'data': []})
+        def handle(request: httpx.Request) -> httpx.Response:
+            seen['headers'] = dict(request.headers)
+            return httpx.Response(200, json={'data': []})
 
-        monkeypatch.setattr('app.llm_client.httpx.get', get)
+        mock_http(monkeypatch, handle)
 
         llm_client.list_models('http://llm/v1', None)
 
-        assert 'Authorization' not in seen['headers']
+        assert 'authorization' not in seen['headers']

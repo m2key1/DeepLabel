@@ -41,9 +41,10 @@ services:
       MODEL_BACKEND_EDGES_URL: http://model-stub:9100
       MODEL_BACKEND_EDGES_SECRET: e2e-model-secret
       MODEL_BACKEND_FETCH_URL: http://backend:8000
-      # The fixture IIIF archive sits on the stack's own network, which the address
-      # checks would otherwise refuse.
+      # The fixture IIIF archive and stub LLM sit on the stack's own network, which the
+      # address checks would otherwise refuse.
       IIIF_ALLOWED_HOSTS: iiif
+      LLM_ALLOWED_HOSTS: llm
 
   # A deterministic OpenAI-compatible provider (e2e/stub/llm/server.py). It runs under the
   # backend image because that image already has a python and the stub is pure stdlib.

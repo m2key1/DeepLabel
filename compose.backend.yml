@@ -66,6 +66,7 @@ services:
       LLM_SECRET_KEY: ${LLM_SECRET_KEY:-}
       LLM_TIMEOUT: ${LLM_TIMEOUT:-600}
       LLM_MAX_CONCURRENCY: ${LLM_MAX_CONCURRENCY:-4}
+      LLM_ALLOWED_HOSTS: ${LLM_ALLOWED_HOSTS:-}
       # Map-segmentation pre-annotation. The model code rides the /Mapseg mount above
       # (MAPSEG_ROOT is left at its /Mapseg default) and the checkpoint the ./models mount;
       # the torch venv does NOT ship in this (torch-free) image — build one from

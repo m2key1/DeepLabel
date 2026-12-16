@@ -116,6 +116,10 @@ LLM_SECRET_KEY = os.environ.get('LLM_SECRET_KEY', '')
 LLM_TIMEOUT = _number('LLM_TIMEOUT', 600, float)
 # Pages read in parallel. Raising it hits provider rate limits before it hits the box.
 LLM_MAX_CONCURRENCY = _number('LLM_MAX_CONCURRENCY', 4, int)
+# Private or internal LLM hosts (e.g. an in-house vLLM or Ollama) allowed despite the
+# public-address check, comma-separated - same shape as IIIF_ALLOWED_HOSTS.
+LLM_ALLOWED_HOSTS = frozenset(h.strip().lower() for h in (os.environ.get('LLM_ALLOWED_HOSTS') or '').split(',')
+                              if h.strip())
 
 TRAININGS_DIR = Path(os.environ.get('TRAININGS_DIR', DATA_DIR / 'trainings'))
 EVALS_DIR = Path(os.environ.get('EVALS_DIR', DATA_DIR / 'evaluations'))

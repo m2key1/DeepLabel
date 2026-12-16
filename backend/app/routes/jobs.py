@@ -542,7 +542,11 @@ def iiif_thumbnail(url: str, user: str = Depends(get_user)):
         body, content_type = iiif.thumbnail(url)
     except iiif.IiifError as error:
         raise HTTPException(502, str(error))
-    return Response(content=body, media_type=content_type, headers={'Cache-Control': 'private, max-age=86400'})
+    return Response(content=body, media_type=content_type, headers={
+        'Cache-Control': 'private, max-age=86400',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+    })
 
 
 def _page_filename(position: int, label: str) -> str:

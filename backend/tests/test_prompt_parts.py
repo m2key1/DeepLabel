@@ -64,22 +64,16 @@ class TestTheOrderSent:
             {'mime': 'image/png', 'data': CHART}, {'mime': 'image/png', 'data': ALPHABET}]
 
     def test_the_endpoint_is_sent_them_in_that_order_with_the_page_last(self, monkeypatch):
+        import json
+        import httpx
         sent = {}
 
-        class Answer:
-            status_code = 200
-            text = ''
+        def handle(request: httpx.Request) -> httpx.Response:
+            sent['content'] = json.loads(request.content)['messages'][0]['content']
+            return httpx.Response(200, json={'choices': [{'message': {'content': 'a line'}}], 'usage': {}})
 
-            def raise_for_status(self):
-                pass
-
-            def json(self):
-                return {'choices': [{'message': {'content': 'a line'}}], 'usage': {}}
-
-        def post(url, json=None, headers=None, timeout=None):
-            sent['content'] = json['messages'][0]['content']
-            return Answer()
-        monkeypatch.setattr('app.llm_client.httpx.post', post)
+        monkeypatch.setattr('app.config.LLM_ALLOWED_HOSTS', frozenset({'llm'}))
+        monkeypatch.setattr(llm_client, '_client', lambda *a, **k: httpx.Client(transport=httpx.MockTransport(handle)))
         llm_client.transcribe('http://llm/v1', None, 'm', [
             {'text': 'Rings: '}, {'mime': 'image/png', 'data': CHART}, {'text': ' then read.'}], PAGE)
         assert [part['type'] for part in sent['content']] == ['text', 'image_url', 'text', 'image_url']
