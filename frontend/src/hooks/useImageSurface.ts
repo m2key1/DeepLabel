@@ -144,6 +144,8 @@ interface Pane {
   /** Counts the scans asked for, so one that arrives after a newer one was asked for is
    *  dropped instead of staying in the world under it. */
   ticket: number
+  /** True once the viewer has been destroyed, so late OpenSeadragon callbacks bail out. */
+  detached?: boolean
   /** Whether anyone has moved this view yet. Until they have, the pane is free to frame
    *  the scan again - it opens while the surrounding panels are still laying out, and
    *  the size it first saw is not the size it ends up. */
@@ -595,6 +597,8 @@ export function useImageSurface(
     pane.style.touchAction = 'none'
 
     p.detach = () => {
+      p.detached = true
+      p.ticket += 1
       p.stopFade?.()
       pane.removeEventListener('wheel', onWheel)
       pane.removeEventListener('gesturestart', onGestureStart)
@@ -655,6 +659,7 @@ export function useImageSurface(
       tileSource: deepZoom(next),
       opacity: p.showing ? 0 : 1,
       success: (e: unknown) => {
+        if (p.detached) return
         const arriving = (e as { item: OpenSeadragon.TiledImage }).item
         if (ticket !== p.ticket) {
           p.viewer.world.removeItem(arriving)

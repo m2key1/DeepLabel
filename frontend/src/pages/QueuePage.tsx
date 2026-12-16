@@ -4,6 +4,7 @@ import { cancelEvaluation, cancelJob, cancelRecognition, cancelTraining, getQueu
 import type { PendingReocr, QueueEntry, QueueState, RecognitionRequest } from '../api'
 import { useAuth } from '../auth'
 import { useCrumb } from '../components/NavBar'
+import { usePolling } from '../hooks/usePolling'
 import { Button } from '../components/ui/Button'
 import { formatDate, formatRunTime, overallProgress, parseStamp } from '../util'
 import { Badge } from '../components/ui/Badge'
@@ -287,11 +288,7 @@ export function QueuePage() {
     })
     .catch((e: Error) => setError(`Could not read the queue: ${e.message}`)), [])
 
-  useEffect(() => {
-    refresh()
-    const t = setInterval(refresh, 3000)
-    return () => clearInterval(t)
-  }, [refresh])
+  usePolling(refresh, 3000)
 
   const failure = error && (
     <p role="alert" data-testid="queue-error" className="mb-3 text-sm text-danger">{error}</p>

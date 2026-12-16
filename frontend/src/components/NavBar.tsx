@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import { getPendingCount, getQueue } from '../api'
@@ -6,6 +6,7 @@ import type { QueueState } from '../api'
 import { useAuth } from '../auth'
 import { useCommand } from '../commands'
 import { useIsNarrow, useIsPhone } from '../hooks/useMediaQuery'
+import { usePolling } from '../hooks/usePolling'
 import { profilePath } from '../people'
 import { AppFooter } from './AppFooter'
 import { MenuIcon } from './icons'
@@ -141,14 +142,11 @@ const PENDING_EVERY_MS = 30_000
 /** How many sign-ups wait for an admin, for the badge on Admin; 0 for anyone else. */
 function usePendingCount(isAdmin: boolean): number {
   const [count, setCount] = useState(0)
-  useEffect(() => {
-    if (!isAdmin) return
-    const refresh = () => getPendingCount().then((r) => setCount(r.count)).catch(() => {})
-    refresh()
-    const t = setInterval(refresh, PENDING_EVERY_MS)
-    return () => clearInterval(t)
-  }, [isAdmin])
-  return count
+  const refresh = useCallback(() => {
+    getPendingCount().then((r) => setCount(r.count)).catch(() => {})
+  }, [])
+  usePolling(refresh, PENDING_EVERY_MS, isAdmin)
+  return isAdmin ? count : 0
 }
 
 export function NavBar({ crumbs }: { crumbs: Crumb[] }) {
@@ -171,12 +169,10 @@ export function NavBar({ crumbs }: { crumbs: Crumb[] }) {
   useCommand('goAdmin', () => navigate('/admin'), isAdmin)
   useCommand('newJob', () => navigate('/new'), canEdit)
 
-  useEffect(() => {
-    const refresh = () => getQueue().then(setQueue).catch(() => {})
-    refresh()
-    const t = setInterval(refresh, 5000)
-    return () => clearInterval(t)
+  const refreshQueue = useCallback(() => {
+    getQueue().then(setQueue).catch(() => {})
   }, [])
+  usePolling(refreshQueue, 5000)
 
   const adminLink = (className: string) => (
     <Link to="/admin" className={className}

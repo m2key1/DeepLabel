@@ -74,16 +74,30 @@ function useRunData(run: Training | null) {
   const runId = run?.id ?? null
   const preflightId = run?.preflight_id ?? null
   const finished = run ? isFinished(run.status) : true
+  const activeRunId = useRef(runId)
+  activeRunId.current = runId
+
+  useEffect(() => {
+    setPoints([])
+    setLog('')
+    setDatasets({})
+    setCanFinish(false)
+  }, [runId])
+
   const read = useCallback(() => {
     if (runId === null) return
-    trainingProgress(runId).then((r) => {
+    const origin = runId
+    trainingProgress(origin).then((r) => {
+      if (activeRunId.current !== origin) return
       setPoints(r.points)
       setLog(r.log_tail)
       setDatasets(r.datasets)
       setCanFinish(r.can_finish)
     }).catch(() => {})
   }, [runId])
-  useEffect(read, [read])
+  useEffect(() => {
+    if (runId !== null && finished) read()
+  }, [runId, finished, read])
   usePolling(read, 5000, runId !== null && !finished)
   useEffect(() => {
     setPreflight(null)
@@ -152,10 +166,13 @@ function ModelView({ model, run, models, trainings, evaluations, error, setError
   const modelId = model?.id ?? null
 
   useEffect(() => {
+    setUsage(null)
     if (modelId === null) return
-    getModelUsage(modelId).then(setUsage).catch(() => {})
-    getLayoutTemplates().then(setTemplates).catch(() => {})
-    listConventionFlags().then((r) => setCatalog(r.flags)).catch(() => {})
+    let live = true
+    getModelUsage(modelId).then((u) => { if (live) setUsage(u) }).catch(() => {})
+    getLayoutTemplates().then((t) => { if (live) setTemplates(t) }).catch(() => {})
+    listConventionFlags().then((r) => { if (live) setCatalog(r.flags) }).catch(() => {})
+    return () => { live = false }
   }, [modelId])
 
   const title = model?.name ?? run?.name ?? ''

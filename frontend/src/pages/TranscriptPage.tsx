@@ -386,8 +386,12 @@ function Transcript({ jobId }: { jobId: string }) {
     void save({ transcript_split: Math.round(ratio * 100) / 100 })
   }
 
+  const stopSplitDrag = useRef<(() => void) | null>(null)
+  useEffect(() => () => { stopSplitDrag.current?.() }, [])
+
   const dragSplit = (e: React.PointerEvent) => {
     e.preventDefault()
+    stopSplitDrag.current?.()
     const box = frame.current?.getBoundingClientRect()
     if (!box) return
     let ratio = split
@@ -395,13 +399,20 @@ function Transcript({ jobId }: { jobId: string }) {
       ratio = clampSplit((ev.clientX - box.left) / box.width)
       setSplit(ratio)
     }
-    const up = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+      stopSplitDrag.current = null
+    }
+    const up = () => {
+      cleanup()
       keepSplit(ratio)
     }
+    stopSplitDrag.current = cleanup
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
   }
 
   const pickPage = (clientY: number) => {

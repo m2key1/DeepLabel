@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { DragEvent } from 'react'
 
 import { clearMyAvatar, setMyAvatar } from '../../api'
@@ -18,20 +18,39 @@ export function ProfilePicture({ username, displayName }: { username: string; di
   const [busy, setBusy] = useState(false)
   const [dropping, setDropping] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const mounted = useRef(true)
+  const openSeq = useRef(0)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  useEffect(() => {
+    const url = picked?.url
+    return () => { if (url) URL.revokeObjectURL(url) }
+  }, [picked?.url])
 
   const close = () => {
-    if (picked) URL.revokeObjectURL(picked.url)
     setPicked(null)
   }
 
   const open = async (chosen: File) => {
     setError(null)
+    const seq = ++openSeq.current
     const url = URL.createObjectURL(chosen)
     try {
-      setPicked({ image: await loadImage(url), url })
+      const image = await loadImage(url)
+      if (!mounted.current || seq !== openSeq.current) {
+        URL.revokeObjectURL(url)
+        return
+      }
+      setPicked({ image, url })
     } catch {
       URL.revokeObjectURL(url)
-      setError('that file is not a picture this browser can read')
+      if (mounted.current && seq === openSeq.current) {
+        setError('that file is not a picture this browser can read')
+      }
     }
   }
 

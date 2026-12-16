@@ -138,17 +138,29 @@ export function TryPage() {
   const queue = useRef<Promise<void>>(Promise.resolve())
   const generation = useRef(0)
   const previews = useRef<string[]>([])
+  const unmounted = useRef(false)
 
   useEffect(() => {
+    let live = true
     getRecognitionOffer().then((answer) => {
+      if (!live) return
       setOffer(answer)
       setPicks((held) => ({
         ...held, lines: held.lines || defaultOf(answer.models.lines), ocr: held.ocr || defaultOf(answer.models.ocr),
       }))
-    }).catch((e: Error) => setError(e.message))
+    }).catch((e: Error) => { if (live) setError(e.message) })
+    return () => { live = false }
   }, [])
 
-  useEffect(() => () => previews.current.forEach((url) => URL.revokeObjectURL(url)), [])
+  useEffect(() => {
+    unmounted.current = false
+    return () => {
+      unmounted.current = true
+      generation.current += 1
+      previews.current.forEach((url) => URL.revokeObjectURL(url))
+      previews.current = []
+    }
+  }, [])
 
   // The shown scan's request, while it runs: its step asked of the backend, and its seconds.
   const sentAt = scans[shown]?.reading ? scans[shown].sentAt : undefined
@@ -210,7 +222,12 @@ export function TryPage() {
     read(added, picks)
     for (const scan of added) {
       void viewableScan(scan.file).then((url) => {
-        if (url) previews.current.push(url)
+        if (!url) return
+        if (unmounted.current) {
+          URL.revokeObjectURL(url)
+          return
+        }
+        previews.current.push(url)
         update(scan.key, { url })
       })
     }

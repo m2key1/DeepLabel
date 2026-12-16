@@ -14,10 +14,12 @@ export interface PickItem<K> {
 
 /** Local files as pickable pages, each image with a preview that lives as long as the list. */
 export function useFileItems(files: File[]): PickItem<File>[] {
-  const previews = useMemo(
-    () => new Map(files.filter((f) => PREVIEWABLE.test(f.name)).map((f) => [f, URL.createObjectURL(f)])),
-    [files])
-  useEffect(() => () => previews.forEach((url) => URL.revokeObjectURL(url)), [previews])
+  const [previews, setPreviews] = useState<Map<File, string>>(() => new Map())
+  useEffect(() => {
+    const next = new Map(files.filter((f) => PREVIEWABLE.test(f.name)).map((f) => [f, URL.createObjectURL(f)]))
+    setPreviews(next)
+    return () => next.forEach((url) => URL.revokeObjectURL(url))
+  }, [files])
   return useMemo(() => files.map((f) => ({ key: f, name: f.name, preview: previews.get(f) })), [files, previews])
 }
 

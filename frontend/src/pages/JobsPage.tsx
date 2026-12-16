@@ -480,7 +480,11 @@ export function JobsPage() {
     if (groupBy === 'none') return [{ key: 'all', title: '', rows: visible }]
     if (groupBy === 'owner') {
       const byOwner = new Map<string, Job[]>()
-      for (const job of visible) byOwner.set(job.owner, [...(byOwner.get(job.owner) ?? []), job])
+      for (const job of visible) {
+        let bucket = byOwner.get(job.owner)
+        if (!bucket) { bucket = []; byOwner.set(job.owner, bucket) }
+        bucket.push(job)
+      }
       return [...byOwner.entries()]
         .sort((a, b) => a[0].localeCompare(b[0]))
         .map(([owner, rows]) => ({ key: `owner:${owner}`, title: owner, rows }))
@@ -488,7 +492,9 @@ export function JobsPage() {
     const byGroup = new Map<number | null, Job[]>()
     for (const job of visible) {
       const key = job.group_id ?? null
-      byGroup.set(key, [...(byGroup.get(key) ?? []), job])
+      let bucket = byGroup.get(key)
+      if (!bucket) { bucket = []; byGroup.set(key, bucket) }
+      bucket.push(job)
     }
     const placed: ListSection[] = inListOrder(reached.groups, viewer)
       .map((group) => ({ key: group.id as SectionKey, title: group.name,
@@ -525,6 +531,10 @@ export function JobsPage() {
   // Folding is a casual click and saving rewrites the whole settings document, so a burst
   // of folding is written once when it stops rather than once per section.
   const savingFolds = useRef<number | undefined>(undefined)
+  useEffect(() => () => {
+    window.clearTimeout(queryWrite.current)
+    window.clearTimeout(savingFolds.current)
+  }, [])
   const toggleSection = (key: SectionKey) =>
     setCollapsed((prev) => {
       const next = new Set(prev)
@@ -648,9 +658,10 @@ export function JobsPage() {
     setPending({ action, phase, ids, label, preview: null })
     try {
       const fromPhase = action === 'rerun' ? phase ?? 'ocr' : undefined
-      setPending({ action, phase, ids, label, preview: await bulkPreview(ids, action, fromPhase) })
+      const preview = await bulkPreview(ids, action, fromPhase)
+      setPending((cur) => (cur && cur.action === action && cur.ids === ids ? { ...cur, preview } : cur))
     } catch (e) {
-      setPending(null)
+      setPending((cur) => (cur && cur.action === action && cur.ids === ids ? null : cur))
       setError((e as Error).message)
     }
   }

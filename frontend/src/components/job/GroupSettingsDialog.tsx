@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { getGroupLayoutShapeChanges, listModels, listUsableLlmModels, setGroupJobs } from '../../api'
 import type {
-  DatasetDecode, Group, GroupJobsOutcome, GroupJobsPatch, LayoutShape, LayoutShapeChanges, LineMode, LlmModel,
+  DatasetDecode, Group, GroupJobsOutcome, LayoutShape, LayoutShapeChanges, LineMode, LlmModel,
   ModelTask, RegistryModel,
 } from '../../api'
 import { Modal, modalBtn, modalPrimaryBtn } from '../Modal'
 import {
   DATASET_DECODE_CHOICES, LAYOUT_SHAPE_CHOICES, LINE_MODE_CHOICES, NEEDS_LAYOUT, PHASE_CHOICES, shapeChangesText,
 } from './processing'
+import { buildGroupJobsPatch, GROUP_SETTING_TASKS as TASKS, KEEP, TASK_DEFAULT } from './groupSettingsPatch'
 import { controlClass } from '../ui/Field'
 
 interface GroupSettingsDialogProps {
@@ -17,18 +18,6 @@ interface GroupSettingsDialogProps {
   onDone: () => void
   onError: (message: string) => void
 }
-
-const TASKS: { task: ModelTask; label: string; field: keyof GroupJobsPatch }[] = [
-  { task: 'layout', label: 'Layout detection', field: 'model_layout_id' },
-  { task: 'lines', label: 'Line segmentation', field: 'model_lines_id' },
-  { task: 'ocr', label: 'OCR', field: 'model_ocr_id' },
-]
-
-/** The value that sends nothing. The datasets in a group need not agree on what they have
- *  now, so there is no current value to seed a control from - a setting is only written
- *  where it has been deliberately picked. */
-const KEEP = 'keep'
-const TASK_DEFAULT = 'default'
 
 const inputClass = controlClass('md', 'w-full')
 
@@ -74,27 +63,9 @@ export function GroupSettingsDialog({ group, count, onClose, onDone, onError }:
   const on = { layout, lines, ocr: lines && ocr }
   const effectiveMode: LineMode = layout ? lineMode : 'per_page'
 
-  const patch = (): GroupJobsPatch => {
-    const body: GroupJobsPatch = {}
-    for (const { task, field } of TASKS) {
-      if (picks[task] === KEEP) continue
-      Object.assign(body, {
-        [field]: picks[task] === TASK_DEFAULT ? null : Number(picks[task]),
-      })
-    }
-    if (decode !== KEEP) body.ocr_decode = decode
-    if (shape !== KEEP) body.layout_shape = shape
-    if (pinReaders) body.llm_model_ids = readWith
-    if (pinPhases) {
-      body.run_layout = layout
-      body.run_lines = lines
-      body.run_ocr = ocr
-      body.line_mode = lineMode
-    }
-    return body
-  }
-
-  const body = patch()
+  const body = buildGroupJobsPatch({
+    picks, decode, shape, pinReaders, readWith, pinPhases, layout, lines, ocr, lineMode,
+  })
   const nothingPicked = Object.keys(body).length === 0
 
   const save = async () => {

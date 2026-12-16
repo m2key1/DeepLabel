@@ -3,6 +3,7 @@ import { Navigate, useSearchParams } from 'react-router-dom'
 import { getPresence, getSlurmAccounts, getUsers, patchUser, type AppUser, type Role } from '../api'
 import { useAuth } from '../auth'
 import { useCrumb } from '../components/NavBar'
+import { usePolling } from '../hooks/usePolling'
 import { Button } from '../components/ui/Button'
 import { RecognitionUsage } from '../components/users/RecognitionUsage'
 import { AdminTokens } from '../components/users/AdminTokens'
@@ -107,29 +108,27 @@ export function AdminPage() {
   // however late it lands; none is sent while an edit is in flight.
   const patching = useRef(0)
   const edits = useRef(0)
+  const load = useCallback(() => {
+    if (patching.current > 0) return
+    const sentAfter = edits.current
+    getUsers()
+      .then((r) => {
+        if (patching.current > 0 || sentAfter !== edits.current) return
+        setUsers(r.users)
+        setCapabilities(r.capabilities)
+        setRoles(r.roles ?? {})
+        setViewerGrantable(r.viewer_grantable ?? [])
+        setInvitations(r.invitations)
+      })
+      .catch((e: Error) => setError(e.message))
+    getPresence().then((r) => setOnline(new Set(r.users.map((u) => u.username)))).catch(() => {})
+  }, [])
+  usePolling(load, REFRESH_MS)
   useEffect(() => {
-    const load = () => {
-      if (patching.current > 0) return
-      const sentAfter = edits.current
-      getUsers()
-        .then((r) => {
-          if (patching.current > 0 || sentAfter !== edits.current) return
-          setUsers(r.users)
-          setCapabilities(r.capabilities)
-          setRoles(r.roles ?? {})
-          setViewerGrantable(r.viewer_grantable ?? [])
-          setInvitations(r.invitations)
-        })
-        .catch((e: Error) => setError(e.message))
-      getPresence().then((r) => setOnline(new Set(r.users.map((u) => u.username)))).catch(() => {})
-    }
-    load()
-    const timer = setInterval(load, REFRESH_MS)
     // Suggestions only: a locked or unconfigured cluster leaves the field free text.
     getSlurmAccounts()
       .then((r) => setAccounts(r.accounts))
       .catch(() => undefined)
-    return () => clearInterval(timer)
   }, [])
 
   const replace = useCallback(

@@ -48,10 +48,12 @@ export function PresenceProvider({ children }: { children: ReactNode }) {
   const { shareActivity, showActivity } = useSettings()
   const [others, setOthers] = useState<PresenceEntry[]>([])
   const location = useRef<PresenceLocation | null>(null)
+  const shareRef = useRef(shareActivity)
+  shareRef.current = shareActivity
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null)
   const beat = useCallback(() => {
-    sendPresence({ tab: TAB, ...(shareActivity ? location.current ?? {} : {}) }).catch(() => undefined)
-  }, [shareActivity])
+    sendPresence({ tab: TAB, ...(shareRef.current ? location.current ?? {} : {}) }).catch(() => undefined)
+  }, [])
 
   // Pages announce where they are; arrow-keying through lines must not post per key.
   const announce = useCallback((next: PresenceLocation | null) => {
@@ -72,11 +74,16 @@ export function PresenceProvider({ children }: { children: ReactNode }) {
     window.addEventListener('pagehide', leave)
     return () => {
       clearInterval(timer)
+      if (pending.current) clearTimeout(pending.current)
       document.removeEventListener('visibilitychange', beat)
       window.removeEventListener('pagehide', leave)
       leave()
     }
   }, [user, beat])
+
+  useEffect(() => {
+    if (user) beat()
+  }, [user, shareActivity, beat])
 
   useEffect(() => {
     if (!showActivity) {

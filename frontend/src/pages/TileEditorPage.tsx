@@ -247,6 +247,12 @@ export function TileEditorPage() {
   const [removeClass, setRemoveClass] = useState<MapClass | null>(null)
   const colorTimers = useRef<Map<number, number>>(new Map())
 
+  useEffect(() => () => {
+    if (noticeTimer.current) clearTimeout(noticeTimer.current)
+    colorTimers.current.forEach((t) => clearTimeout(t))
+    colorTimers.current.clear()
+  }, [])
+
   const paneRef = useRef<HTMLDivElement>(null)
   // How big the tile is drawn, in pixels of screen. Every hit radius here is measured in
   // those - a vertex is grabbed within twelve pixels of the pointer however far in the

@@ -83,6 +83,7 @@ import type { Notice } from '../editor/StatusBar'
 import { useZoomReadout } from '../editor/useZoomReadout'
 import { useImageSurface } from '../hooks/useImageSurface'
 import { usePointerDrag } from '../hooks/usePointerDrag'
+import { usePolling } from '../hooks/usePolling'
 import { spanOf, useEditHistory } from '../editor/useEditHistory'
 import { EditQueue, isTemporary, temporaryId } from '../editor/editQueue'
 import type { Edit, QueueHooks } from '../editor/editQueue'
@@ -575,8 +576,12 @@ export function PageViewerPage() {
 
   useEffect(() => {
     if (!reviewMode) return
+    let live = true
     setShowLinePolys(true)
-    getReviewQueue(jobId, maxConf, reviewRun).then(setQueue).catch((e: Error) => setError(e.message))
+    getReviewQueue(jobId, maxConf, reviewRun)
+      .then((q) => { if (live) setQueue(q) })
+      .catch((e: Error) => { if (live) setError(e.message) })
+    return () => { live = false }
   }, [reviewMode, jobId, maxConf, reviewRun])
 
   const openIdx = page?.idx
@@ -722,13 +727,14 @@ export function PageViewerPage() {
   // While any line is awaiting its batched re-OCR, poll so the fresh read + cleared
   // spinner appear without a manual refresh.
   const anyReprocessing = useMemo(() => pageLines.some((l) => l.needs_ocr), [pageLines])
-  useEffect(() => {
-    if (!anyReprocessing) return
-    const t = setInterval(() => {
-      getPage(jobId, pageId!).then(showPage).catch(() => undefined)
-    }, 4000)
-    return () => clearInterval(t)
-  }, [anyReprocessing, jobId, pageId, showPage])
+  const pollReprocessing = useCallback(() => {
+    const origin = pageId
+    if (!origin) return
+    getPage(jobId, origin)
+      .then((next) => { if (routePageId.current === origin) showPage(next) })
+      .catch(() => undefined)
+  }, [jobId, pageId, showPage])
+  usePolling(pollReprocessing, 4000, anyReprocessing)
 
   const showLines = stage !== 'element' && showLinePolys
   // The OCR list is shown in every loaded view now, so line nav and the loupe apply throughout.
@@ -902,26 +908,34 @@ export function PageViewerPage() {
 
   const toggleElementChecked = async (el: PageElement, checked: boolean) => {
     if (!canCheck) return
+    const prev = el
     const mark = (t: PageElement): PageElement =>
       t.id === el.id ? { ...t, checked, lines: t.lines.map((l) => ({ ...l, checked })) } : t
     setPage((p) => (p ? { ...p, elements: p.elements.map(mark) } : p))
     try {
-      applyElement(await setElementChecked(el.id, checked))
+      const realId = await edits.whenReal(el.id)
+      applyElement(await setElementChecked(realId, checked))
     } catch (e) {
+      setPage((p) => (p ? { ...p, elements: p.elements.map((t) => (t.id === prev.id ? prev : t)) } : p))
       setError((e as Error).message)
     }
   }
 
   useEffect(() => {
     if (!id) return
+    let live = true
     getJobLayoutClasses(id).then(({ classes }) => {
+      if (!live) return
       setLayoutClasses(classes.map((c) => c.name))
       setContainerClasses(new Set(classes.filter((c) => c.role === 'container').map((c) => c.name)))
       // A box is drawn under its stored name and a pen under the class's, which differ for
       // a few Schematismus classes (PageNumber is stored as Pagenumber): colour both.
       setClassColors(Object.fromEntries(classes.flatMap((c) => (c.color ? [[c.name, c.color], [c.stored_as, c.color]] : []))))
     }).catch(() => undefined)
-    return () => setClassColors({})
+    return () => {
+      live = false
+      setClassColors({})
+    }
   }, [id])
 
   // What a revert hands back replaces the elements it reached wholesale; a line that went
@@ -976,14 +990,18 @@ export function PageViewerPage() {
     setMergeSet((cur) => ([...cur].some(isTemporary) ? new Set([...cur].map((id) => edits.realId(id))) : cur))
   }, [edits, queueVersion])
 
-  // Closing the tab with edits still on their way would lose them.
+  // Closing the tab with edits still on their way or an unsaved line draft would lose them.
+  const hasUnsavedDraft = editingId !== null && (() => {
+    const cur = pageLines.find((l) => l.id === editingId)
+    return cur !== undefined && !sameText(draft, cur.corrected_text ?? cur.text ?? '')
+  })()
   useEffect(() => {
     const onLeave = (e: BeforeUnloadEvent) => {
-      if (edits.pending) e.preventDefault()
+      if (edits.pending || hasUnsavedDraft) e.preventDefault()
     }
     window.addEventListener('beforeunload', onLeave)
     return () => window.removeEventListener('beforeunload', onLeave)
-  }, [edits])
+  }, [edits, hasUnsavedDraft])
 
   // A colleague's change since the page loaded is not saved over: it is shown instead.
   const guardedSave = useGuardedSave((message) => {
@@ -1071,26 +1089,31 @@ export function PageViewerPage() {
     return () => { mounted.current = false }
   }, [])
 
+  const routeJobId = useRef(jobId)
+  routeJobId.current = jobId
+
   // A runner job (re-detect) runs asynchronously; poll until it settles, then refresh
   // the page in place rather than making the user reload.
   const waitForJobThenReload = async () => {
+    const originJob = jobId
     setRunningJob(true)
     try {
       for (;;) {
         await new Promise((r) => setTimeout(r, 2000))
-        if (!mounted.current) return
-        const j = await getJob(jobId)
+        if (!mounted.current || routeJobId.current !== originJob) return
+        const j = await getJob(originJob, { pages: false })
+        if (!mounted.current || routeJobId.current !== originJob) return
         if (isBusy(j.status)) continue
         // A phase that died in the runner leaves the page as it found it - emptied, for
         // layout - so saying nothing reads as the run never having happened.
         if (j.status === 'error') setError(j.error ?? 'the run failed')
         break
       }
-      await reloadPage()
+      if (mounted.current && routeJobId.current === originJob) await reloadPage()
     } catch (e) {
-      fail(e)
+      if (mounted.current && routeJobId.current === originJob) fail(e)
     } finally {
-      setRunningJob(false)
+      if (mounted.current && routeJobId.current === originJob) setRunningJob(false)
     }
   }
 

@@ -143,6 +143,17 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- Fixed frontend async races, resource leaks and UI state bugs: workspace settings now send
+  derived phase and line-mode values instead of unchecked/disabled options, local file previews
+  manage Object URLs safely across StrictMode remounts, Try recognition and profile picture
+  uploads cancel pending work and revoke Object URLs on unmount, OpenSeadragon panes ignore late
+  callbacks after detach, the dataset page resets cleanly on navigation without tearing down SSE
+  on threshold changes or leaving stale timers/optimistic toggles, the page viewer reverts failed
+  element checks, polls job status without full page lists, and warns before losing unsaved line
+  drafts, the model page resets and guards async loads without duplicate mount fetches, the
+  transcript splitter cleans up pointer listeners on cancel/unmount, `uploadForm` handles
+  non-JSON 2xx responses and 401 redirects, presence avoids leave-beacon races on share toggle,
+  and background tabs pause polling across the nav bar, admin and queue pages (#185).
 - Hardened authentication links, double-keying isolation and data-use policy checks: password
   links are claimed atomically, re-check active/owned status at redemption, and revoke existing
   sessions even when OIDC subject differs from username; 2FA throttling preserves the pending

@@ -264,14 +264,19 @@ const PIN = {
   number: `${PINNED} max-md:left-27`,
 }
 
+import { visibleSelectionState } from './jobSelection'
+
 function thumbWidth(page: PageSummary): number {
   return page.width && page.height ? Math.max(16, Math.round((56 * page.width) / page.height)) : 42
 }
 
 export function JobDetailPage() {
-  const { user, isAdmin, canEdit } = useAuth()
   const { id } = useParams<{ id: string }>()
-  const jobId = id!
+  return <JobDetailView key={id} jobId={id!} />
+}
+
+function JobDetailView({ jobId }: { jobId: string }) {
+  const { user, isAdmin, canEdit } = useAuth()
   const navigate = useNavigate()
   const [job, setJob] = useState<JobWithoutPages | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -362,6 +367,9 @@ export function JobDetailPage() {
   const previewCache = useRef<Map<number, PageDetail>>(new Map())
   const hoverRef = useRef<number | null>(null)
   const hoverTimer = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current)
+  }, [])
 
   /** A page has something to show once it has been ingested. Deleted, duplicate and
    *  unreadable pages never got a rendition, and a pending one has not been written yet. */
@@ -415,12 +423,13 @@ export function JobDetailPage() {
   // Which look for a run is the latest. A reload supersedes any look still under way, and
   // a look that answers after a newer one would compare old counters with newer ones.
   const latestLook = useRef(0)
+  const [reviewBump, setReviewBump] = useState(0)
 
   const refetch = useCallback(() => {
     latestLook.current += 1
     getJob(jobId, { pages: false }).then(setJob).catch((e: Error) => setError(e.message))
     loadRowsRef.current()
-    getReviewQueue(jobId, maxConf).then(setReview).catch((e: Error) => setError(e.message))
+    setReviewBump((n) => n + 1)
     // What a purge would actually free. Deleted rows outlive a purge, so counting them
     // instead would leave the button offering work that frees nothing.
     if (isAdmin) purgePreview(jobId).then(setPurgeable).catch(() => setPurgeable(null))
@@ -428,7 +437,15 @@ export function JobDetailPage() {
     // are dropped and the one on screen is read again.
     previewCache.current.clear()
     if (hoverRef.current !== null) loadPreview(hoverRef.current)
-  }, [jobId, maxConf, isAdmin, loadPreview])
+  }, [jobId, isAdmin, loadPreview])
+
+  useEffect(() => {
+    let live = true
+    getReviewQueue(jobId, maxConf)
+      .then((q) => { if (live) setReview(q) })
+      .catch((e: Error) => { if (live) setError(e.message) })
+    return () => { live = false }
+  }, [jobId, maxConf, reviewBump])
 
   useEffect(() => {
     refetch()
@@ -562,6 +579,7 @@ export function JobDetailPage() {
     // at once and then at most once per INGEST_REFRESH_MS, with a read after the last.
     let lastRead = 0
     let trailing: number | undefined
+    let retryTimer: number | undefined
     const readSoon = () => {
       if (trailing !== undefined) return
       const read = () => {
@@ -593,12 +611,13 @@ export function JobDetailPage() {
       closed = true
       es.close()
       refetch()
-      setTimeout(() => setSseRetry((n) => n + 1), 2000)
+      retryTimer = window.setTimeout(() => setSseRetry((n) => n + 1), 2000)
     }
     return () => {
       closed = true
       es.close()
       window.clearTimeout(trailing)
+      window.clearTimeout(retryTimer)
     }
   }, [jobId, active, sseRetry, refetch])
 
@@ -1413,7 +1432,10 @@ export function JobDetailPage() {
               canManage={canManage}
               onSwitch={(on) => {
                 setJob((p) => (p ? { ...p, new_pages_test: on } : p))
-                setNewPagesTest(jobId, on).catch((err: Error) => setError(err.message))
+                setNewPagesTest(jobId, on).catch((err: Error) => {
+                  setJob((p) => (p ? { ...p, new_pages_test: !on } : p))
+                  setError(err.message)
+                })
               }}
               onMarkAll={(test) => markTest(null, test)}
             />
@@ -1422,7 +1444,10 @@ export function JobDetailPage() {
           {canCheck ? (
             <CompleteSwitch on={job.checked} onChange={(checked) => {
               setJob((p) => (p ? { ...p, checked } : p))
-              setJobChecked(jobId, checked).catch((err: Error) => setError(err.message))
+              setJobChecked(jobId, checked).catch((err: Error) => {
+                setJob((p) => (p ? { ...p, checked: !checked } : p))
+                setError(err.message)
+              })
             }} />
           ) : job.checked && (
             <Badge data-testid="job-complete" tone="ok" icon={<CheckIcon />} title="A Reviewer marked it complete">
@@ -1721,18 +1746,23 @@ export function JobDetailPage() {
               <tr className="border-b border-line text-left text-xs text-ink-subtle">
                 <th className={`select-none px-3 py-2 font-medium pointer-coarse:px-0 ${PIN.check}`}>
                   <label className="flex items-center">
-                    <input
-                      type="checkbox"
-                      aria-label="Select every page shown"
-                      checked={pages.length > 0 && selected.size === pages.length}
-                      ref={(el) => {
-                        if (el) el.indeterminate = selected.size > 0 && selected.size < pages.length
-                      }}
-                      onChange={(e) =>
-                        setSelected(e.target.checked ? new Set(pages.map((p) => p.id)) : new Set())
-                      }
-                      className="cursor-pointer accent-accent"
-                    />
+                    {(() => {
+                      const { allSelected, indeterminate } = visibleSelectionState(pages, selected)
+                      return (
+                        <input
+                          type="checkbox"
+                          aria-label="Select every page shown"
+                          checked={allSelected}
+                          ref={(el) => {
+                            if (el) el.indeterminate = indeterminate
+                          }}
+                          onChange={(e) =>
+                            setSelected(e.target.checked ? new Set(pages.map((p) => p.id)) : new Set())
+                          }
+                          className="cursor-pointer accent-accent"
+                        />
+                      )
+                    })()}
                   </label>
                 </th>
                 <th className={`px-3 py-2 font-medium ${PIN.image}`}>Image</th>

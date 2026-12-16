@@ -1255,8 +1255,17 @@ function uploadForm<T>(url: string, form: FormData, onProgress: (loaded: number,
       if (e.lengthComputable) onProgress(e.loaded, e.total)
     }
     xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText))
-      else {
+      if (xhr.status === 401) {
+        window.location.href = `/api/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`
+        return
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText))
+        } catch {
+          reject(new ApiError(`POST ${url} returned invalid JSON`, xhr.status, null))
+        }
+      } else {
         let detail: unknown = null
         try { detail = JSON.parse(xhr.responseText).detail } catch { /* not JSON */ }
         // The same error as every other call, so a caller can tell one refusal from another.
