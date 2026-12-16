@@ -93,6 +93,31 @@ test.describe('Scenario: layout elements as outlines', () => {
     await page.keyboard.press('ControlOrMeta+z')
     await expect.poll(async () => (await elements(jobId, pageId)).length).toBe(2)
   })
+
+  test('a double-click places the last corner and closes the outline', async ({ page }) => {
+    const name = uniqueName('Double-clicked outline')
+    const jobId = await seedCompletedJob(name, 1, LANDSCAPE)
+    const [pageId] = await jobPageIds(jobId)
+    await switchTo(page, name, 'polygon')
+    await expect.poll(async () => (await paragraph(jobId, pageId)).polygon).toEqual(PARAGRAPH)
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+
+    await page.locator('[data-testid="element-pen-polygon"][data-class="Header"]').click()
+    const corners: Pt[] = [[0.02, 0.88], [0.08, 0.88], [0.08, 0.97], [0.02, 0.97]]
+    for (const corner of corners.slice(0, -1)) {
+      const { x, y } = await toPixels(page, corner)
+      await page.mouse.click(x, y)
+    }
+    const last = await toPixels(page, corners[3])
+    await page.mouse.dblclick(last.x, last.y)
+
+    // Its two clicks leave one corner between them, joined to the first.
+    await expect.poll(async () => (await elements(jobId, pageId)).length).toBe(3)
+    const drawn = (await elements(jobId, pageId)).find((e) => e.bbox[0] < 0.05)!
+    expect(drawn.class_name).toBe('Header')
+    expect(drawn.polygon).toEqual(near(corners))
+  })
 })
 
 test.describe('Scenario: a dataset that allows rotated boxes', () => {

@@ -2609,10 +2609,6 @@ export function PageViewerPage() {
           if (lineDraft || boxDraft || polyDraft) setDrawCursor(pt)
         }}
         onPointerLeave={() => setBrushAt(null)}
-        onDoubleClick={(e) => {
-          e.stopPropagation()
-          if (polyDraft) finishPolyDraft(true)
-        }}
         onContextMenu={(e) => {
           if (!polyDraft) return
           e.preventDefault()
@@ -4134,7 +4130,15 @@ export function PageViewerPage() {
                   className="absolute right-1.5 top-1.5 z-20 pointer-coarse:right-4"
                 />
               )}
-              <div ref={overlayBoxRef} data-testid="overlay-box" className={overlayBoxClass}>
+              {/* The double-click is heard here and not on the edit layer inside: the pen's
+                  presses are captured on this box, and a captured press sends its click and
+                  dblclick to the element that captured it, never to what lies within. */}
+              <div
+                ref={overlayBoxRef}
+                data-testid="overlay-box"
+                className={overlayBoxClass}
+                onDoubleClick={editing && polyDraft ? () => finishPolyDraft(true) : undefined}
+              >
                 {page && (
                   <>
                   {editing ? (
