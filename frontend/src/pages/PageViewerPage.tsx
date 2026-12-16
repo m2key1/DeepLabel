@@ -90,7 +90,7 @@ import {
   deleteRows, drawBox, drawLine, localSteps, mergeBoxes, mergeLinesEdit, moveLine, patchBox, setPageFlag,
   splitBox, splitLineEdit,
 } from '../editor/pageEdits'
-import { RevisionBook, useGuardedSave } from '../editor/guardedSave'
+import { keyedQueue, RevisionBook, useGuardedSave } from '../editor/guardedSave'
 import { usePageLiveFeed } from '../editor/usePageLiveFeed'
 import { simplifyPolyline } from '../lib/geometry/core'
 import { eraseFromGeom } from '../lib/geometry/region'
@@ -249,21 +249,23 @@ export function PageViewerPage() {
   // id rather than a flag, so a page with nothing on it cannot leave it armed for the next.
   const pendingFirstLine = useRef<number | null>(null)
   const [job, setJob] = useState<JobDetail | null>(null)
-  // Checking a line, a box or a page is a Reviewer's; running models and the page's test
-  // flag are a Manager's. An Annotator corrects and sees what was checked.
-  const canManage = reaches(job?.my_role, 'manager')
   // What the OCR model resizes a line to, for the loupe. Null until a run has recorded it.
   const [ocrModel, setOcrModel] = useState<RegistryModel | null>(null)
   // What the server last sent. What is shown is this with every edit not yet in it laid
   // on top, so an edit shows the moment it is made and never waits for the server (#72).
   const [basePage, setPage] = useState<PageDetail | null>(null)
+  // Checking a line, a box or a page is a Reviewer's; running models and the page's test
+  // flag are a Manager's. An Annotator corrects and sees what was checked. Read off the
+  // page payload as soon as it lands so checking never waits on the full dataset payload.
+  const myRole = basePage?.my_role ?? job?.my_role
+  const canManage = reaches(myRole, 'manager')
   // A keyer of a double-keyed page (#37) types its text and nothing else, and once both keyers
   // are in, nothing at all: the boxes and lines stay as they are so both keyings describe them.
   const keyer = !!user && !!basePage?.keying?.keyers.includes(user)
   const canEdit = mayEdit && (!keyer || !!basePage?.keying?.open)
   const canEditShape = canEdit && !keyer
   const canReread = canEditShape
-  const canCheck = reaches(job?.my_role, 'reviewer') && !keyer
+  const canCheck = reaches(myRole, 'reviewer') && !keyer
   const queueHooks = useRef<QueueHooks>({ onRefused: () => undefined, onIdle: () => undefined })
   const [edits] = useState(() => new EditQueue<PageDetail>({
     onRefused: (label, error) => queueHooks.current.onRefused(label, error),
@@ -280,6 +282,7 @@ export function PageViewerPage() {
       .reduce((n, e) => n + e.lines.filter((l) => !l.checked).length, 0),
     [page])
   const [book] = useState(() => new RevisionBook())
+  const [lineQueue] = useState(() => keyedQueue())
   const [candidates, setCandidates] = useState<LineCandidate[]>([])
   // Which of the active line's readings the arrows are on, if any.
   const [readingCursor, setReadingCursor] = useState<number | null>(null)
@@ -503,11 +506,15 @@ export function PageViewerPage() {
   )
 
   useEffect(() => {
-    getJob(jobId).then(setJob).catch((e: Error) => setError(e.message))
+    setJob(null)
+    let live = true
+    getJob(jobId).then((next) => { if (live) setJob(next) }).catch((e: Error) => { if (live) setError(e.message) })
     listModels()
-      .then(({ models }) =>
-        setOcrModel(models.find((m) => m.task === 'ocr' && m.is_default) ?? null))
+      .then(({ models }) => {
+        if (live) setOcrModel(models.find((m) => m.task === 'ocr' && m.is_default) ?? null)
+      })
       .catch(() => undefined)
+    return () => { live = false }
   }, [jobId])
 
   // A page that answers after the viewer has turned to another is not shown over it.
@@ -831,13 +838,29 @@ export function PageViewerPage() {
     }
   }
 
+  const patchLineInState = (lineId: number, patch: Partial<Line>) => {
+    setPage((p) => (p ? {
+      ...p,
+      elements: p.elements.map((el) => (
+        el.lines.some((l) => l.id === lineId)
+          ? { ...el, lines: el.lines.map((l) => (l.id === lineId ? { ...l, ...patch } : l)) }
+          : el
+      )),
+    } : p))
+  }
+
   const toggleLineChecked = async (line: Line, checked: boolean) => {
     if (!canCheck) return
     const pend = pendingOrient.get(line.id)
     const orientation = checked && pend !== undefined ? pend : undefined // persist rotation on check
-    applyLine({ ...line, checked, ...(orientation !== undefined ? { orientation } : {}) })
+    patchLineInState(line.id, { checked, ...(orientation !== undefined ? { orientation } : {}) })
     try {
-      applyLine(await setLineChecked(line.id, checked, orientation))
+      await lineQueue(line.id, async () => {
+        const id = await edits.whenReal(line.id)
+        const saved = await setLineChecked(id, checked, orientation)
+        book.note('line', id, saved.revision)
+        applyLine(saved)
+      })
       if (pend !== undefined) {
         setPendingOrient((m) => {
           const next = new Map(m)
@@ -846,7 +869,7 @@ export function PageViewerPage() {
         })
       }
     } catch (e) {
-      applyLine(line)
+      patchLineInState(line.id, { checked: !checked, ...(orientation !== undefined ? { orientation: line.orientation } : {}) })
       setError((e as Error).message)
     }
   }
@@ -2111,9 +2134,9 @@ export function PageViewerPage() {
   // A refused save is not an error to show and forget: the other person's reading is
   // in the response, so offer the choice instead of silently overwriting either. What was
   // stored comes back, so whatever follows the save works on the line as it now is.
-  const saveText = async (
+  const saveText = (
     line: Line, text: string | null, revision: number, fromReading = false,
-  ): Promise<Line | null> => {
+  ): Promise<Line | null> => lineQueue(line.id, async () => {
     try {
       // A line drawn a moment ago is saved under the id the server gives it.
       const id = await edits.whenReal(line.id)
@@ -2128,7 +2151,7 @@ export function PageViewerPage() {
       else setError((e as Error).message)
       return null
     }
-  }
+  })
 
   const saveEdit = async (line: Line): Promise<Line | null> => {
     setEditingId(null)

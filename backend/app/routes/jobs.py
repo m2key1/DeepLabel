@@ -857,11 +857,13 @@ def get_job(job_id: str, pages: bool = True, conn=Depends(get_db),
         "SELECT e.page_id page_id, COUNT(*) total, "
         "  SUM(CASE WHEN e.checked = 1 OR (lc.n > 0 AND lc.unchecked = 0) THEN 1 ELSE 0 END) done "
         "FROM elements e "
-        "LEFT JOIN (SELECT element_id, COUNT(*) n, SUM(CASE WHEN checked = 0 THEN 1 ELSE 0 END) unchecked "
-        "           FROM lines WHERE deleted = 0 GROUP BY element_id) lc ON lc.element_id = e.id "
+        "LEFT JOIN (SELECT l.element_id, COUNT(*) n, SUM(CASE WHEN l.checked = 0 THEN 1 ELSE 0 END) unchecked "
+        "           FROM lines l JOIN elements e2 ON l.element_id = e2.id "
+        "           JOIN pages p2 ON e2.page_id = p2.id "
+        "           WHERE p2.job_id = ? AND l.deleted = 0 GROUP BY l.element_id) lc ON lc.element_id = e.id "
         "WHERE e.kind = 'content' AND e.class_name != 'Divider' AND e.deleted = 0 "
         "AND e.page_id IN (SELECT id FROM pages WHERE job_id = ?) "
-        'GROUP BY e.page_id', (job_id,))}
+        'GROUP BY e.page_id', (job_id, job_id))}
     # Every live line, whatever holds it. A dataset that skipped layout keeps all of them
     # in one kind='orphan' bucket per page, which the element counts above exclude - so
     # without this its review progress reads as 0/0 however much of it is done.

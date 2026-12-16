@@ -151,7 +151,8 @@ def page_results(job_id: str, page_id: int, conn=Depends(get_db), user: dict = D
                           'anchors': page['reference_anchors']} if page['reference_text'] and not seen else None,
             # Where a live view of this page starts listening for other people's edits.
             'job_revision': store.job_revision(conn, job_id),
-            'revision': store.latest_revision(conn, 'page', page_id)}
+            'revision': store.latest_revision(conn, 'page', page_id),
+            'my_role': role_on_job(conn, job_id, user)}
 
 
 @router.get('/api/pages/{page_id}/events')

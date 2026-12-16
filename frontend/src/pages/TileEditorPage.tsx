@@ -145,9 +145,9 @@ export function TileEditorPage() {
   const { hotkeys } = useSettings()
 
   const [job, setJob] = useState<JobDetail | null>(null)
-  // Marking a tile reviewed is a Reviewer's; an Annotator's regions wait for one.
-  const canCheck = reaches(job?.my_role, 'reviewer')
   const [page, setPage] = useState<PageDetail | null>(null)
+  // Marking a tile reviewed is a Reviewer's; an Annotator's regions wait for one.
+  const canCheck = reaches(page?.my_role ?? job?.my_role, 'reviewer')
   const [classes, setClasses] = useState<MapClass[]>([])
   // What the server last sent; what is shown is this with every edit not yet in it on top,
   // so an edit shows the moment it is made (#72).
@@ -379,7 +379,12 @@ export function TileEditorPage() {
   }, [drawable, activeClassId])
 
   useEffect(() => {
-    if (jobId) getJob(jobId).then(setJob).catch((e: Error) => setError(e.message))
+    setJob(null)
+    let live = true
+    if (jobId) {
+      getJob(jobId).then((next) => { if (live) setJob(next) }).catch((e: Error) => { if (live) setError(e.message) })
+    }
+    return () => { live = false }
   }, [jobId])
 
   // A tile that answers after the editor has moved on to another is not shown over it.

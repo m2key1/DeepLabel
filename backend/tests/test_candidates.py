@@ -776,3 +776,28 @@ class TestSettingReadingsAside:
 
         assert self._standing(conn, earlier) == (None, 1, 3)
         assert self._standing(conn, superseded) == (line, 1, None)
+
+
+class TestReleaseDeadLines:
+    def test_releases_deleted_lines_without_scanning_all_lines(self, conn):
+        live = add_line(conn, ORIGINAL, text='Live')
+        dead = add_line(conn, ELSEWHERE, text='Dead', order_idx=1)
+        kept = candidates.add(conn, 1, 'llm:Reader', 'Live', line_id=live, llm_model_id=7)
+        orphaned = candidates.add(conn, 1, 'llm:Reader', 'Dead', line_id=dead, llm_model_id=7)
+        conn.execute('UPDATE lines SET deleted = 1 WHERE id = ?', (dead,))
+        conn.commit()
+
+        executed = []
+        conn.set_trace_callback(executed.append)
+        try:
+            released = candidates._release_dead_lines(conn, 1)
+        finally:
+            conn.set_trace_callback(None)
+
+        assert released == 1
+        assert conn.execute('SELECT line_id FROM candidates WHERE id = ?', (kept,)).fetchone()['line_id'] == live
+        assert conn.execute('SELECT line_id FROM candidates WHERE id = ?', (orphaned,)).fetchone()['line_id'] is None
+
+        update_sql = next(sql for sql in executed if sql.lstrip().upper().startswith('UPDATE CANDIDATES'))
+        plan = [row[3] for row in conn.execute(f'EXPLAIN QUERY PLAN {update_sql}')]
+        assert not any('SCAN lines' in step for step in plan), plan

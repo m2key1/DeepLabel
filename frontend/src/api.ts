@@ -467,6 +467,8 @@ export interface PageDetail {
   provenance?: PageProvenance
   /** The stretch of a document the corpus cut put on this page, if any. */
   reference?: { document: string; text: string; anchors: number } | null
+  /** The role the caller acts with on this page's dataset. */
+  my_role?: Role
 }
 
 export interface ProvenanceModel {

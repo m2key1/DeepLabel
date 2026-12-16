@@ -70,3 +70,17 @@ export function useGuardedSave(onConflict: (message: string) => void, book?: Rev
   save.current ??= guardedSaves((message) => onConflictRef.current(message), book)
   return save.current
 }
+
+/** Runs async work for the same key one step after another so two saves on one line
+ *  (e.g. blur saving text as a checkbox click checks it) never race each other. */
+export function keyedQueue() {
+  const tails = new Map<number, Promise<unknown>>()
+  return <T>(key: number, run: () => Promise<T>): Promise<T> => {
+    const next = (tails.get(key) ?? Promise.resolve()).catch(() => undefined).then(run)
+    const settled = next.finally(() => {
+      if (tails.get(key) === settled) tails.delete(key)
+    })
+    tails.set(key, settled)
+    return next
+  }
+}

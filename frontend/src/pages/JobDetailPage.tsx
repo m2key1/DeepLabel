@@ -816,12 +816,18 @@ export function JobDetailPage() {
   const bulkLayoutChecked = async () => {
     const next = !allChecked
     const targets = selectedPages.filter((p) => p.layout_checked !== next)
-    // Every page is waited for, so the table reloads with the ones that did save even
-    // when another was refused.
-    const outcomes = await Promise.allSettled(targets.map((p) => setPageLayoutChecked(p.id, next)))
+    // One after another so a hundred selections do not contend on SQLite's writer lock at once;
+    // every page is still attempted so one refusal leaves the rest saved.
+    let refused: unknown = null
+    for (const target of targets) {
+      try {
+        await setPageLayoutChecked(target.id, next)
+      } catch (e) {
+        refused ??= e
+      }
+    }
     refetch()
-    const refused = outcomes.find((o): o is PromiseRejectedResult => o.status === 'rejected')
-    if (refused) setError((refused.reason as Error).message)
+    if (refused) setError((refused as Error).message)
   }
 
   // As with the layout flag: a selection already all test pages is unmarked instead.
