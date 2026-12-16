@@ -106,6 +106,7 @@ def conn(tmp_path, monkeypatch):
     monkeypatch.setattr('app.config.WEIGHTS_DIR', tmp_path / 'weights')
     monkeypatch.setattr('app.evaluator.create_baseline', lambda *a, **k: None)
     monkeypatch.setattr('app.evaluator.create_result_eval', lambda *a, **k: None)
+    monkeypatch.setattr('app.config.DB_PATH', tmp_path / 'app.db')
     connection = store.connect(tmp_path / 'app.db')
     base = tmp_path / 'base.ckpt'
     base.write_bytes(b'base weights')

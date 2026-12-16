@@ -22,6 +22,7 @@ VIEWER = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'vera', 'X-Auth-Role': 'vi
 @pytest.fixture
 def conn(tmp_path, monkeypatch):
     monkeypatch.setattr('app.config.TRAININGS_DIR', tmp_path / 'trainings')
+    monkeypatch.setattr('app.config.DB_PATH', tmp_path / 'app.db')
     connection = store.connect(tmp_path / 'app.db')
     connection.executescript("""
         INSERT INTO models (id, task, name, checkpoint) VALUES

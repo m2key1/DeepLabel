@@ -16,6 +16,7 @@ OTHER_MEMBER = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'mallory', 'X-Auth-R
 @pytest.fixture
 def conn(tmp_path, monkeypatch):
     monkeypatch.setattr('app.config.TRAININGS_DIR', tmp_path / 'trainings')
+    monkeypatch.setattr('app.config.DB_PATH', tmp_path / 'app.db')
     connection = store.connect(tmp_path / 'app.db')
     connection.execute("INSERT INTO models (id, task, name, checkpoint) VALUES (1, 'ocr', 'Base OCR', '/models/base.pt')")
     connection.commit()

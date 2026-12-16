@@ -116,6 +116,7 @@ def client(tmp_path, monkeypatch):
     # The backend's verdict is stubbed per test.
     monkeypatch.setattr(augmentations, 'check_spec', lambda spec, task='ocr': None)
     trains_with(monkeypatch, {'transforms': []})
+    monkeypatch.setattr('app.config.DB_PATH', tmp_path / 'app.db')
     conn = store.connect(tmp_path / 'app.db')
     scan = tmp_path / 'p1.png'
     Image.new('RGB', (200, 60), 'white').save(scan)

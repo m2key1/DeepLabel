@@ -24,6 +24,7 @@ NOT_PERMITTED = ' - its owner has not yet confirmed that training on it is permi
 def conn(tmp_path, monkeypatch):
     monkeypatch.setattr('app.config.TRAININGS_DIR', tmp_path / 'trainings')
     monkeypatch.setattr('app.config.JOBS_DIR', tmp_path / 'jobs')
+    monkeypatch.setattr('app.config.DB_PATH', tmp_path / 'app.db')
     connection = store.connect(tmp_path / 'app.db')
     connection.executescript("""
         INSERT INTO jobs (id, name, owner, status) VALUES ('j1', 'Council minutes', 'alice', 'done'),

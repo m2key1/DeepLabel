@@ -22,6 +22,7 @@ def client(tmp_path, monkeypatch, training_backend):
     monkeypatch.setattr('app.config.SLURM_HOST', '10.0.0.1')
     monkeypatch.setattr('app.config.SLURM_USER', 'someone')
     monkeypatch.setattr(trainer, 'submit_slurm', lambda *a, **k: None)
+    monkeypatch.setattr('app.config.DB_PATH', tmp_path / 'app.db')
     conn = store.connect(tmp_path / 'app.db')
     conn.execute("INSERT INTO jobs (id, name, owner, status) VALUES ('j1', 'data', 'root', 'done')")
     conn.execute("INSERT INTO pages (id, job_id, idx, filename, source_file, status) "

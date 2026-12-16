@@ -18,6 +18,7 @@ ADMIN = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'root', 'X-Auth-Role': 'adm
 @pytest.fixture
 def client(tmp_path, monkeypatch, training_backend):
     monkeypatch.setattr('app.config.FRONTEND_SECRET', SECRET)
+    monkeypatch.setattr('app.config.DB_PATH', tmp_path / 'app.db')
     conn = store.connect(tmp_path / 'app.db')
     app.dependency_overrides[get_db] = lambda: conn
     yield TestClient(app), conn

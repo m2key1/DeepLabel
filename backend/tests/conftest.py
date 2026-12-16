@@ -1,11 +1,25 @@
 import os
+import tempfile
 
 # The cards the suite's cluster offers, read by app.config at import.
 os.environ.setdefault('SLURM_GPUS', 'h200:8,rtx6000bb:7,l40s:4:inference')
+# Whatever reaches for app.config's paths instead of a test's own finds an empty folder of the
+# run's, never the database of whoever runs the suite (#174).
+_data_dir = tempfile.TemporaryDirectory(prefix='deeplabel-tests-')
+os.environ['DATA_DIR'] = _data_dir.name
 
 import pytest
 
 from tests.fakes import FakeTrainer
+
+
+@pytest.fixture(autouse=True, scope='session')
+def _no_test_opens_the_shared_database():
+    """Every test hands the API a database of its own; one that opens config.DB_PATH all
+    the same, from a background thread above all, reads and migrates somebody else's (#174)."""
+    from app import config
+    yield
+    assert not config.DB_PATH.exists(), f'a test opened {config.DB_PATH} rather than its own database'
 
 
 @pytest.fixture(autouse=True)
