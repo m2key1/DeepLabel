@@ -14,8 +14,8 @@ from app import (blobs, caches, candidates, config, dataset_sync, geometry, keyi
                  metadata, page_rows, provenance, reading_order, renditions, revert, rights, rotation, serializers,
                  store, training)
 from app.deps import (IMMUTABLE_CACHE, WRITERS, current_user, get_db, get_user, require_job_access,
-                      require_job_manager, require_page_access, require_role, require_role_on, require_unchanged,
-                      role_on_job)
+                      require_job_manager, require_job_role, require_page_access, require_role, require_role_on,
+                      require_unchanged, role_on_job)
 from app.routes.jobs import Note
 
 router = APIRouter(tags=['pages'])
@@ -384,11 +384,15 @@ def revert_page_span(page_id: int, body: RevertBody, conn=Depends(get_db), user:
         raise HTTPException(404)
     if row['deleted']:
         raise HTTPException(409, 'page is deleted')
+    require_job_role(conn, row['job_id'], auth, 'annotator')
+    role = role_on_job(conn, row['job_id'], auth)
     try:
         return revert.revert_span(conn, page_id, row['job_id'], body.from_revision, body.to_revision,
-                                  body.direction, user)
+                                  body.direction, user, role=role)
     except revert.Empty:
         raise HTTPException(404, 'nothing to revert in that span')
+    except revert.Forbidden as exc:
+        raise HTTPException(403, str(exc))
     except revert.Conflict as exc:
         raise HTTPException(409, exc.detail)
 

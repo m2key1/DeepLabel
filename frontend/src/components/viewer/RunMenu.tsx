@@ -64,13 +64,15 @@ interface RunMenuProps {
   onReadPage: () => void
   /** Offered once the page has readings to remove. */
   onRemoveReadings: () => void
+  /** Whether this caller may discard checked lines on layout/line detection (Manager+). */
+  canDiscardChecked?: boolean
   busy: boolean
   onRun: (phase: PagePhase) => void
   onError: (message: string) => void
 }
 
 export function RunMenu({
-  pageId, jobId, llmModelIds, busy, onRun, onReadPage, onRemoveReadings, onError,
+  pageId, jobId, llmModelIds, canDiscardChecked = true, busy, onRun, onReadPage, onRemoveReadings, onError,
 }: RunMenuProps) {
   const [open, setOpen] = useState(false)
   const [costs, setCosts] = useState<PageRunCosts | null>(null)
@@ -147,24 +149,29 @@ export function RunMenu({
           style={at}
           className={`fixed z-30 w-60 overflow-hidden ${popoverChrome} py-1 focus:outline-none`}
         >
-          {RUNNABLE.map((phase) => (
-            <button
-              key={phase}
-              data-testid="run-phase"
-              data-phase={phase}
-              disabled={!costs}
-              onClick={() => {
-                setOpen(false)
-                onRun(phase)
-              }}
-              className={menuItem}
-            >
-              <span className="font-medium">{LABELS[phase]}</span>
-              <span className="block text-[11px] text-ink-muted">
-                {costs ? describe(phase, costs) : 'reading…'}
-              </span>
-            </button>
-          ))}
+          {RUNNABLE.map((phase) => {
+            const checkedBlocked = !canDiscardChecked && phase !== 'ocr' && ((costs?.[phase]?.checked ?? 0) > 0)
+            return (
+              <button
+                key={phase}
+                data-testid="run-phase"
+                data-phase={phase}
+                disabled={!costs || checkedBlocked}
+                onClick={() => {
+                  setOpen(false)
+                  onRun(phase)
+                }}
+                className={menuItem}
+              >
+                <span className="font-medium">{LABELS[phase]}</span>
+                <span className="block text-[11px] text-ink-muted">
+                  {checkedBlocked
+                    ? 'contains checked lines (Manager only)'
+                    : costs ? describe(phase, costs) : 'reading…'}
+                </span>
+              </button>
+            )
+          })}
           <button
             data-testid="run-llm-read"
             onClick={() => {

@@ -454,8 +454,9 @@ function JobDetailView({ jobId }: { jobId: string }) {
   const active = job !== null && isBusy(job.status)
   // Sent in parts by the client: it waits until the last part is in, then is started.
   const uploading = job?.status === 'uploading'
-  // The settings that decide how the dataset is processed, and running models on it, are
-  // its Managers'; correcting it and adding pages is anyone's who may write.
+  // Dataset work (running models, LLMs, settings, export, test pages, classes) belongs to
+  // Annotators and up; Managers keep members, deletions, assignments and discarding checked lines.
+  const canWork = reaches(job?.my_role, 'annotator')
   const canManage = reaches(job?.my_role, 'manager')
   const canCheck = reaches(job?.my_role, 'reviewer')
   // Both tile tasks share the job page, tile grid, review flags and mask export; only
@@ -464,18 +465,18 @@ function JobDetailView({ jobId }: { jobId: string }) {
   // Asked once a visit, when the dataset is at rest: a newer model for a step it ran.
   const askedNewer = useRef(false)
   useEffect(() => {
-    if (!canManage || isMap || active || uploading || askedNewer.current) return
+    if (!canWork || isMap || active || uploading || askedNewer.current) return
     askedNewer.current = true
     getNewerModels(jobId).then((r) => setNewerModels(r.offers)).catch(() => undefined)
-  }, [jobId, canManage, isMap, active, uploading])
+  }, [jobId, canWork, isMap, active, uploading])
   // A step switched on that has not run on some pages - layout passed them by, or the step
-  // was off when they came in - is offered to the Managers who can run it there.
+  // was off when they came in - is offered to anyone who can run it there.
   const switchedOn = job ? [job.run_layout, job.run_lines, job.run_ocr].join() : ''
   const pagesTotal = job?.counters.pages_total
   useEffect(() => {
-    if (!canManage || isMap || active || uploading || !switchedOn) return setNotRun(null)
+    if (!canWork || isMap || active || uploading || !switchedOn) return setNotRun(null)
     stepsNotRun(jobId).then(setNotRun).catch(() => setNotRun(null))
-  }, [jobId, canManage, isMap, active, uploading, switchedOn, pagesTotal])
+  }, [jobId, canWork, isMap, active, uploading, switchedOn, pagesTotal])
   const lineJob = job?.task === 'map_lines'
   // Nothing detected the boxes, so the lines are what gets reviewed and counted.
   const noLayout = !!job && !isMap && !job.run_layout
@@ -1017,7 +1018,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
         if (page.page_type != null && page.page_type !== TEXT_PAGE_TYPE) {
           return <Badge data-testid="page-type-tag">{typeName(page.page_type)}</Badge>
         }
-        return page.blank_offer && canManage ? (
+        return page.blank_offer && canWork ? (
           <ChipButton data-testid="blank-offer"
                       title="Line detection found nothing here. Mark it as this type, which a run reads no text on."
                       onClick={(e) => { e.stopPropagation(); setTypeOf([page.id], BLANK_PAGE_TYPE) }}>
@@ -1073,7 +1074,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
           <span className="text-ink-subtle">-</span>
         )
       case 'test':
-        return canManage ? (
+        return canWork ? (
           <TestPageSwitch
             compact
             on={!!page.is_test}
@@ -1193,9 +1194,9 @@ function JobDetailView({ jobId }: { jobId: string }) {
                 </select>
               </div>
             )}
-            {/* Everything right of here is a Manager's: running, exporting, settings. */}
-            {canManage && <BarDivider />}
-            {canManage && uploading && (
+            {/* Everything right of here is Annotator and up: running, exporting, settings. */}
+            {canWork && <BarDivider />}
+            {canWork && uploading && (
               <Button
                 size="xs"
                 data-testid="start-job"
@@ -1205,7 +1206,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
                 Start processing
               </Button>
             )}
-            {isAdmin && active && (
+            {canWork && active && (
               <Button size="xs" onClick={onCancel} className="border-warn/40 text-warn hover:border-warn">
                 Cancel
               </Button>
@@ -1216,33 +1217,33 @@ function JobDetailView({ jobId }: { jobId: string }) {
               trigger={<><PlayIcon /> Run</>}
               caret
               actions={[
-                ...(canManage && !active && !uploading && !isMap && reocrCount > 0 ? [{
+                ...(canWork && !active && !uploading && !isMap && reocrCount > 0 ? [{
                   label: `Re-read ${plural(reocrCount, 'line')}`,
                   hint: 'Edited or newly drawn since they were last read',
                   testId: 'reocr-run',
                   pending: reocrCount,
                   onSelect: () => reocr(jobId).then(refetch).catch((e: Error) => setError(e.message)),
                 }] : []),
-                ...(canManage && !active && !isMap && stale?.elements ? [{
+                ...(canWork && !active && !isMap && stale?.elements ? [{
                   label: `Re-detect lines in ${plural(stale.elements, 'box', 'boxes')}`,
                   hint: 'Boxes whose shape changed since their lines were found',
                   testId: 'redetect-open',
                   pending: stale.elements,
                   onSelect: () => setRedetectOpen(true),
                 }] : []),
-                ...(canManage && !active && !uploading && !isMap ? [{
+                ...(canWork && !active && !uploading && !isMap ? [{
                   label: 'Re-run phases…',
                   hint: 'Run layout, lines, OCR or alignment again on every page',
                   testId: 'rerun-open',
                   onSelect: () => { setRerunOnMissing(false); setRerunOpen(true) },
                 }] : []),
-                ...(canManage && !isMap ? [{
+                ...(canWork && !isMap ? [{
                   label: 'Transcribe with LLMs…',
                   hint: 'Language models read the pages, and their reading is matched to the lines',
                   testId: 'llm-read-open',
                   onSelect: () => { setLlmPages(undefined); setLlmOpen(true) },
                 }] : []),
-                ...(canManage && !active && !isMap && documents.length > 0 ? [{
+                ...(canWork && !active && !isMap && documents.length > 0 ? [{
                   label: 'Cut the documents again',
                   hint: 'Place each page\'s stretch of the documents anew, as after reading',
                   testId: 'corpus-cut',
@@ -1253,7 +1254,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
                     refetch()
                   }).catch((e: Error) => setError(e.message)),
                 }] : []),
-                ...(canManage && !isMap ? [{
+                ...(canWork && !isMap ? [{
                   label: 'Check transcriptions…',
                   hint: 'A model reads the checked lines, and those that look nothing like their text are listed',
                   testId: 'check-open',
@@ -1274,7 +1275,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
                 {/* Only polylines are stroked; a polygon job's masks are filled areas, so
                     the width would steer nothing there. Shown only to those who may change
                     it - an input that always 403s is worse than no input. */}
-                {lineJob && canManage && (
+                {lineJob && canWork && (
                   <label
                     className="flex items-center gap-1.5 text-sm text-ink-muted"
                     title="Stroke width in pixels traced lines are rasterized with in exported masks. The JSON sidecar always keeps the exact coordinates."
@@ -1299,7 +1300,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
                 {/* The title lives on the wrapper: a disabled button takes no pointer
                     events, so its own tooltip would never appear — and "why is this off"
                     is exactly what needs saying then. */}
-                {!canManage ? null : exportBlocked(job, user) ? (
+                {!canWork ? null : exportBlocked(job, user) ? (
                   <span data-testid="export-blocked" className="text-xs text-ink-muted"
                         title={`Ask ${job.owner} for a copy`}>
                     Exports are kept to its creator
@@ -1338,7 +1339,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
                   </Button>
                 )}
               </>
-            ) : canManage && (
+            ) : canWork && (
               <div className="relative">
                 <Button
                   size="xs"
@@ -1365,7 +1366,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
               title="Layout classes, language model readings and clean-up"
               trigger={<KebabIcon />}
               actions={[
-                ...(canManage && !isMap ? [{
+                ...(canWork && !isMap ? [{
                   label: 'Layout classes…',
                   hint: 'Their names, colours, and which are containers',
                   testId: 'layout-classes',
@@ -1375,15 +1376,14 @@ function JobDetailView({ jobId }: { jobId: string }) {
                   hint: 'Cover, blank and the rest, and which steps a run takes on each',
                   testId: 'page-types',
                   onSelect: () => setPageTypesOpen(true),
-                }, {
+                }] : []),
+                ...(canManage && !isMap ? [{
                   label: 'Assign pages…',
                   hint: 'Hand pages or ranges to the people of this dataset',
                   testId: 'assign-pages',
                   onSelect: () => setAssigning(''),
                 }] : []),
-                // A Manager's, like the agreement settings they apply; offered once readings
-                // are on file, since there is nothing to settle or remove before.
-                ...(canManage && !isMap && (llmStatus?.done ?? 0) > 0 ? [{
+                ...(canWork && !isMap && (llmStatus?.done ?? 0) > 0 ? [{
                   label: 'Re-apply LLM agreement…',
                   hint: 'Match the readings on file again under the agreement rules - no model is asked',
                   testId: 'llm-settle-again',
@@ -1394,13 +1394,13 @@ function JobDetailView({ jobId }: { jobId: string }) {
                   testId: 'remove-readings',
                   onSelect: () => setRemoveReadingsOpen(true),
                 }] : []),
-                ...(canManage && !isMap ? [{
+                ...(canWork && !isMap ? [{
                   label: 'Documents…',
                   hint: 'Whole-document transcriptions the pages are cut against',
                   testId: 'documents-open',
                   onSelect: () => setDocumentsOpen(true),
                 }] : []),
-                ...(canManage && !isMap ? [{
+                ...(canWork && !isMap ? [{
                   label: 'Settings…',
                   hint: 'What it runs, its models and conventions, what its data may be used for',
                   testId: 'settings-open',
@@ -1429,7 +1429,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
               testPages={chipCounts['test-pages'] ?? 0}
               pages={job.pages_live ?? 0}
               newPagesTest={job.new_pages_test ?? false}
-              canManage={canManage}
+              canManage={canWork}
               onSwitch={(on) => {
                 setJob((p) => (p ? { ...p, new_pages_test: on } : p))
                 setNewPagesTest(jobId, on).catch((err: Error) => {
@@ -1456,7 +1456,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
           )}
         </div>
         {!!job.unreadable?.length && (
-          <UnreadablePages pages={job.unreadable} onRetry={canManage && !active ? async () => {
+          <UnreadablePages pages={job.unreadable} onRetry={canWork && !active ? async () => {
             try {
               await retryIiifDownloads(jobId)
               refetch()
@@ -1465,7 +1465,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
             }
           } : undefined} />
         )}
-        {notRun && !active && !uploading && (
+        {canWork && notRun && !active && !uploading && (
           <StepsNotRunBanner notRun={notRun} onRun={() => { setRerunOnMissing(true); setRerunOpen(true) }} />
         )}
         {error && <p data-testid="job-error" role="alert" className="mt-2 text-sm text-danger">{error}</p>}
@@ -1478,7 +1478,8 @@ function JobDetailView({ jobId }: { jobId: string }) {
       </header>
       {rerunOpen && (
         <RerunDialog jobId={jobId} jobName={job.name} layoutOn={job.run_layout} notRun={notRun ?? undefined}
-                     startOnMissing={rerunOnMissing} onClose={() => setRerunOpen(false)}
+                     startOnMissing={rerunOnMissing} canDiscardChecked={canManage}
+                     onClose={() => setRerunOpen(false)}
                      onDone={refetch} onError={setError} />
       )}
       {repredictOpen && (
@@ -1493,6 +1494,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
           jobId={jobId}
           stale={stale}
           autoRedetect={job.auto_redetect}
+          canDiscardChecked={canManage}
           onAutoRedetect={(v) => setJob((j) => (j ? { ...j, auto_redetect: v } : j))}
           onClose={() => setRedetectOpen(false)}
           onDone={refetch}
@@ -1540,7 +1542,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
         <PurgeDialog jobId={jobId} onClose={() => setPurgeOpen(false)} onPurged={refetch} onError={setError} />
       )}
       {classesOpen && (
-        <LayoutClassesDialog jobId={jobId} canEdit={canManage} onClose={() => setClassesOpen(false)} onChanged={refetch} />
+        <LayoutClassesDialog jobId={jobId} canEdit={canWork} onClose={() => setClassesOpen(false)} onChanged={refetch} />
       )}
       {rightsOf && (
         <PageRightsDialog jobId={jobId} pageIds={rightsOf} selection canEdit={canEdit} onClose={() => setRightsOf(null)}
@@ -1551,7 +1553,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
                            onKeying={(keying) => setJob((p) => (p ? { ...p, ...keying } : p))} />
       )}
       {pageTypesOpen && (
-        <PageTypesDialog jobId={jobId} canEdit={canManage} onClose={() => setPageTypesOpen(false)}
+        <PageTypesDialog jobId={jobId} canEdit={canWork} onClose={() => setPageTypesOpen(false)}
                          onChanged={() => { refetch(); loadPageTypes() }} />
       )}
       {removeReadingsOpen && (
@@ -1582,7 +1584,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
           <button onClick={() => setSelected(new Set())} className={actionClass}>
             Clear
           </button>
-          {canManage && !isMap && selectedLive > 0 && (
+          {canWork && !isMap && selectedLive > 0 && (
             <button
               data-testid="bulk-llm-read"
               className={actionClass}
@@ -1594,7 +1596,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
               Transcribe with LLMs
             </button>
           )}
-          {canManage && !isMap && selectedLive > 0 && (
+          {canWork && !isMap && selectedLive > 0 && (
             <>
               <button data-testid="bulk-run-lines" className={actionClass}
                       onClick={() => runOnSelection('lines')}
@@ -1608,7 +1610,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
               </button>
             </>
           )}
-          {canManage && !isMap && selectedLive > 0 && pageTypes.length > 0 && (
+          {canWork && !isMap && selectedLive > 0 && pageTypes.length > 0 && (
             <Select size="xs" data-testid="bulk-page-type" aria-label="Set the type of the selected pages" value=""
                     onChange={(e) => setTypeOf(selectedPages.map((p) => p.id), Number(e.target.value))}>
               <option value="" disabled>Set type…</option>
@@ -1631,7 +1633,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
               <option value={NOBODY_OPTION}>Nobody</option>
             </Select>
           )}
-          {canManage && !isMap && selectedLive > 0 && (
+          {canWork && !isMap && selectedLive > 0 && (
             <button data-testid="bulk-test-pages" className={actionClass}
                     onClick={() => markTest(selectedPages.map((p) => p.id), !allTest)}>
               {allTest ? 'Unmark test pages' : 'Mark as test pages'}
@@ -1873,7 +1875,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
           )}
         </button>
       )}
-      {canManage && !active && !upload && !isMap && (
+      {canWork && !active && !upload && !isMap && (
         <label className="mt-1 flex cursor-pointer items-center justify-center gap-1.5 text-xs text-ink-muted">
           <input type="checkbox" data-testid="add-as-test" checked={addAsTest ?? job.new_pages_test ?? false}
                  onChange={(e) => setAddAsTest(e.target.checked)} className="cursor-pointer accent-accent" />

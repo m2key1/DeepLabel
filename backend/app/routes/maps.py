@@ -536,7 +536,7 @@ class ClassCreate(BaseModel):
 def create_job_class(job_id: str, body: ClassCreate, conn=Depends(get_db), user: str = Depends(get_user),
                      auth: dict = Depends(current_user)):
     """Add a class to a map dataset's palette."""
-    _require_map_job(conn, job_id, auth, 'manager')
+    _require_map_job(conn, job_id, auth, 'annotator')
     name = body.name.strip()
     if not name:
         raise HTTPException(400, 'name must not be empty')
@@ -574,7 +574,7 @@ class ClassPatch(BaseModel):
 def patch_job_class(job_id: str, class_id: int, body: ClassPatch, conn=Depends(get_db),
                     user: str = Depends(get_user), auth: dict = Depends(current_user)):
     """Rename or recolour a class in the palette."""
-    _require_map_job(conn, job_id, auth, 'manager')
+    _require_map_job(conn, job_id, auth, 'annotator')
     if class_id == 0:
         raise HTTPException(400, 'background is fixed')
     if conn.execute('SELECT 1 FROM job_classes WHERE job_id = ? AND class_id = ?',
@@ -606,7 +606,7 @@ def reorder_job_classes(job_id: str, body: ClassOrder, conn=Depends(get_db),
                         auth: dict = Depends(current_user)):
     """Set the overlap priority of the palette. Only the ranks change: ids are what
     regions, revisions and exported masks hold. Background always ranks last."""
-    _require_map_job(conn, job_id, auth, 'manager')
+    _require_map_job(conn, job_id, auth, 'annotator')
     drawable = _drawable_ids(conn, job_id)
     if sorted(body.order) != drawable:
         raise HTTPException(400, f'order must list every class except background exactly once: {drawable}')
@@ -622,7 +622,7 @@ def delete_job_class(job_id: str, class_id: int, mode: str = 'delete', into: int
                      conn=Depends(get_db), user: str = Depends(get_user),
                      auth: dict = Depends(current_user)):
     """Remove a class from the palette."""
-    _require_map_job(conn, job_id, auth, 'manager')
+    _require_map_job(conn, job_id, auth, 'annotator')
     if class_id == 0:
         raise HTTPException(400, 'background cannot be removed')
     if conn.execute('SELECT 1 FROM job_classes WHERE job_id = ? AND class_id = ?',
@@ -713,7 +713,7 @@ def maskset_preview(job_id: str, include_all: bool = False, fused: bool = False,
 def maskset_download(job_id: str, include_all: bool = False, fused: bool = False,
                      conn=Depends(get_db), auth: dict = Depends(current_user)):
     """Download the prepared mask export."""
-    job = _require_map_job(conn, job_id, auth)
+    job = _require_map_job(conn, job_id, auth, 'annotator')
     data_use.require_export(conn, job_id, auth)
     payload, manifest = _collect_export(conn, job, include_all, fused)
     _refuse_empty(manifest, fused)

@@ -31,7 +31,6 @@ export function RemoveReadingsDialog({ jobId, page, onClose, onRemoved, onError 
 
   const chosen = (models ?? []).filter((m) => choice === ALL || String(m.id) === choice)
   const readings = chosen.reduce((sum, m) => sum + m.readings, 0)
-  const elsewhere = Math.max(0, ...chosen.map((m) => m.other_datasets))
 
   const run = () => {
     setRunning(true)
@@ -69,11 +68,9 @@ export function RemoveReadingsDialog({ jobId, page, onClose, onRemoved, onError 
       )}
       {models !== null && models.length > 0 && (
         <p className="mb-3 text-sm text-ink-muted" data-testid="remove-readings-warning">
-          {`The ${plural(readings, 'reading')} ${readings === 1 ? 'is' : 'are'} deleted for good: asking again calls the `
-            + 'provider and is paid again. '}
-          {elsewhere > 0 && `${plural(elsewhere, 'other dataset')} holding the same scans ${elsewhere === 1 ? 'loses' : 'lose'} them too. `}
-          Lines the agreement filled in go back to their OCR text; a checked line keeps its text and the
-          reading it was checked on.
+          {`The ${plural(readings, 'reading')} ${readings === 1 ? 'is' : 'are'} removed from this dataset. `}
+          Other datasets holding the same scans keep their readings. Lines the agreement filled in go back to their
+          OCR text; a checked line keeps its text and the reading it was checked on.
         </p>
       )}
       {removed !== null && (

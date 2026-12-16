@@ -1,7 +1,7 @@
 import json
 
 from app import caches, candidates, dataset_sync, geometry, layout_templates, serializers, store, training
-from app.deps import conflict_detail
+from app.deps import conflict_detail, role_reaches
 
 
 class Conflict(Exception):
@@ -10,6 +10,10 @@ class Conflict(Exception):
     def __init__(self, detail: dict):
         super().__init__(detail['message'])
         self.detail = detail
+
+
+class Forbidden(Exception):
+    """A revert the caller's role does not allow. Carries the 403 message."""
 
 
 class Empty(Exception):
@@ -29,7 +33,7 @@ REVERTIBLE_PAGE_FIELDS = {'id', 'reading_order'}
 
 
 def revert_span(conn, page_id: int, job_id: str, from_rev: int, to_rev: int,
-                direction: str, user: str) -> dict:
+                direction: str, user: str, role: str = 'manager') -> dict:
     """Put every object a run of this page's edits touched back the way it stood before
     the run (undo) or after it (redo). The log records how each row stood after every
     write, so the target state is simply the newest snapshot at the cut; a row with no
@@ -42,18 +46,30 @@ def revert_span(conn, page_id: int, job_id: str, from_rev: int, to_rev: int,
     Refused, and nothing written, when another person has a hand in it: an edit of
     theirs inside the span, or a later one on anything the span touched. Machines write
     after a person's commit (re-matching, consensus) and never stand in the way.
-    Every revert is logged as a revision of its own, so other tabs hear of it and the
-    log keeps both the edit and its undoing. The write lock is taken before the checks,
+    Reverting a machine/pipeline revision requires Manager; changing checked state requires
+    Reviewer. Every revert is logged as a revision of its own, so other tabs hear of it and
+    the log keeps both the edit and its undoing. The write lock is taken before the checks,
     so nobody's edit can land between them and the writes."""
     mark = store.begin_span(conn)
     rows = store.page_revisions(conn, page_id, job_id, after=from_rev, upto=to_rev)
     if not rows:
         raise Empty()
+    if not role_reaches(role, 'manager'):
+        rev_ids = [r['revision'] for r in rows]
+        has_run = conn.execute(
+            'SELECT 1 FROM revisions WHERE id IN (SELECT value FROM json_each(?)) AND run_id IS NOT NULL LIMIT 1',
+            (json.dumps(rev_ids),)).fetchone() is not None
+        if has_run or any(not store.is_person(r['author']) for r in rows):
+            conn.rollback()
+            raise Forbidden('only a Manager may revert a machine or pipeline revision')
     targets = list(dict.fromkeys((r['kind'], r['id']) for r in rows))
     _refuse_foreign(conn, page_id, rows, targets, from_rev, to_rev, user)
     goals = [(kind, target_id, _page_goal(conn, target_id, from_rev, to_rev, direction) if kind == 'page'
               else _goal(conn, kind, target_id, from_rev, to_rev, direction))
              for kind, target_id in targets]
+    if not role_reaches(role, 'reviewer') and _goals_change_checked(conn, goals):
+        conn.rollback()
+        raise Forbidden('only a Reviewer or above may change checked state')
     _refuse_missing_classes(conn, job_id, goals)
 
     touched = _apply(conn, goals, user)
@@ -455,7 +471,36 @@ def _settle_status(conn, page_id: int) -> None:
                  (status, page_id))
 
 
-def revert_run(conn, job_id: str, run_id: int, user: str) -> dict:
+def _goals_change_checked(conn, goals) -> bool:
+    """Whether any planned page-revert goal changes the checked state of a line, box or region."""
+    for kind, target_id, snap in goals:
+        if kind not in ('line', 'element', 'region'):
+            continue
+        row = conn.execute(f'SELECT checked, deleted FROM {TABLES[kind]} WHERE id = ?', (target_id,)).fetchone()
+        if row is None:
+            continue
+        cur_checked = bool(row['checked']) and not bool(row['deleted'])
+        new_checked = bool(snap and snap.get('checked')) and not bool(snap.get('deleted'))
+        if cur_checked != new_checked:
+            return True
+    return False
+
+
+def goals_touch_checked(conn, goals) -> bool:
+    """Whether any planned run-revert goal modifies, deletes, unchecks or checks a checked line."""
+    for kind, target_id, snap in goals:
+        if kind != 'line':
+            continue
+        row = conn.execute('SELECT checked, deleted FROM lines WHERE id = ?', (target_id,)).fetchone()
+        if row is None:
+            continue
+        if (bool(row['checked']) and not bool(row['deleted'])) or (
+                snap is not None and bool(snap.get('checked')) and not bool(snap.get('deleted'))):
+            return True
+    return False
+
+
+def revert_run(conn, job_id: str, run_id: int, user: str, allow_checked: bool = True) -> dict:
     """Put back what the run replaced, as plan_run_revert says. The read-only plan runs
     before taking the write lock and is re-checked only if a revision landed meanwhile, so
     concurrent users do not wait on planning."""
@@ -467,6 +512,9 @@ def revert_run(conn, job_id: str, run_id: int, user: str) -> dict:
     if preview['refused']:
         conn.rollback()
         raise Conflict({'message': preview['refused']})
+    if not allow_checked and goals_touch_checked(conn, goals):
+        conn.rollback()
+        raise Forbidden('only a Manager may revert a run that changes checked lines')
     marked = _layout_marks_taken(conn, run_id)
     if not goals and not marked:
         conn.rollback()

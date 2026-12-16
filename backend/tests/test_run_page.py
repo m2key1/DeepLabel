@@ -70,8 +70,8 @@ def page(conn):
 
 def test_the_cost_of_each_phase_is_said_before_anything_runs(client):
     assert client.get('/api/pages/1/run', headers=ALICE).json() == {
-        'layout': {'elements': 1, 'lines': 3, 'corrections': 1},
-        'lines': {'lines': 3, 'corrections': 1},
+        'layout': {'elements': 1, 'lines': 3, 'corrections': 1, 'checked': 1},
+        'lines': {'lines': 3, 'corrections': 1, 'checked': 1},
         'ocr': {'unchecked': 2, 'checked': 1},
     }
 
@@ -96,8 +96,8 @@ class TestWhatEachPhaseTouches:
 
     def test_each_phase_counts_only_what_it_replaces(self, client):
         assert client.get('/api/pages/1/run', headers=ALICE).json() == {
-            'layout': {'elements': 2, 'lines': 5, 'corrections': 2},
-            'lines': {'lines': 3, 'corrections': 1},
+            'layout': {'elements': 2, 'lines': 5, 'corrections': 2, 'checked': 2},
+            'lines': {'lines': 3, 'corrections': 1, 'checked': 1},
             'ocr': {'unchecked': 2, 'checked': 1},
         }
 
@@ -112,8 +112,8 @@ class TestWhatEachPhaseTouches:
 
         costs = client.get('/api/pages/1/run', headers=ALICE).json()
 
-        assert costs['lines'] == {'lines': 3, 'corrections': 1}
-        assert costs['layout'] == {'elements': 2, 'lines': 6, 'corrections': 2}
+        assert costs['lines'] == {'lines': 3, 'corrections': 1, 'checked': 1}
+        assert costs['layout'] == {'elements': 2, 'lines': 6, 'corrections': 2, 'checked': 2}
         assert costs['ocr'] == {'unchecked': 3, 'checked': 1}
 
 class TestLayout:
@@ -121,7 +121,7 @@ class TestLayout:
         response = run(client, 'layout')
 
         assert response.json() == {'ok': True, 'phase': 'layout', 'elements': 1, 'lines': 3,
-                                   'corrections': 1}
+                                   'corrections': 1, 'checked': 1}
         assert page(conn)['status'] == 'ingested'
         assert conn.execute('SELECT deleted FROM elements WHERE id = 1').fetchone()[0] == 1
         # Every phase after it runs too - fresh boxes need lines, fresh lines need reading.
@@ -148,7 +148,7 @@ class TestLines:
     def test_it_points_the_detector_at_every_box_without_touching_the_page(self, client, conn):
         response = run(client, 'lines')
 
-        assert response.json() == {'ok': True, 'phase': 'lines', 'lines': 3, 'corrections': 1}
+        assert response.json() == {'ok': True, 'phase': 'lines', 'lines': 3, 'corrections': 1, 'checked': 1}
         assert conn.execute('SELECT lines_bbox FROM elements WHERE id = 1').fetchone()[0] is None
         # The boxes stay: this replaces what is inside them, not the layout itself.
         assert conn.execute('SELECT deleted FROM elements WHERE id = 1').fetchone()[0] == 0
@@ -230,14 +230,14 @@ class TestRefusals:
     def test_someone_elses_dataset_is_not_theirs_to_queue(self, client):
         assert run(client, 'layout', headers=BOB).status_code == 404
 
-    def test_an_assignee_may_look_but_not_queue(self, client, conn):
+    def test_an_assignee_may_look_but_not_discard_checked_lines(self, client, conn):
         conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j1', 'bob')")
         conn.commit()
 
         assert client.get('/api/pages/1/run', headers=BOB).status_code == 200
         refused = run(client, 'layout', headers=BOB)
         assert refused.status_code == 403
-        assert refused.json()['detail'] == 'only a Manager may re-run Seeded'
+        assert refused.json()['detail'] == 'only a Manager may discard checked lines on Seeded'
 
     def test_an_admin_may_run_any_page(self, client, conn):
         assert run(client, 'ocr', headers=ADMIN).status_code == 200
@@ -364,12 +364,15 @@ class TestRunningManyPagesAtOnce:
         assert response.status_code == 400
         assert response.json()['detail'] == 'phase must be layout, lines or ocr'
 
-    def test_an_assignee_may_not_queue_a_batch_either(self, client, conn):
+    def test_a_viewer_may_not_queue_a_batch_either(self, client, conn):
         conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j1', 'bob')")
         conn.commit()
 
-        assert self.run_pages(client, 'ocr', [1, 2], headers=BOB).status_code == 403
+        assert self.run_pages(client, 'ocr', [1, 2], headers={**BOB, 'X-Auth-Role': 'viewer'}).status_code == 403
         assert job(conn)['status'] == 'done'
+        # A Reviewer can re-read unchecked lines, but cannot discard checked lines on page 1.
+        assert self.run_pages(client, 'lines', [1], headers=BOB).status_code == 403
+        assert self.run_pages(client, 'ocr', [1, 2], headers=BOB).status_code == 200
 
     def test_a_dataset_already_running_is_refused(self, client, conn):
         conn.execute("UPDATE jobs SET status = 'running' WHERE id = 'j1'")
@@ -405,8 +408,8 @@ class TestAPageLayoutFoundNothingOn:
 
     def test_the_lines_layout_would_replace_are_counted_though_there_is_no_box(self, client):
         assert client.get('/api/pages/1/run', headers=ALICE).json() == {
-            'layout': {'elements': 0, 'lines': 3, 'corrections': 1},
-            'lines': {'lines': 3, 'corrections': 1},
+            'layout': {'elements': 0, 'lines': 3, 'corrections': 1, 'checked': 1},
+            'lines': {'lines': 3, 'corrections': 1, 'checked': 1},
             'ocr': {'unchecked': 2, 'checked': 1},
         }
 

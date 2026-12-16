@@ -8,6 +8,17 @@ the version in the app's footer opens.
 
 ## [Unreleased]
 
+### Changed
+
+- Account roles: Annotators and Reviewers can now run and re-run models (without discarding
+  checked lines), cancel runs, run and remove LLM/ground-truth readings (scoped strictly to the
+  current dataset), manage reference documents, edit dataset settings, page types, layout
+  classes and test pages, export, evaluate, train (with a training grant) and revert runs they
+  started themselves when no checked lines change. Managers keep members, workspaces, moving
+  datasets, page assignments, deletions, discarding checked lines on a re-run and reverting
+  others' or check-changing runs. Loosening a restrictive rights statement or changing data use
+  on someone else's dataset requires the dataset owner or an admin (#176).
+
 ### Added
 
 - Assigning pages: a Manager hands a dataset's pages or ranges to its people, the page table

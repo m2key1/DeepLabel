@@ -85,8 +85,16 @@ class TestWhatAManagerItIsSharedWithMaySet:
 
 class TestWhatOnlyAManagerMaySet:
     @pytest.mark.parametrize('body', [
-        {'name': 'Renamed'},
         {'group_id': 1},
+        {'folder_id': None},
+    ])
+    def test_a_reviewer_is_refused(self, client, body):
+        response = patch(client, body, headers=BOB)
+        assert response.status_code == 403
+        assert response.json()['detail'] == 'not permitted: this takes a Manager'
+
+    @pytest.mark.parametrize('body', [
+        {'name': 'Renamed'},
         {'model_ocr_id': 2},
         {'gt_autocheck': True},
         {'gt_ordered': True},
@@ -99,10 +107,9 @@ class TestWhatOnlyAManagerMaySet:
         {'auto_redetect': False},
         {'line_width': 7},
     ])
-    def test_a_reviewer_is_refused(self, client, body):
-        response = patch(client, body, headers=BOB)
+    def test_a_viewer_is_refused(self, client, body):
+        response = patch(client, body, headers={**BOB, 'X-Auth-Role': 'viewer'})
         assert response.status_code == 403
-        assert response.json()['detail'] == 'not permitted: this takes a Manager'
 
     @pytest.mark.parametrize('body', [
         {'name': 'Renamed'},
@@ -201,10 +208,8 @@ class TestTheLanguageModelSettings:
         assert patch(client, {'llm_consensus_min': 3}).status_code == 200
         assert job(conn)['llm_consensus_min'] == 3
 
-    def test_a_reviewer_leaves_the_threshold_as_it_was(self, client, conn):
-        """How many must agree decides what settles, like autocheck and who counts as a
-        reader, so a Reviewer's attempt changes nothing."""
-        assert patch(client, {'llm_consensus_min': 1}, headers=BOB).status_code == 403
+    def test_a_viewer_leaves_the_threshold_as_it_was(self, client, conn):
+        assert patch(client, {'llm_consensus_min': 1}, headers={**BOB, 'X-Auth-Role': 'viewer'}).status_code == 403
         assert job(conn)['llm_consensus_min'] == 2
 
     @pytest.mark.parametrize('value', [0, 11])
@@ -321,8 +326,8 @@ class TestCancelling:
         assert client.post('/api/jobs/j1/cancel', headers=ALICE).status_code == 200
         assert job(conn)['status'] == 'cancelled'
 
-    def test_a_reviewer_cannot_stop_it(self, client):
-        assert client.post('/api/jobs/j1/cancel', headers=BOB).status_code == 403
+    def test_a_viewer_cannot_stop_it(self, client):
+        assert client.post('/api/jobs/j1/cancel', headers={**BOB, 'X-Auth-Role': 'viewer'}).status_code == 403
 
     def test_a_dataset_that_does_not_exist_is_a_404(self, client):
         assert client.post('/api/jobs/nope/cancel', headers=ADMIN).status_code == 404
@@ -514,8 +519,10 @@ class TestTheDiplomaticWording:
         assert patch(client, {'gt_prompt': 'x' * 8001}).status_code == 400
 
     @pytest.mark.parametrize('column', ['gt_prompt', 'llm_prompt'])
-    def test_a_manager_it_is_shared_with_sets_either_wording(self, client, conn, column):
-        assert patch(client, {column: 'Read {{reference}}'}, headers=BOB).status_code == 403
+    def test_an_annotator_or_manager_it_is_shared_with_sets_either_wording(self, client, conn, column):
+        assert patch(client, {column: 'Read {{reference}}'},
+                     headers={**BOB, 'X-Auth-Role': 'viewer'}).status_code == 403
+        assert patch(client, {column: 'Read {{reference}}'}, headers=BOB).status_code == 200
         response = patch(client, {column: 'Read {{reference}} as written'}, headers=MAX)
 
         assert response.status_code == 200, response.text
@@ -556,9 +563,9 @@ class TestTheTranscriptionConvention:
         assert client.get('/api/jobs/j1', headers=ALICE).json()['ocr_convention'] == {
             'long_s': True, 'oblique_hyphen': False}
 
-    def test_a_reviewer_leaves_the_convention_as_it_was(self, client, conn):
-        """It decides what every unchecked line will read as, like the model choice."""
-        assert patch(client, {'ocr_convention': {'long_s': True}}, headers=BOB).status_code == 403
+    def test_a_viewer_leaves_the_convention_as_it_was(self, client, conn):
+        assert patch(client, {'ocr_convention': {'long_s': True}},
+                     headers={**BOB, 'X-Auth-Role': 'viewer'}).status_code == 403
         assert job(conn)['ocr_convention'] == '{}'
 
     @pytest.mark.parametrize('name', ['Long S', '', 'long-s'])

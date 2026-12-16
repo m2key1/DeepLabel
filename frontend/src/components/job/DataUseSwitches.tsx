@@ -17,17 +17,19 @@ export const USES: { use: Use; label: string; hint: string; off: string }[] = [
 
 /** The owner's switches for what a dataset may be used for, each with what it means and,
  *  where given, what switching it off leaves behind. */
-export function DataUseSwitches({ value, onChange, notes = {} }: {
+export function DataUseSwitches({ value, onChange, notes = {}, disabled = false }: {
   value: DataUse
   onChange: (next: DataUse) => void
   notes?: Partial<Record<Use, ReactNode>>
+  disabled?: boolean
 }) {
   return (
     <div data-testid="data-use-switches" className="divide-y divide-line">
       {USES.map(({ use, label, hint }) => (
         <div key={use} className="py-2.5">
-          <label className="flex cursor-pointer items-start gap-3">
+          <label className={`flex items-start gap-3 ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
             <input type="checkbox" role="switch" className="peer sr-only" checked={value[use]} data-use={use}
+                   disabled={disabled}
                    onChange={(e) => onChange({ ...value, [use]: e.target.checked })} />
             <span className="mt-1 flex shrink-0 rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-accent">
               <SwitchKnob on={value[use]} onColor="bg-accent" />

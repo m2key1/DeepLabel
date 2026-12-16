@@ -594,7 +594,8 @@ export function NewJobPage({ edit }: { edit?: JobWithoutPages } = {}) {
       }
     }
     if (asTest !== (job.new_pages_test ?? false)) await setNewPagesTest(job.id, asTest)
-    if (USES.some(({ use }) => dataUse[use] !== job.data_use[use])) await saveDataUse(job.id, dataUse)
+    const canEditDataUse = isAdmin || job.owner === user
+    if (canEditDataUse && USES.some(({ use }) => dataUse[use] !== job.data_use[use])) await saveDataUse(job.id, dataUse)
     if (canReread && rereadNow) await reocr(job.id, 'unchecked')
   }
 
@@ -1508,11 +1509,13 @@ export function NewJobPage({ edit }: { edit?: JobWithoutPages } = {}) {
             <h2 className="text-sm font-semibold text-ink">Data use</h2>
             <p className="text-xs text-ink-muted">
               {edit
-                ? "What this dataset's pages and lines may be used for. It applies to everyone, you included."
+                ? (isAdmin || edit.owner === user
+                  ? "What this dataset's pages and lines may be used for. It applies to everyone, you included."
+                  : `What this dataset's pages and lines may be used for. Only ${edit.owner} (the owner) or an admin can change these switches.`)
                 : "What this dataset's pages and lines may be used for. It applies to everyone, you included, and can be changed later in the dataset's settings."}
             </p>
             {edit
-              ? <DataUseEditor jobId={edit.id} value={dataUse} onChange={setDataUse} />
+              ? <DataUseEditor jobId={edit.id} value={dataUse} onChange={setDataUse} disabled={!isAdmin && edit.owner !== user} />
               : <DataUseSwitches value={dataUse} onChange={setDataUse} />}
           </section>
           {canReread && (

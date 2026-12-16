@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 from app import (augmentations, backend_client, config, data_use, layout_comparison, line_shapes, preflight, registry,
                  remote_training, rights, slurm_session, store, train_snapshot, trainer, tunables)
-from app.deps import WRITERS, can_access_job, current_user, get_db, require_job_access, require_job_manager, require_role
+from app.deps import WRITERS, can_access_job, current_user, get_db, require_job_access, require_job_role, require_role
 
 router = APIRouter(tags=['training'])
 
@@ -322,7 +322,7 @@ def _validate_settings(conn, body: TrainingCreate, user: dict) -> dict:
     if not body.dataset_job_ids:
         raise HTTPException(400, 'select at least one dataset')
     for job_id in body.dataset_job_ids:
-        require_job_manager(conn, job_id, user)
+        require_job_role(conn, job_id, user, 'annotator')
         if store.get_job(conn, job_id) is None:
             raise HTTPException(404, f'dataset {job_id} not found')
     data_use.require(conn, body.dataset_job_ids, 'training')

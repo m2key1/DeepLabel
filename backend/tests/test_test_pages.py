@@ -94,12 +94,13 @@ class TestMarking:
 
         assert (marked(conn), marked(conn, 'j2')) == ([1], [])
 
-    def test_someone_it_is_shared_with_may_not_mark(self, client):
+    def test_someone_it_is_shared_with_may_mark_while_a_viewer_may_not(self, client):
         api, conn = client
+        assert api.post('/api/jobs/j1/test-pages', json={'test': True},
+                        headers={**SHARED, 'X-Auth-Role': 'viewer'}).status_code == 403
         response = api.post('/api/jobs/j1/test-pages', json={'test': True}, headers=SHARED)
-
-        assert response.status_code == 403
-        assert marked(conn) == []
+        assert response.status_code == 200
+        assert marked(conn) == [1, 2, 3]
 
     def test_an_admin_may(self, client):
         api, conn = client
@@ -117,10 +118,12 @@ class TestTheSwitch:
         assert response.json()['new_pages_test'] is True
         assert (switch(conn), marked(conn)) == (1, [])
 
-    def test_someone_it_is_shared_with_may_not_turn_it(self, client):
+    def test_someone_it_is_shared_with_may_turn_it_while_a_viewer_may_not(self, client):
         api, conn = client
-        assert api.patch('/api/jobs/j1', json={'new_pages_test': True}, headers=SHARED).status_code == 403
-        assert switch(conn) == 0
+        assert api.patch('/api/jobs/j1', json={'new_pages_test': True},
+                         headers={**SHARED, 'X-Auth-Role': 'viewer'}).status_code == 403
+        assert api.patch('/api/jobs/j1', json={'new_pages_test': True}, headers=SHARED).status_code == 200
+        assert switch(conn) == 1
 
     def test_pages_added_while_it_is_on_arrive_as_test_pages(self, client):
         api, conn = client

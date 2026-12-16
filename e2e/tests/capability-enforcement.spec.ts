@@ -146,21 +146,30 @@ test.describe('Scenario: a Manager re-runs a dataset', () => {
 
     const session = await signInAs(page.context(), 'reviewer', username)
     await page.goto(`/jobs/${jobId}`)
-    // The dataset is open to them, but running models is not offered.
+    // The dataset is open to them and running models is offered, but discarding checked lines stays Manager-only.
     await expect(page.getByRole('heading', { name })).toBeVisible()
-    await expect(page.getByTestId('dataset-run')).toHaveCount(0)
+    await expect(page.getByTestId('dataset-run')).toBeVisible()
+
+    // Check one line first so discarding checked lines is tested against a real checked line.
+    const pageIds = await (await asSession(session, `/api/jobs/${jobId}`)).json()
+    const firstPageId = pageIds.pages[0].id
+    const detail = await (await asSession(session, `/api/jobs/${jobId}/pages/${firstPageId}`)).json()
+    const firstLineId = detail.elements[0].lines[0].id
+    expect((await asSession(session, `/api/lines/${firstLineId}`, {
+      method: 'PATCH', body: JSON.stringify({ checked: true }),
+    })).status).toBe(200)
 
     const refused = await asSession(session, `/api/jobs/${jobId}/rerun`, {
-      method: 'POST', body: JSON.stringify({ from_phase: 'ocr' }),
+      method: 'POST', body: JSON.stringify({ from_phase: 'ocr', keep_checked: false }),
     })
     expect(refused.status).toBe(403)
-    expect((await refused.json()).detail).toBe(`only a Manager may re-run ${name}`)
+    expect((await refused.json()).detail).toBe(`only a Manager may discard checked lines on ${name}`)
     const group = await asSession(session, '/api/bulk/rerun', {
-      method: 'POST', body: JSON.stringify({ job_ids: [jobId], from_phase: 'ocr' }),
+      method: 'POST', body: JSON.stringify({ job_ids: [jobId], from_phase: 'ocr', keep_checked: false }),
     })
     expect(group.status).toBe(403)
-    // Backend oracle: nothing was queued, and every line still has its text.
+    // Backend oracle: nothing was queued, and every unchecked line still has its text.
     expect((await getJob(jobId)).status).toBe('done')
-    expect((await getReocrPreview(jobId)).unchecked).toBe(6)
+    expect((await getReocrPreview(jobId)).unchecked).toBe(5)
   })
 })

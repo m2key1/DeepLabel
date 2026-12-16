@@ -6,6 +6,7 @@ interface RedetectDialogProps {
   jobId: string
   stale: StaleLines
   autoRedetect: boolean
+  canDiscardChecked?: boolean
   onAutoRedetect: (value: boolean) => void
   onClose: () => void
   onDone: () => void
@@ -13,8 +14,9 @@ interface RedetectDialogProps {
 }
 
 export function RedetectDialog({
-  jobId, stale, autoRedetect, onAutoRedetect, onClose, onDone, onError,
+  jobId, stale, autoRedetect, canDiscardChecked = true, onAutoRedetect, onClose, onDone, onError,
 }: RedetectDialogProps) {
+  const blocked = !canDiscardChecked && (stale.checked ?? 0) > 0
   const run = () => {
     onClose()
     redetectLines(jobId).then(onDone).catch((e: Error) => onError(e.message))
@@ -38,6 +40,11 @@ export function RedetectDialog({
             {stale.hand_edited} hand-edited line(s) are replaced. Their text is kept.
           </p>
         )}
+        {blocked && (
+          <p data-testid="redetect-checked-blocked" className="text-warn">
+            {stale.checked} checked line(s) inside those boxes would be replaced. Only a Manager may discard checked lines.
+          </p>
+        )}
       </div>
       <label className="mb-3 flex cursor-pointer items-center gap-2 text-sm text-ink-muted">
         <input
@@ -55,7 +62,7 @@ export function RedetectDialog({
         <button onClick={onClose} className={modalBtn}>
           Cancel
         </button>
-        <button onClick={run} className={stale.hand_edited > 0 ? modalDangerBtn : modalPrimaryBtn}>
+        <button onClick={run} disabled={blocked} className={stale.hand_edited > 0 ? modalDangerBtn : modalPrimaryBtn}>
           Re-detect
         </button>
       </div>

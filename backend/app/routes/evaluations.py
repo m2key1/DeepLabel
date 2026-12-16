@@ -10,7 +10,7 @@ from app import config
 from app import decode as decode_modes
 from app import caches, data_use, eval_lines, eval_metrics, evaluator, preflight, registry, store, trainer
 from app.deps import (VISIBLE_JOB_IDS, WRITERS, can_access_job, current_user, get_db, require_job_access,
-                      require_job_manager, require_page_access, require_role)
+                      require_job_role, require_page_access, require_role)
 
 router = APIRouter(tags=['evaluations'])
 
@@ -118,7 +118,7 @@ def create_evaluation(body: EvaluationCreate, conn=Depends(get_db),
     if not body.job_ids:
         raise HTTPException(400, 'select at least one dataset')
     for job_id in body.job_ids:
-        require_job_manager(conn, job_id, user)
+        require_job_role(conn, job_id, user, 'annotator')
         if store.get_job(conn, job_id) is None:
             raise HTTPException(404, f'dataset {job_id} not found')
     data_use.require(conn, body.job_ids, 'test')
@@ -185,7 +185,7 @@ def start_check(job_id: str, body: CheckCreate, conn=Depends(get_db),
     """Read every checked line of a dataset with a model, in the mode Automatic reads with,
     to find transcriptions that look nothing like the reading. Stored as an evaluation but
     never a score of the model, which may have trained on these very lines."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     model = registry.get_model(conn, body.model_id)
     if model is None:
         raise HTTPException(404, 'model not found')

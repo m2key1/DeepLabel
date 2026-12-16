@@ -53,13 +53,24 @@ def statement(uri: str) -> str:
 
 @router.put('/api/jobs/{job_id}/rights')
 def put_job_rights(job_id: str, body: RightsPatch, conn=Depends(get_db), user: dict = Depends(current_user)):
-    """Change the fields given, each change logged; a field set by hand is no longer marked imported."""
+    """Change the fields given, each change logged; a field set by hand is no longer marked imported.
+    Loosening an existing restrictive rights statement requires the dataset's owner or an admin."""
     require_job_role(conn, job_id, user, 'annotator')
     changes = {field: value.strip() for field, value in body.model_dump(exclude_unset=True).items()
                if value is not None}
     for field in ('status', 'transcription_licence'):
         if field in changes:
             changes[field] = statement(changes[field])
+    if 'status' in changes:
+        job = conn.execute('SELECT name, owner, rights, transcription_licence FROM jobs WHERE id = ?',
+                           (job_id,)).fetchone()
+        if job is None:
+            raise HTTPException(404)
+        current = rights.of_job(job)['status']
+        if current in rights.RESTRICTIVE and changes['status'] not in rights.RESTRICTIVE:
+            if job['owner'] != user['username'] and user['role'] != 'admin':
+                raise HTTPException(
+                    403, f'Only the owner of "{job["name"]}" or an admin can loosen a restrictive rights statement')
     rights.write(conn, job_id, changes, user['username'])
     conn.commit()
     return _held(conn, job_id)
@@ -144,6 +155,23 @@ def put_pages_rights(job_id: str, body: PagesRights, conn=Depends(get_db), user:
         held = {field: value.strip() for field, value in body.rights.model_dump().items()}
         held['status'] = statement(held['status'])
     pages = list(dict.fromkeys(body.page_ids))
+    job = conn.execute('SELECT name, owner, rights, transcription_licence FROM jobs WHERE id = ?',
+                       (job_id,)).fetchone()
+    if job is None:
+        raise HTTPException(404)
+    if job['owner'] != user['username'] and user['role'] != 'admin':
+        dataset_status = rights.of_job(job)['status']
+        after_status = held['status'] if held is not None else dataset_status
+        if after_status not in rights.RESTRICTIVE:
+            for row in conn.execute(
+                    'SELECT rights FROM pages WHERE job_id = ? AND id IN (SELECT value FROM json_each(?))',
+                    (job_id, json.dumps(pages))):
+                own = rights.of_page(row['rights'])
+                before_status = (own['status'] if own else None) or dataset_status
+                if before_status in rights.RESTRICTIVE:
+                    raise HTTPException(
+                        403,
+                        f'Only the owner of "{job["name"]}" or an admin can loosen a restrictive rights statement')
     rights.write_pages(conn, job_id, pages, held, user['username'])
     conn.commit()
     return {'pages': len(pages)}

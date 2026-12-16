@@ -118,31 +118,35 @@ def test_an_annotator_adds_pages_to_a_dataset_of_the_workspace(client):
         ['p1.png', 'p3.png']
 
 
-def test_marking_test_pages_is_a_managers(client):
+def test_marking_test_pages_is_annotator_and_up(client):
     api, conn = client
     is_test = lambda: conn.execute('SELECT is_test FROM pages WHERE id = 1').fetchone()[0]
     assert api.post('/api/jobs/j-bob/test-pages', json={'page_ids': [1], 'test': True},
-                    headers=RITA).status_code == 403
-    assert is_test() == 0
-    response = api.post('/api/jobs/j-bob/test-pages', json={'page_ids': [1], 'test': True}, headers=MAX)
+                    headers=person('vic', 'viewer')).status_code == 403
+    response = api.post('/api/jobs/j-bob/test-pages', json={'page_ids': [1], 'test': True}, headers=ANN)
     assert response.status_code == 200, response.text
     assert is_test() == 1
 
 
-def test_data_use_is_set_by_a_manager_or_the_creator(client):
+def test_data_use_is_set_by_the_owner_or_an_admin(client):
     api, conn = client
     export_allowed = lambda job_id: conn.execute(
         'SELECT use_export FROM jobs WHERE id = ?', (job_id,)).fetchone()[0]
     assert api.put('/api/jobs/j-bob/data-use', json={'export': False}, headers=ANN).status_code == 403
+    assert api.put('/api/jobs/j-bob/data-use', json={'export': False}, headers=MAX).status_code == 403
     assert export_allowed('j-bob') == 1
     response = api.put('/api/jobs/j-ann/data-use', json={'export': False}, headers=ANN)
     assert response.status_code == 200, response.text
     assert export_allowed('j-ann') == 0
 
 
-def test_export_is_a_managers(client):
-    api, _ = client
-    assert api.get('/api/jobs/j-bob/export', headers=RITA).status_code == 403
+def test_export_is_annotator_and_up(client):
+    api, conn = client
+    conn.execute("INSERT INTO group_assignees (group_id, username) VALUES (1, 'vic')")
+    conn.commit()
+    assert api.get('/api/jobs/j-bob/export', headers=person('vic', 'viewer')).status_code == 403
+    assert api.get('/api/jobs/j-bob/export', headers=ANN).status_code == 200
+    assert api.get('/api/jobs/j-bob/export', headers=RITA).status_code == 200
     assert api.get('/api/jobs/j-bob/export', headers=MAX).status_code == 200
 
 

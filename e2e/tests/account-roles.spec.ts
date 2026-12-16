@@ -13,14 +13,14 @@ const lineRow = (page: import('@playwright/test').Page, text: string) =>
   page.getByTestId('line-row').filter({ hasText: text })
 
 test.describe('Scenario: what each role may do with a dataset someone else created (#131)', () => {
-  test('an Annotator corrects and adds pages, but runs nothing and checks nothing', async ({ page }) => {
+  test('an Annotator runs models and adds pages, but checks nothing and cannot delete', async ({ page }) => {
     const name = uniqueName('Annotated')
     const jobId = await seedCompletedJob(name, 1, LANDSCAPE)
     const [pageId] = await jobPageIds(jobId)
     const annotator = `annotator-${Date.now()}`
     await shareJob(jobId, [annotator])
 
-    // As the admin who created it, the dataset offers its Run menu: the locator is sound.
+    // As the admin who created it, the dataset offers its Run menu and Complete switch.
     await page.goto(`/jobs/${jobId}`)
     await expect(page.getByTestId('dataset-run')).toBeVisible()
     await expect(page.getByTestId('job-complete')).toBeVisible()
@@ -28,9 +28,13 @@ test.describe('Scenario: what each role may do with a dataset someone else creat
     await useSession(page.context(), seedSession('annotator', annotator))
     await page.goto(`/jobs/${jobId}`)
     await expect(page.getByRole('button', { name: 'Add pages' })).toBeVisible()
-    await expect(page.getByTestId('dataset-run')).toHaveCount(0)
+    await expect(page.getByTestId('dataset-run')).toBeVisible()
     // Marking the dataset complete is a Reviewer's, and it is not complete, so nothing shows.
     await expect(page.getByTestId('job-complete')).toHaveCount(0)
+    // Assigning pages stays Manager-only.
+    await page.getByTestId('dataset-more').click()
+    await expect(page.getByTestId('assign-pages')).toHaveCount(0)
+    await expect(page.getByTestId('settings-open')).toBeVisible()
 
     await openViewer(page, jobId, pageId)
     const box = lineRow(page, 'Sample Header line 1').getByRole('checkbox')

@@ -18,6 +18,7 @@ export const menuItem =
  *  is rendered, which is what lets them be found by way of the dataset they belong to. */
 interface JobActionsProps {
   job: Job
+  canWork: boolean
   canManage: boolean
   openInfo: boolean
   openDownload: boolean
@@ -92,7 +93,7 @@ export function JobActions(p: JobActionsProps) {
           </div>
         )}
       </div>
-      {p.canManage && <div className="relative">
+      {p.canWork && <div className="relative">
         <Button
           size="xs"
           aria-label="Download"
@@ -132,7 +133,7 @@ export function JobActions(p: JobActionsProps) {
           </div>
         )}
       </div>}
-      {p.canManage && (
+      {(p.canWork || p.canManage) && (
         <div className="relative">
           <Button
             size="xs"
@@ -149,20 +150,24 @@ export function JobActions(p: JobActionsProps) {
           {p.openMenu && (
             <div ref={menu.ref}
                  className={`${menu.className} right-0 z-10 w-44 overflow-hidden ${popoverChrome} py-1`}>
-              <button onClick={p.onMove} className={menuItem}>Move to workspace…</button>
+              {p.canManage && <button onClick={p.onMove} className={menuItem}>Move to workspace…</button>}
               {p.canManageMembers && <button onClick={p.onMembers} className={menuItem}>Members…</button>}
               {p.canTransfer && (
                 <button onClick={p.onTransfer} data-testid="transfer-open" className={menuItem}>
                   Transfer ownership…
                 </button>
               )}
-              <button onClick={p.onSettings} data-testid="settings-open" className={menuItem}>
-                Settings…
-              </button>
-              {active && <button onClick={p.onCancel} className={menuItem}>Cancel run</button>}
-              <button onClick={p.onDelete} className={`${menuItem} text-danger hover:text-danger`}>
-                Delete
-              </button>
+              {p.canWork && (
+                <button onClick={p.onSettings} data-testid="settings-open" className={menuItem}>
+                  Settings…
+                </button>
+              )}
+              {p.canWork && active && <button onClick={p.onCancel} className={menuItem}>Cancel run</button>}
+              {p.canManage && (
+                <button onClick={p.onDelete} className={`${menuItem} text-danger hover:text-danger`}>
+                  Delete
+                </button>
+              )}
             </div>
           )}
         </div>

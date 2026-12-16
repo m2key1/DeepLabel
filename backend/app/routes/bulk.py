@@ -100,12 +100,16 @@ def _each(conn, jobs: list[dict], run) -> dict:
 def bulk_rerun(body: BulkRerun, conn=Depends(get_db), user: dict = Depends(current_user)):
     """Re-run the pipeline from a phase over a selection of datasets."""
     jobs = _selected(conn, body.job_ids, user)
-    _require_rerun_manager(conn, jobs, user)
+    _require_runner(conn, jobs, user)
     if body.from_phase not in pipeline.RERUN_FROM:
         raise HTTPException(400, f'from_phase must be one of {sorted(pipeline.RERUN_FROM)}')
+    if pipeline.rerun_discards_checked(body.from_phase, body.keep_checked):
+        for job in jobs:
+            if pipeline.rerun_discards(conn, job['id'], body.from_phase)['checked'] > 0:
+                pipeline.require_discard_checked(conn, job, user)
     answer = _each(conn, jobs, lambda job: pipeline.rerun_one(
         conn, job['id'], body.from_phase, body.force, user['username'],
-        keep_checked=body.keep_checked, keep_text=body.keep_text))
+        keep_checked=body.keep_checked, keep_text=body.keep_text, auth=user))
     for item in answer['changed']:
         pipeline.drop_box_crops(item['id'], body.from_phase)
     return answer
@@ -117,7 +121,7 @@ def bulk_reocr(body: BulkReocr, conn=Depends(get_db), user: dict = Depends(curre
     if body.scope not in ('pending', 'unchecked'):
         raise HTTPException(400, 'scope must be pending or unchecked')
     jobs = _selected(conn, body.job_ids, user)
-    _require_rerun_manager(conn, jobs, user)
+    _require_runner(conn, jobs, user)
     return _each(conn, jobs, lambda job: pipeline.reocr_one(conn, job['id'], body.scope, user))
 
 
@@ -125,8 +129,11 @@ def bulk_reocr(body: BulkReocr, conn=Depends(get_db), user: dict = Depends(curre
 def bulk_redetect(body: Selection, conn=Depends(get_db), user: dict = Depends(current_user)):
     """Re-detect lines over a selection of datasets."""
     jobs = _selected(conn, body.job_ids, user)
-    _require_rerun_manager(conn, jobs, user)
-    return _each(conn, jobs, lambda job: pipeline.redetect_one(conn, job['id']))
+    _require_runner(conn, jobs, user)
+    for job in jobs:
+        if pipeline._stale_lines(conn, job['id'])['checked'] > 0:
+            pipeline.require_discard_checked(conn, job, user)
+    return _each(conn, jobs, lambda job: pipeline.redetect_one(conn, job['id'], user))
 
 
 @router.patch('/api/bulk/settings')
@@ -161,25 +168,30 @@ def bulk_move(body: BulkMove, conn=Depends(get_db), user: dict = Depends(current
         conn, job['id'], job, patch, fields, user) or None)
 
 
-def _require_rerun_manager(conn, jobs: list[dict], user: dict) -> None:
+def _require_runner(conn, jobs: list[dict], user: dict) -> None:
     """A selection is refused as a whole, naming the first dataset the caller may not
-    re-run - one dataset's permission is not a way around another's."""
+    run models on - one dataset's permission is not a way around another's."""
     for job in jobs:
-        pipeline.require_rerun_manager(conn, job, user)
+        pipeline.require_runner(conn, job, user)
 
 
 def _refuse_rerun(conn, job, body, user) -> None:
-    pipeline.require_rerun_manager(conn, job, user)
+    pipeline.require_runner(conn, job, user)
+    if pipeline.rerun_discards_checked(body.from_phase, body.keep_checked) \
+            and pipeline.rerun_discards(conn, job['id'], body.from_phase)['checked'] > 0:
+        pipeline.require_discard_checked(conn, job, user)
     pipeline.require_rerun(conn, job, body.from_phase, body.force)
 
 
 def _refuse_redetect(conn, job, body, user) -> None:
-    pipeline.require_rerun_manager(conn, job, user)
-    pipeline.redetect_cost(conn, job)
+    pipeline.require_runner(conn, job, user)
+    stale = pipeline.redetect_cost(conn, job)
+    if stale['checked'] > 0:
+        pipeline.require_discard_checked(conn, job, user)
 
 
 def _refuse_reocr(conn, job, body, user) -> None:
-    pipeline.require_rerun_manager(conn, job, user)
+    pipeline.require_runner(conn, job, user)
     pipeline.require_reocr_work(conn, job, 'unchecked')
 
 
@@ -204,6 +216,7 @@ class BulkPreview(Selection):
     # A re-run costs what its phase discards, and is refused for what it would refuse.
     from_phase: str | None = None
     force: bool = False
+    keep_checked: bool = True
 
 
 @router.post('/api/bulk/preview')

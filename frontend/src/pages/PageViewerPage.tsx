@@ -262,6 +262,7 @@ export function PageViewerPage() {
   // flag are a Manager's. An Annotator corrects and sees what was checked. Read off the
   // page payload as soon as it lands so checking never waits on the full dataset payload.
   const myRole = basePage?.my_role ?? job?.my_role
+  const canWork = reaches(myRole, 'annotator')
   const canManage = reaches(myRole, 'manager')
   // A keyer of a double-keyed page (#37) types its text and nothing else, and once both keyers
   // are in, nothing at all: the boxes and lines stay as they are so both keyings describe them.
@@ -1210,7 +1211,7 @@ export function PageViewerPage() {
 
   // Dataset-wide marking, not one of the page's edits: shown at once, put back if refused.
   const toggleTestPage = async () => {
-    if (!page || !canManage) return
+    if (!page || !canWork) return
     const next = !page.is_test
     setPage((p) => (p ? { ...p, is_test: next } : p))
     try {
@@ -3891,7 +3892,7 @@ export function PageViewerPage() {
         left: (<>
           {page && (
             <PageInfo jobId={jobId} pageId={page.id} filename={page.filename} pageType={page.page_type} metadata={page.metadata}
-                      canEdit={canEdit} canManage={canManage}
+                      canEdit={canEdit} canManage={canWork}
                       onChange={(next) => setPage((p) => (p ? { ...p, ...next } : p))} />
           )}
           {page && job && (
@@ -3906,7 +3907,7 @@ export function PageViewerPage() {
               return note
             }} />
           )}
-          {page && job && canManage
+          {page && job && canWork
             ? <TestPageSwitch compact="below-xl" on={page.is_test} onClick={toggleTestPage} data-testid="page-test-toggle" />
             : page?.is_test && <TestDataChip data-testid="page-test-chip">Test page</TestDataChip>}
           {page && <PresenceBanner entries={onPage(page.id)} />}
@@ -3992,11 +3993,12 @@ export function PageViewerPage() {
             {canEditShape && page && (
               <>
                 {!textOnly && <BarDivider />}
-                {canManage && (
+                {canWork && (
                   <RunMenu
                     pageId={page.id}
                     jobId={jobId}
                     llmModelIds={job?.llm_model_ids ?? []}
+                    canDiscardChecked={canManage}
                     busy={runningJob}
                     onRun={runPhase}
                     onReadPage={() => setReadOpen(true)}

@@ -1123,22 +1123,26 @@ class TestRemoving:
         assert self._lines(read) == {1: ('First line', False), 2: ('Second line', True)}
         assert self._reads(read) == [1, 2]
 
-    def test_one_models_readings_leave_every_dataset_holding_the_scan(self, read):
+    def test_one_models_readings_leave_only_this_dataset_and_spare_others(self, read):
         assert llm_ocr.remove(read, 'j1', model_id=1) == {'readings': 1}
 
-        assert self._reads(read) == [2]
-        # Model 1's reading stays only behind the checked line; the other dataset loses its own.
-        assert self._candidates(read) == [(1, 1, 2), (1, 2, 1), (1, 2, 2)]
-        # One model is no longer two that agree: the unchecked line goes back to its OCR text.
+        # Model 1's shared read stays cached because j2 still uses it.
+        assert self._reads(read) == [1, 2]
+        # Model 1's reading stays behind j1's checked line and untouched on j2's page 2.
+        assert self._candidates(read) == [(1, 1, 2), (1, 2, 1), (1, 2, 2), (2, 1, 0), (2, 1, 3)]
+        # One model is no longer two that agree on j1: the unchecked line goes back to its OCR text.
         assert self._lines(read) == {1: (None, False), 2: ('Second line', True)}
-        # The answer is gone, so asking that model again is a new call.
+        # Removing j2's readings too clears the shared cached read completely.
+        assert llm_ocr.remove(read, 'j2', model_id=1) == {'readings': 1}
+        assert self._reads(read) == [2]
         assert llm_ocr.enqueue(read, 'j1', [1], ALICE)['queued'] == 1
 
     def test_every_reading_can_go_at_once(self, read):
         assert llm_ocr.remove(read, 'j1') == {'readings': 2}
 
-        assert self._reads(read) == []
-        assert self._candidates(read) == [(1, 1, 2), (1, 2, 2)]
+        # Model 2 was only on j1 and is deleted; model 1 remains cached for j2.
+        assert self._reads(read) == [1]
+        assert self._candidates(read) == [(1, 1, 2), (1, 2, 2), (2, 1, 0), (2, 1, 3)]
         assert self._lines(read) == {1: (None, False), 2: ('Second line', True)}
 
     def test_a_line_the_agreement_checked_by_itself_is_kept_too(self, conn, monkeypatch):
@@ -1168,7 +1172,7 @@ class TestRemoving:
 
     def test_what_can_be_removed_is_counted_per_model(self, read):
         assert llm_ocr.removable(read, 'j1') == [
-            {'id': 1, 'label': 'First reader', 'readings': 1, 'other_datasets': 1},
+            {'id': 1, 'label': 'First reader', 'readings': 1, 'other_datasets': 0},
             {'id': 2, 'label': 'Second reader', 'readings': 1, 'other_datasets': 0},
         ]
 
@@ -1181,7 +1185,7 @@ class TestRemoving:
         llm_ocr.enqueue(read, 'j1', [1, 2], ALICE)
         llm_ocr.drain_once(read)
         assert llm_ocr.removable(read, 'j1', page_id=1) == [
-            {'id': 1, 'label': 'First reader', 'readings': 1, 'other_datasets': 1},
+            {'id': 1, 'label': 'First reader', 'readings': 1, 'other_datasets': 0},
             {'id': 2, 'label': 'Second reader', 'readings': 1, 'other_datasets': 0},
         ]
 

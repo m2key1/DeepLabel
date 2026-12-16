@@ -640,8 +640,11 @@ export function JobsPage() {
       return next
     })
 
-  // Running models is a Manager's: offered where the person manages at least one of the
-  // datasets, and refused as a whole, naming the dataset, where they do not manage them all.
+  // Running models and editing settings is Annotator and up; moving datasets stays Manager-only.
+  const canWorkAny = (ids: Iterable<string>) => {
+    const wanted = new Set(ids)
+    return (jobs ?? []).some((j) => wanted.has(j.id) && reaches(j.my_role, 'annotator'))
+  }
   const managesAny = (ids: Iterable<string>) => {
     const wanted = new Set(ids)
     return (jobs ?? []).some((j) => wanted.has(j.id) && reaches(j.my_role, 'manager'))
@@ -693,11 +696,11 @@ export function JobsPage() {
   }
   const canTransferGroup = (group: Group) => canPickPeople && (isAdmin || group.owner === user) && !group.sandbox_of
 
-  /** The datasets in a run the caller does not manage. Any one of them refuses the whole
-   *  request, so they are named before it is sent rather than skipped like a busy one. */
+  /** The datasets in a run the caller cannot run models on (Viewers). Any one of them refuses
+   *  the whole request, so they are named before it is sent rather than skipped like a busy one. */
   const notYoursToRun = (ids: string[]): Job[] =>
     ids.map((id) => jobs?.find((j) => j.id === id))
-      .filter((job): job is Job => job !== undefined && !reaches(job.my_role, 'manager'))
+      .filter((job): job is Job => job !== undefined && !reaches(job.my_role, 'annotator'))
   const refusedBy = pending ? notYoursToRun(pending.ids) : []
   const leftAlone = pending?.preview?.blocked.filter((b) => !refusedBy.some((j) => j.id === b.id)) ?? []
 
@@ -772,6 +775,7 @@ export function JobsPage() {
 
   const actionsFor = (job: Job) => ({
     job,
+    canWork: reaches(job.my_role, 'annotator'),
     canManage: reaches(job.my_role, 'manager'),
     openInfo: infoJob === job.id,
     openDownload: downloadMenu === job.id,
@@ -999,7 +1003,7 @@ export function JobsPage() {
                          group?: Group, prefix = '') => {
     const canManage = group?.can_manage ?? false
     // Like Run…, settings go to each dataset in turn, and the ones not yours are named as refused.
-    const canSettle = rows.length > 0 && managesAny(rows.map((j) => j.id))
+    const canSettle = rows.length > 0 && canWorkAny(rows.map((j) => j.id))
     const zone = group ? dropZone({ groupId: group.id, name: group.name }) : null
     const ground = zone?.lit ? DROP_LIT : 'bg-raised'
     return (
@@ -1077,7 +1081,7 @@ export function JobsPage() {
               Select all
             </Button>
           )}
-          {rows.length > 0 && managesAny(rows.map((j) => j.id)) && (
+          {rows.length > 0 && canWorkAny(rows.map((j) => j.id)) && (
             // The same actions a dataset offers, aimed at every dataset in this group.
             // It fills the same selection the checkboxes do, so there is one code path.
             <span className="relative">
@@ -1355,14 +1359,14 @@ export function JobsPage() {
     <div className="absolute inset-x-0 top-0 z-20 flex min-h-full flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-2"
          data-testid="bulk-bar">
       <span className="font-mono text-xs tabular-nums">{selected.size} selected</span>
-      {managesAny(selected) && RUNS.map((r) => (
+      {canWorkAny(selected) && RUNS.map((r) => (
         <Button key={r.label} size="xs"
                 onClick={() => void askBulk(
                   r.key, [...selected], `${selected.size} selected datasets`, r.phase)}>
           {r.label}
         </Button>
       ))}
-      <span className="relative">
+      {managesAny(selected) && <span className="relative">
         <Button size="xs" {...menuTrigger(movePicker)}
                 onClick={(e) => { e.stopPropagation(); setMovePicker((v) => !v) }}>
           Move to workspace…
@@ -1393,7 +1397,7 @@ export function JobsPage() {
             </button>
           </div>
         )}
-      </span>
+      </span>}
       <Button variant="ghost" size="xs" onClick={() => {
         setSelected(new Set())
         requestAnimationFrame(() => searchRef.current?.focus())

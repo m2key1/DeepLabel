@@ -303,51 +303,89 @@ def _scans(conn, job_id: str, page_id: int | None = None) -> list[str]:
 
 
 def removable(conn, job_id: str, page_id: int | None = None) -> list[dict]:
-    """The models with readings of this dataset's scans - or of one page's: how many, and
-    how many other datasets holding those scans would lose them along with this one."""
+    """The models with readings on this dataset - or on one page of it. Removal is scoped
+    strictly to this dataset, so other datasets holding the same scans are never touched
+    or counted."""
     hashes = _scans(conn, job_id, page_id)
     if not hashes:
         return []
     hashes_json = json.dumps(hashes)
+    one_page = '' if page_id is None else ' AND p.id = ?'
+    page_args = () if page_id is None else (page_id,)
     return [dict(row) for row in conn.execute(
-        'SELECT r.llm_model_id id, MAX(r.label) label, COUNT(*) readings, '
-        '(SELECT COUNT(DISTINCT p.job_id) FROM pages p JOIN candidates c ON c.page_id = p.id '
-        " WHERE p.content_hash IN (SELECT value FROM json_each(?)) AND p.job_id != ? AND p.deleted = 0 "
-        "   AND c.source = 'llm' AND c.llm_model_id = r.llm_model_id) other_datasets "
+        'SELECT r.llm_model_id id, MAX(r.label) label, COUNT(*) readings, 0 other_datasets '
         'FROM llm_reads r WHERE r.content_hash IN (SELECT value FROM json_each(?)) '
+        'AND (EXISTS (SELECT 1 FROM llm_read_jobs a WHERE a.read_id = r.id AND a.job_id = ?) '
+        '     OR r.job_id = ? '
+        '     OR EXISTS (SELECT 1 FROM pages p JOIN candidates c ON c.page_id = p.id '
+        f'               WHERE p.job_id = ? AND p.deleted = 0{one_page} '
+        "                 AND p.content_hash = r.content_hash AND c.source = 'llm' "
+        f'                 AND c.llm_model_id = r.llm_model_id AND NOT ({ON_A_CHECKED_LINE}))) '
         'GROUP BY r.llm_model_id ORDER BY r.llm_model_id',
-        (hashes_json, job_id, hashes_json))]
+        (hashes_json, job_id, job_id, job_id, *page_args))]
 
 
 def remove(conn, job_id: str, model_id: int | None = None, page_id: int | None = None) -> dict:
-    """Delete the readings of this dataset's scans, or one page's - every model's, or one's - wherever
-    they landed: the stored answers, so asking again calls the provider again, and the
-    candidates on every page holding those scans. A reading still out is dropped with
-    them and its answer discarded when it lands. Each page is then settled again, so a
-    fill-in the agreement no longer carries goes back to the OCR text."""
+    """Delete this dataset's (or one page's) LLM readings - every model's, or one's - without
+    touching any other dataset holding the same scan. Candidates on this dataset's pages are
+    removed (sparing checked lines), this dataset's link to each shared reading is withdrawn,
+    and a cached `llm_reads` row is deleted only once no other dataset still references it.
+    Each affected page in this dataset is then settled again."""
     hashes = _scans(conn, job_id, page_id)
     if not hashes:
         return {'readings': 0}
     hashes_json = json.dumps(hashes)
     only_model = '' if model_id is None else ' AND llm_model_id = ?'
     model_args = () if model_id is None else (model_id,)
+    one_page = '' if page_id is None else ' AND p.id = ?'
+    page_args = () if page_id is None else (page_id,)
     reads = conn.execute(
-        f'SELECT id FROM llm_reads WHERE content_hash IN (SELECT value FROM json_each(?)){only_model}',
-        (hashes_json, *model_args)).fetchall()
-    for read in reads:
-        conn.execute('DELETE FROM llm_read_jobs WHERE read_id = ?', (read['id'],))
-        conn.execute('DELETE FROM llm_reads WHERE id = ?', (read['id'],))
-    pages = [row['id'] for row in conn.execute(
-        'SELECT id FROM pages WHERE content_hash IN (SELECT value FROM json_each(?)) AND deleted = 0',
-        (hashes_json,))]
+        'SELECT r.id, r.content_hash, r.llm_model_id, r.job_id FROM llm_reads r '
+        f'WHERE r.content_hash IN (SELECT value FROM json_each(?)){only_model} '
+        'AND (EXISTS (SELECT 1 FROM llm_read_jobs a WHERE a.read_id = r.id AND a.job_id = ?) '
+        '     OR r.job_id = ? '
+        '     OR EXISTS (SELECT 1 FROM pages p JOIN candidates c ON c.page_id = p.id '
+        f'               WHERE p.job_id = ? AND p.deleted = 0{one_page} '
+        "                 AND p.content_hash = r.content_hash AND c.source = 'llm' "
+        '                 AND c.llm_model_id = r.llm_model_id))',
+        (hashes_json, *model_args, job_id, job_id, job_id, *page_args)).fetchall()
+    if page_id is not None:
+        pages = [row['id'] for row in conn.execute(
+            'SELECT id FROM pages WHERE id = ? AND job_id = ? AND deleted = 0', (page_id, job_id))]
+    else:
+        pages = [row['id'] for row in conn.execute(
+            'SELECT id FROM pages WHERE job_id = ? AND deleted = 0 AND content_hash IN (SELECT value FROM json_each(?))',
+            (job_id, hashes_json))]
     if pages:
         conn.execute(
             "DELETE FROM candidates WHERE source = 'llm' "
             f'AND page_id IN (SELECT value FROM json_each(?)){only_model} AND NOT ({ON_A_CHECKED_LINE})',
             (json.dumps(pages), *model_args))
+    for read in reads:
+        # When removing only one page, keep this dataset's link if another live page in
+        # the same dataset still holds the same scan.
+        still_here = page_id is not None and conn.execute(
+            'SELECT 1 FROM pages WHERE job_id = ? AND id != ? AND deleted = 0 AND content_hash = ? LIMIT 1',
+            (job_id, page_id, read['content_hash'])).fetchone() is not None
+        if still_here:
+            continue
+        conn.execute('DELETE FROM llm_read_jobs WHERE read_id = ? AND job_id = ?', (read['id'], job_id))
+        other_link = conn.execute(
+            'SELECT job_id FROM llm_read_jobs WHERE read_id = ? LIMIT 1', (read['id'],)).fetchone()
+        other_candidate = None if other_link is not None else conn.execute(
+            'SELECT p.job_id FROM pages p JOIN candidates c ON c.page_id = p.id '
+            "WHERE p.job_id != ? AND p.deleted = 0 AND p.content_hash = ? AND c.source = 'llm' "
+            f'AND c.llm_model_id = ? AND NOT ({ON_A_CHECKED_LINE}) LIMIT 1',
+            (job_id, read['content_hash'], read['llm_model_id'])).fetchone()
+        keeper = other_link or other_candidate
+        if keeper is not None:
+            if read['job_id'] == job_id:
+                conn.execute('UPDATE llm_reads SET job_id = ? WHERE id = ?', (keeper['job_id'], read['id']))
+        else:
+            conn.execute('DELETE FROM llm_reads WHERE id = ?', (read['id'],))
     conn.commit()
-    for page_id in pages:
-        consensus.settle_page(conn, page_id)
+    for pid in pages:
+        consensus.settle_page(conn, pid)
     return {'readings': len(reads)}
 
 

@@ -601,7 +601,7 @@ def create_job_from_iiif(body: IiifJob, conn=Depends(get_db), user: str = Depend
 @router.post('/api/jobs/{job_id}/iiif/retry')
 def retry_iiif_downloads(job_id: str, conn=Depends(get_db), user: dict = Depends(current_user)):
     """Download again the IIIF pages whose image could not be fetched."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     _require_appendable(conn, job_id)
     retried = conn.execute(
         "UPDATE pages SET status = 'pending', error = NULL "
@@ -628,7 +628,7 @@ def _queue_unless_held(conn, job_id: str) -> None:
 @router.post('/api/jobs/{job_id}/start')
 def start_held(job_id: str, conn=Depends(get_db), user: dict = Depends(current_user)):
     """Queue a dataset that waited while its upload arrived in batches."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     job = store.get_job(conn, job_id)
     if job is None:
         raise HTTPException(404)
@@ -1177,8 +1177,9 @@ def layout_shape_changes(job_id: str, shape: str, conn=Depends(get_db), user: di
     return layout_shapes.changes(conn, [job_id], shape)
 
 
-# Every setting a dataset takes is its Managers', except marking the whole dataset checked.
-FIELD_ROLE = {'checked': 'reviewer'}
+# Moving or filing a dataset takes a Manager; marking it checked takes a Reviewer;
+# every other setting belongs to anyone who works on it (Annotator and up).
+FIELD_ROLE = {'checked': 'reviewer', 'group_id': 'manager', 'folder_id': 'manager'}
 
 
 def _require_folder_of_its_workspace(conn, job_id: str, folder_id: int, user: dict) -> None:
@@ -1196,7 +1197,7 @@ def apply_patch(conn, job_id: str, job, body: JobPatch, fields: set, user: dict)
     shown to reach each field asked for."""
     role = role_on_job(conn, job_id, user)
     for field in fields:
-        least = FIELD_ROLE.get(field, 'manager')
+        least = FIELD_ROLE.get(field, 'annotator')
         if not role_reaches(role, least):
             raise HTTPException(403, f'not permitted: this takes a {ROLE_NAMES[least]}')
     if 'checked' in fields and body.checked is not None:
@@ -1389,14 +1390,20 @@ def _data_use_payload(conn, job_id: str) -> dict:
 @router.get('/api/jobs/{job_id}/data-use')
 def get_data_use(job_id: str, conn=Depends(get_db), user: dict = Depends(current_user)):
     """What the dataset may be used for, and the models already made from it."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     return _data_use_payload(conn, job_id)
 
 
 @router.put('/api/jobs/{job_id}/data-use')
 def put_data_use(job_id: str, body: dict[str, bool], conn=Depends(get_db), user: dict = Depends(current_user)):
-    """Switch uses on or off. Models already trained on the dataset stay as they are."""
-    require_job_manager(conn, job_id, user)
+    """Switch uses on or off. Only the dataset's owner or an admin may change data use.
+    Models already trained on the dataset stay as they are."""
+    require_job_role(conn, job_id, user, 'annotator')
+    job = store.get_job(conn, job_id)
+    if job is None:
+        raise HTTPException(404)
+    if job['owner'] != user['username'] and user['role'] != 'admin':
+        raise HTTPException(403, f'only the owner of "{job["name"]}" or an admin can change data use')
     uses = _valid_data_use(body)
     before = store.job_row_to_dict(conn.execute('SELECT * FROM jobs WHERE id = ?', (job_id,)).fetchone())['data_use']
     changed = {use: on for use, on in uses.items() if before[use] != on}
@@ -1427,7 +1434,7 @@ class TestPages(BaseModel):
 @router.post('/api/jobs/{job_id}/test-pages')
 def mark_test_pages(job_id: str, body: TestPages, conn=Depends(get_db), user: dict = Depends(current_user)):
     """Mark pages as test data, which no training uses, or unmark them."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     if body.page_ids is None:
         conn.execute('UPDATE pages SET is_test = ? WHERE job_id = ?', (int(body.test), job_id))
         conn.execute('UPDATE jobs SET new_pages_test = ? WHERE id = ?', (int(body.test), job_id))
@@ -1451,7 +1458,7 @@ def test_page_counts(conn, job_id: str) -> dict:
 @router.post('/api/jobs/{job_id}/cancel')
 def cancel(job_id: str, conn=Depends(get_db), user: dict = Depends(current_user)):
     """Stop a queued or running dataset job."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     job = store.get_job(conn, job_id)
     if job is None:
         raise HTTPException(404)

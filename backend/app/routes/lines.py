@@ -8,7 +8,7 @@ from PIL import Image
 from pydantic import BaseModel, field_validator
 
 from app import caches, candidates, config, geometry, keying, linecrop, serializers, store, training
-from app.deps import (IMMUTABLE_CACHE, current_user, get_db, get_user, job_of, require_job_manager,
+from app.deps import (IMMUTABLE_CACHE, current_user, get_db, get_user, job_of, require_job_role,
                       require_line_access, require_page_access, require_role_on, require_unchanged, role_on_job,
                       role_reaches)
 
@@ -252,11 +252,9 @@ def reocr_line(line_id: int, conn=Depends(get_db), _user: str = Depends(get_user
         'JOIN pages p ON e.page_id = p.id WHERE l.id = ? AND l.deleted = 0', (line_id,)).fetchone()
     if row is None:
         raise HTTPException(404)
-    # The batch worker only re-queues datasets that OCR at all, so an imported one has
-    # to be given the phase here - otherwise the line spins for good. That switches
-    # reading on for the whole dataset, a Manager's setting.
-    if not conn.execute('SELECT run_ocr FROM jobs WHERE id = ?', (row['job_id'],)).fetchone()['run_ocr']:
-        require_job_manager(conn, row['job_id'], auth)
+    # Single-line re-OCR is Annotator and up (an unchecked line or a single checked line
+    # follows the same rule as editing it: an uncorrected checked line loses its check).
+    require_job_role(conn, row['job_id'], auth, 'annotator')
     if row['checked'] and row['corrected_text'] is None:
         conn.execute('UPDATE lines SET needs_ocr = 1, checked = 0, check_source = NULL WHERE id = ?', (line_id,))
         store.log_line(conn, line_id, _user, 'update')

@@ -52,7 +52,7 @@ test.describe('Scenario: role-based access', () => {
     expect(res.status).toBe(403)
   })
 
-  test("an Annotator can annotate and create, but not manage someone else's dataset", async ({ page }) => {
+  test("an Annotator can annotate, export and open settings, but not move or delete someone else's dataset", async ({ page }) => {
     const name = uniqueName('Annotator work')
     const jobId = await seedCompletedJob(name, 1, LANDSCAPE)
     const [pageId] = await jobPageIds(jobId)
@@ -63,8 +63,13 @@ test.describe('Scenario: role-based access', () => {
     await page.goto('/')
     // Annotators create their own datasets - the entry point is visible for them.
     await expect(page.getByRole('link', { name: 'New job' })).toBeVisible()
-    // A shared dataset they do not own still offers no management menu.
-    await expect(page.getByTestId('job-card').filter({ hasText: name }).getByTestId('job-menu')).toHaveCount(0)
+    // On a shared dataset they can open Settings and Download, but not Move or Delete.
+    const card = page.getByTestId('job-card').filter({ hasText: name })
+    await expect(card.getByRole('button', { name: 'Download' })).toBeVisible()
+    await card.getByTestId('job-menu').click()
+    await expect(card.getByTestId('settings-open')).toBeVisible()
+    await expect(card.getByRole('button', { name: 'Delete' })).toHaveCount(0)
+    await expect(card.getByRole('button', { name: 'Move to workspace…' })).toHaveCount(0)
 
     // The backend enforces the role itself: deleting someone else's dataset is refused.
     const res = await fetch(`${BACKEND}/api/jobs/${jobId}`, {

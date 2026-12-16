@@ -13,9 +13,9 @@ export const ROLE_LABEL: Record<Role, string> = {
 
 export const ROLE_DESCRIPTION: Record<Role, string> = {
   admin: 'Everything, everywhere, including people and settings',
-  manager: 'A Reviewer who also runs models, changes settings, exports, deletes and adds people',
+  manager: 'A Reviewer who also manages workspaces, members, assignments and deletions',
   reviewer: 'An Annotator who also marks lines and pages checked',
-  annotator: 'Corrects text, lines and regions, and adds pages and datasets',
+  annotator: 'Corrects text, lines and regions, runs models, exports and changes dataset settings',
   viewer: 'Opens pages, text and results, and changes nothing',
 }
 

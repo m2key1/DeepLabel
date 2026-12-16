@@ -254,12 +254,14 @@ class TestWhoMaySeeAndChange:
     def test_a_stranger_is_not_told_the_dataset_exists(self, client):
         assert client.get('/api/llm/references?job_id=j1', headers=BOB).status_code == 404
 
-    def test_someone_a_dataset_is_shared_with_may_look_but_not_change_it(self, client, conn):
+    def test_a_viewer_may_look_but_not_change_it_while_an_annotator_may(self, client, conn):
         conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j1', 'bob')")
         conn.commit()
+        viewer = {**BOB, 'X-Auth-Role': 'viewer'}
 
-        assert client.get('/api/llm/references?job_id=j1', headers=BOB).status_code == 200
-        assert upload(client, BOB, job_id='j1').status_code == 403
+        assert client.get('/api/llm/references?job_id=j1', headers=viewer).status_code == 200
+        assert upload(client, viewer, job_id='j1').status_code == 403
+        assert upload(client, {**BOB, 'X-Auth-Role': 'annotator'}, job_id='j1').status_code == 200
 
     def test_an_admin_may_change_any_datasets(self, client):
         assert upload(client, ADMIN, job_id='j1').status_code == 200

@@ -192,9 +192,7 @@ test.describe('Scenario: one change applied to a group holding a dataset that is
   // README: "a group is refused for the same reasons, in the same words, one dataset at a
   // time. A dataset that is already queued, or that a selection cannot move because it is
   // not yours, is named with its reason and left alone rather than failing the rest."
-  test('group settings name the dataset that refused and still change the rest', async ({ browser }) => {
-    // A Reviewer manages what they made and nothing else they were given, so their own
-    // group can hold a dataset whose settings are not theirs to change.
+  test('group settings apply to shared datasets too for a Reviewer', async ({ browser }) => {
     const username = `grouper-${Date.now()}`
     const session = seedSession('reviewer', username)
     const groupName = uniqueName('Reviewer project')
@@ -207,7 +205,7 @@ test.describe('Scenario: one change applied to a group holding a dataset that is
 
     const ownName = uniqueName('Mine to set')
     const own = await createJob(ownName, 1, undefined, identity(username, 'reviewer'))
-    const theirsName = uniqueName('Only shared with me')
+    const theirsName = uniqueName('Shared with me')
     const theirs = await seedCompletedJob(theirsName, 1)
     await shareJob(theirs, [username])
     await moveJobToGroup(own, group.id)
@@ -223,22 +221,15 @@ test.describe('Scenario: one change applied to a group holding a dataset that is
     await expect(section.getByTestId('job-card')).toHaveCount(2)
     await section.getByTestId('group-settings').click()
     await page.getByTestId('group-pick-decode').selectOption('greedy')
-    // Both datasets are reachable, so both are counted - the refusal comes from the
-    // setting, not from the list.
     const save = page.getByTestId('group-settings-save')
     await expect(save).toHaveText('Apply to 2 datasets')
     await save.click()
 
-    await expect(page.getByTestId('group-settings-changed')).toHaveText('1 dataset changed.')
-    const skipped = page.getByTestId('group-settings-skip')
-    await expect(skipped).toHaveCount(1)
-    // The same words a single dataset's PATCH would have refused with.
-    await expect(skipped).toHaveText(`${theirsName} - not permitted: this takes a Manager`)
-    await expect(skipped).toHaveAttribute('data-job', theirs)
+    await expect(page.getByTestId('group-settings-changed')).toHaveText('2 datasets changed.')
+    await expect(page.getByTestId('group-settings-skip')).toHaveCount(0)
 
-    // Backend oracle: their own dataset changed, the one merely shared with them did not.
     await expect.poll(async () => (await getJob(own)).ocr_decode).toBe('greedy')
-    expect((await getJob(theirs)).ocr_decode).toBe('auto')
+    await expect.poll(async () => (await getJob(theirs)).ocr_decode).toBe('greedy')
     await context.close()
   })
 })

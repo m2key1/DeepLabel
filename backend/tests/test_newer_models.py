@@ -136,9 +136,11 @@ class TestOffer:
         conn.execute("UPDATE jobs SET status = 'running' WHERE id = 'j1'")
         assert offers(api) == {}
 
-    def test_only_the_owner_or_an_admin_is_asked(self, client):
+    def test_a_viewer_is_not_asked_while_annotators_and_admins_are(self, client):
         api, _ = client
-        assert api.get('/api/jobs/j1/newer-models', headers=SHARED).json()['offers'] == []
+        viewer = {**SHARED, 'X-Auth-Role': 'viewer'}
+        assert api.get('/api/jobs/j1/newer-models', headers=viewer).json()['offers'] == []
+        assert 'ocr' in offers(api, SHARED)
         assert 'ocr' in offers(api, ADMIN)
 
 
@@ -202,6 +204,10 @@ class TestSwitchAndRun:
 
         assert 'layout' not in offers(api)
 
-    def test_a_reviewer_it_is_shared_with_cannot(self, client):
-        api, _ = client
-        assert api.post('/api/jobs/j1/newer-models', json={'tasks': ['ocr']}, headers=SHARED).status_code == 403
+    def test_a_viewer_cannot_while_a_reviewer_can_run_ocr_but_not_discard_checked_lines(self, client):
+        api, conn = client
+        viewer = {**SHARED, 'X-Auth-Role': 'viewer'}
+        assert api.post('/api/jobs/j1/newer-models', json={'tasks': ['ocr']}, headers=viewer).status_code == 403
+        conn.execute("UPDATE models SET is_default = (id = 11) WHERE task = 'layout'")
+        assert api.post('/api/jobs/j1/newer-models', json={'tasks': ['layout']}, headers=SHARED).status_code == 403
+        assert api.post('/api/jobs/j1/newer-models', json={'tasks': ['ocr']}, headers=SHARED).status_code == 200

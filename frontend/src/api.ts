@@ -1116,6 +1116,7 @@ export interface StaleLines {
   elements: number
   pages: number
   corrected: number
+  checked?: number
   hand_edited: number
 }
 
@@ -3749,6 +3750,8 @@ export interface RunRecord {
   reverted_by: string | null
   /** Ended, not reverted, and it changed something. */
   revertable: boolean
+  /** Whether this caller may revert this run. */
+  can_revert?: boolean
 }
 
 export interface RunHistory {
@@ -4101,8 +4104,8 @@ export type PagePhase = 'layout' | 'lines' | 'ocr'
 
 /** What running each phase on a page would replace, so the menu can say it beforehand. */
 export interface PageRunCosts {
-  layout: { elements: number; lines: number; corrections: number }
-  lines: { lines: number; corrections: number }
+  layout: { elements: number; lines: number; corrections: number; checked?: number }
+  lines: { lines: number; corrections: number; checked?: number }
   ocr: { unchecked: number; checked: number }
 }
 

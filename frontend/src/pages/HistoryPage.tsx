@@ -108,7 +108,7 @@ export function HistoryPage() {
                           className="text-accent-ink hover:underline">Review its lines</button>
                 </span>
               )}
-              {canManage && run.revertable && (
+              {(run.can_revert ?? (canManage && run.revertable)) && (
                 <Button size="sm" data-testid="run-revert-open" disabled={busy}
                         title={busy ? 'Wait until the dataset is through what it is doing' : undefined}
                         onClick={() => setReverting(run)}>

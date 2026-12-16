@@ -94,12 +94,13 @@ class TestTheSwitches:
         assert [tuple(r) for r in conn.execute('SELECT username, action, detail FROM job_log')] == [
             ('alice', 'data_use', '{"training": false}')]
 
-    def test_a_reviewer_it_is_shared_with_cannot_change_or_read_them(self, client):
+    def test_a_reviewer_it_is_shared_with_can_read_but_not_change_them(self, client):
         assert client.put('/api/jobs/j1/data-use', headers=BOB_REVIEWING, json={'training': True}).status_code == 403
-        assert client.get('/api/jobs/j1/data-use', headers=BOB_REVIEWING).status_code == 403
+        assert client.get('/api/jobs/j1/data-use', headers=BOB_REVIEWING).status_code == 200
 
-    def test_a_manager_it_is_shared_with_reads_and_changes_them(self, client):
-        response = client.put('/api/jobs/j1/data-use', headers=BOB, json={'external_llm': False})
+    def test_a_non_owner_manager_cannot_change_them_while_an_admin_can(self, client):
+        assert client.put('/api/jobs/j1/data-use', headers=BOB, json={'external_llm': False}).status_code == 403
+        response = client.put('/api/jobs/j1/data-use', headers=ROOT, json={'external_llm': False})
         assert response.status_code == 200, response.text
         assert response.json()['data_use'] == {**ALL_ON, 'external_llm': False}
 

@@ -156,23 +156,29 @@ def test_an_admin_may_rerun_a_selection(client, conn):
     assert status_of(conn, 'j3') == 'running', 'a dataset outside the selection is untouched'
 
 
-def test_a_dataset_shared_with_a_reviewer_is_still_its_managers_to_re_run(client, conn):
-    """One dataset she was only given refuses the whole selection, so none of it is half
-    re-run."""
-    conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j9', 'alice')")
+def test_a_dataset_shared_with_a_reviewer_cannot_discard_checked_lines_in_bulk(client, conn):
+    """Discarding checked lines on a shared dataset still requires a Manager and refuses
+    the whole selection, so none of it is half re-run."""
+    conn.executescript("""
+        INSERT INTO job_assignees (job_id, username) VALUES ('j9', 'alice');
+        INSERT INTO pages (id, job_id, idx, filename, source_file, status, deleted) VALUES (9, 'j9', 0, 'z.png', 'z.png', 'done', 0);
+        INSERT INTO elements (id, page_id, order_idx, class_name, bbox, kind, deleted) VALUES (9, 9, 0, 'text', '[]', 'content', 0);
+        INSERT INTO lines (id, element_id, order_idx, polygon, text, checked, deleted) VALUES (9, 9, 0, '[]', 'checked', 1, 0);
+    """)
     conn.commit()
 
-    refused = client.post('/api/bulk/rerun', json={'job_ids': ['j1', 'j9'], 'from_phase': 'ocr'},
+    refused = client.post('/api/bulk/rerun',
+                          json={'job_ids': ['j1', 'j9'], 'from_phase': 'ocr', 'keep_checked': False},
                           headers=ALICE)
 
     assert refused.status_code == 403
-    assert refused.json()['detail'] == 'only a Manager may re-run Not hers'
+    assert refused.json()['detail'] == 'only a Manager may discard checked lines on Not hers'
     assert status_of(conn, 'j1') == 'done'
     assert status_of(conn, 'j9') == 'done'
     assert [r['id'] for r in conn.execute(
-        'SELECT id FROM lines WHERE text IS NOT NULL ORDER BY id')] == [1, 2, 3, 4]
+        'SELECT id FROM lines WHERE text IS NOT NULL ORDER BY id')] == [1, 2, 3, 4, 9]
 
-    allowed = client.post('/api/bulk/rerun', json={'job_ids': ['j9'], 'from_phase': 'ocr'},
+    allowed = client.post('/api/bulk/rerun', json={'job_ids': ['j9'], 'from_phase': 'ocr', 'keep_checked': False},
                           headers={**ALICE, 'X-Auth-User': 'carol'})
 
     assert allowed.status_code == 200
@@ -328,7 +334,7 @@ def test_the_redetect_preview_does_not_count_a_dataset_with_nothing_to_redetect(
     assert preview['blocked'] == [
         {'id': 'j2', 'name': 'Volume II', 'reason': 'no elements need line re-detection'}]
     assert run['skipped'] == preview['blocked']
-    assert preview['totals'] == {'elements': 1, 'pages': 1, 'corrected': 0, 'hand_edited': 0}
+    assert preview['totals'] == {'elements': 1, 'pages': 1, 'corrected': 0, 'checked': 1, 'hand_edited': 0}
 
 
 def test_the_preview_changes_nothing(client, conn):
@@ -377,18 +383,23 @@ def test_a_layout_preview_names_what_the_re_run_would_refuse_without_force(clien
     assert status_of(conn, 'j2') == 'done'
 
 
-def test_a_rerun_preview_marks_a_dataset_the_caller_does_not_own_as_blocked(client, conn):
-    """The re-run refuses a selection holding somebody else's dataset, so its preview
-    names that dataset rather than counting it as runnable."""
-    conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j9', 'alice')")
+def test_a_rerun_preview_marks_a_dataset_discarding_checked_lines_as_blocked(client, conn):
+    """A re-run that discards checked lines on somebody else's dataset requires a Manager,
+    so its preview names that dataset rather than counting it as runnable."""
+    conn.executescript("""
+        INSERT INTO job_assignees (job_id, username) VALUES ('j9', 'alice');
+        INSERT INTO pages (id, job_id, idx, filename, source_file, status, deleted) VALUES (9, 'j9', 0, 'z.png', 'z.png', 'done', 0);
+        INSERT INTO elements (id, page_id, order_idx, class_name, bbox, kind, deleted) VALUES (9, 9, 0, 'text', '[]', 'content', 0);
+        INSERT INTO lines (id, element_id, order_idx, polygon, text, checked, deleted) VALUES (9, 9, 0, '[]', 'checked', 1, 0);
+    """)
     conn.commit()
 
     preview = client.post('/api/bulk/preview', json={'job_ids': ['j1', 'j9'], 'action': 'rerun',
-                                                     'from_phase': 'ocr'}, headers=ALICE).json()
+                                                     'from_phase': 'lines'}, headers=ALICE).json()
 
     assert preview['datasets'] == 1
     assert preview['blocked'] == [
-        {'id': 'j9', 'name': 'Not hers', 'reason': 'only a Manager may re-run Not hers'}]
+        {'id': 'j9', 'name': 'Not hers', 'reason': 'only a Manager may discard checked lines on Not hers'}]
 
 
 def test_a_rerun_preview_needs_the_phase_it_previews(client):
@@ -406,21 +417,24 @@ def test_an_empty_selection_is_refused(client):
 
 
 def test_the_role_is_what_decides_on_a_dataset_shared_with_you(client, conn):
-    """On a dataset he was given, a Reviewer may not re-read and a Manager may - the same
-    person, the same dataset, only the role differs."""
+    """On a dataset he was given, a Viewer may not re-read and a Reviewer/Annotator may;
+    discarding checked lines still requires a Manager."""
     conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j1', 'bob')")
     conn.commit()
 
-    refused = client.post('/api/bulk/reocr', json={'job_ids': ['j1'], 'scope': 'unchecked'},
-                          headers=BOB)
-
-    assert refused.status_code == 403, 'a permission refusal, as one dataset would answer it'
-    assert refused.json()['detail'] == 'only a Manager may re-run Volume I'
+    refused_viewer = client.post('/api/bulk/reocr', json={'job_ids': ['j1'], 'scope': 'unchecked'},
+                                 headers={**BOB, 'X-Auth-Role': 'viewer'})
+    assert refused_viewer.status_code == 403
     assert status_of(conn, 'j1') == 'done'
 
-    allowed = client.post('/api/bulk/reocr', json={'job_ids': ['j1'], 'scope': 'unchecked'},
-                          headers=BOB_MANAGER)
+    refused_checked = client.post('/api/bulk/rerun',
+                                  json={'job_ids': ['j1'], 'from_phase': 'ocr', 'keep_checked': False},
+                                  headers=BOB)
+    assert refused_checked.status_code == 403
+    assert refused_checked.json()['detail'] == 'only a Manager may discard checked lines on Volume I'
 
+    allowed = client.post('/api/bulk/reocr', json={'job_ids': ['j1'], 'scope': 'unchecked'},
+                          headers=BOB)
     assert allowed.status_code == 200
     assert status_of(conn, 'j1') == 'queued'
 

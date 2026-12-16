@@ -13,6 +13,8 @@ interface RerunDialogProps {
    *  starts on the first such step with only those pages ticked. */
   notRun?: StepsNotRun
   startOnMissing?: boolean
+  /** Whether the caller may discard checked lines on a re-run (Manager and up). */
+  canDiscardChecked?: boolean
   onClose: () => void
   onDone: () => void
   onError: (message: string) => void
@@ -50,7 +52,7 @@ export const MISSED_STEPS: MissedStep[] = ['layout', 'lines', 'ocr']
 export const STEP_NAME: Record<MissedStep, string> = { layout: 'layout', lines: 'line detection', ocr: 'OCR' }
 
 export function RerunDialog({
-  jobId, jobName, layoutOn, notRun, startOnMissing = false, onClose, onDone, onError,
+  jobId, jobName, layoutOn, notRun, startOnMissing = false, canDiscardChecked = true, onClose, onDone, onError,
 }: RerunDialogProps) {
   const first = FIRST_PHASE[layoutOn ? 'on' : 'off']
   const firstMissed = MISSED_STEPS.find((step) => (notRun?.[step] ?? 0) > 0)
@@ -73,10 +75,12 @@ export function RerunDialog({
   const chosen = from === 'ocr' ? keepChecked : keepText
   const pick = from === 'ocr' ? setKeepChecked : setKeepText
   const destructive = choices !== null && !chosen
-  // Dropping the boxes of pages somebody marked complete is the one re-run the backend
-  // refuses without `force`, and `force` is a discard - so it is sent only then.
   const dropsBoxes = from === 'layout' || from === 'start'
   const pastSignOff = dropsBoxes && (loss?.layout_checked ?? 0) > 0
+  const discardsChecked = (loss?.checked ?? 0) > 0 && (
+    from === 'layout' || from === 'start' || from === 'lines' || (from === 'ocr' && !keepChecked)
+  )
+  const blockedByChecked = !canDiscardChecked && discardsChecked
 
   const run = () => {
     onClose()
@@ -132,24 +136,28 @@ export function RerunDialog({
               themselves stay in the history either way.
             </p>
           )}
-          {choices.map((c) => (
-            <label key={String(c.value)} className="flex cursor-pointer items-start gap-2">
-              <input
-                type="radio"
-                data-testid="rerun-choice"
-                data-keep={String(c.value)}
-                checked={chosen === c.value}
-                onChange={() => pick(c.value)}
-                className="mt-1 cursor-pointer accent-accent"
-              />
-              <span className="min-w-0">
-                <span className="font-medium">{c.label}</span>
-                <span className={`block text-xs ${c.warn ? 'text-warn' : 'text-ink-muted'}`}>
-                  {c.cost(loss)}
+          {choices.map((c) => {
+            const optionBlocked = !canDiscardChecked && from === 'ocr' && !c.value && (loss.checked ?? 0) > 0
+            return (
+              <label key={String(c.value)} className={`flex items-start gap-2 ${optionBlocked ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}>
+                <input
+                  type="radio"
+                  data-testid="rerun-choice"
+                  data-keep={String(c.value)}
+                  checked={chosen === c.value}
+                  disabled={optionBlocked}
+                  onChange={() => pick(c.value)}
+                  className="mt-1 cursor-pointer accent-accent disabled:cursor-not-allowed"
+                />
+                <span className="min-w-0">
+                  <span className="font-medium">{c.label}</span>
+                  <span className={`block text-xs ${c.warn ? 'text-warn' : 'text-ink-muted'}`}>
+                    {optionBlocked ? 'Only a Manager may clear checked lines' : c.cost(loss)}
+                  </span>
                 </span>
-              </span>
-            </label>
-          ))}
+              </label>
+            )
+          })}
         </div>
       )}
       {dropsBoxes && loss !== null && (loss.layout_checked > 0 || loss.elements_edited > 0) && (
@@ -159,11 +167,16 @@ export function RerunDialog({
           and the pages stop being export-eligible.
         </p>
       )}
+      {blockedByChecked && loss !== null && (
+        <p data-testid="rerun-checked-blocked" className="mb-3 text-sm text-warn">
+          This would replace {plural(loss.checked, 'checked line')}. Only a Manager may discard checked lines.
+        </p>
+      )}
       <div className="flex justify-end gap-2">
         <button onClick={onClose} className={modalBtn}>
           Cancel
         </button>
-        <button onClick={run} data-testid="rerun-confirm" disabled={loss === null}
+        <button onClick={run} data-testid="rerun-confirm" disabled={loss === null || blockedByChecked}
                 className={destructive || pastSignOff ? modalDangerBtn : modalPrimaryBtn}>
           Re-run
         </button>

@@ -9,10 +9,11 @@ const ROLE = { train: 'trained', valid: 'validated', test: 'scored' }
 
 /** The owner's switches for what a dataset that exists may be used for, with the models
  *  already made from it and the admins who opened it while it restricted its use. */
-export function DataUseEditor({ jobId, value, onChange }: {
+export function DataUseEditor({ jobId, value, onChange, disabled = false }: {
   jobId: string
   value: DataUse
   onChange: (next: DataUse) => void
+  disabled?: boolean
 }) {
   const [detail, setDetail] = useState<DataUseDetail | null>(null)
   useEffect(() => {
@@ -37,7 +38,7 @@ export function DataUseEditor({ jobId, value, onChange }: {
 
   return (
     <>
-      <DataUseSwitches value={value} onChange={onChange} notes={{ training: trainingNote }} />
+      <DataUseSwitches value={value} onChange={onChange} notes={{ training: trainingNote }} disabled={disabled} />
     </>
   )
 }

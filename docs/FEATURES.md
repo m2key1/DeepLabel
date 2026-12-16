@@ -181,7 +181,7 @@ A dataset opens on a table of its pages with a preview of the selected scan besi
   them and says which steps a run takes on each type's pages (find layout, find lines, read
   text); Cover and Blank start with reading off. Reading reads the lines found, so a type
   without line detection does not read either.
-- A dataset's Managers and its creator give a selection of pages a type with **Set type** in
+- Anyone who works on a dataset (Annotator and up) gives a selection of pages a type with **Set type** in
   the page table. A type that switches a step off passes its pages by from the next run on, as
   the dataset's own switch would, and the dataset does not count them as pages that step missed.
   A re-run of that step leaves them as they are, and running it on one such page alone is
@@ -245,7 +245,7 @@ A dataset opens on a table of its pages with a preview of the selected scan besi
 - A page is test data or not. No training uses a test page, nor any page with the same scan;
   a run leaves those out and says how many ("12 pages left out: same scan as test pages in
   Zollbuecher").
-- A dataset's Managers and its creator mark pages as test data: one page with its **Test**
+- Anyone who works on a dataset (Annotator and up) marks pages as test data: one page with its **Test**
   cell in the page table or **Test page** in the page viewer, a selection with **Mark as test
   pages**, or the whole dataset with **Test data** in the dataset's title.
 - **Test data** shows how much of the dataset is test data. Choosing the whole dataset there
@@ -256,8 +256,8 @@ A dataset opens on a table of its pages with a preview of the selected scan besi
 
 ## Data use
 
-What a dataset may be used for is its Managers' call. Four switches, all on unless a Manager
-turns one off, apply to everyone, its creator and admins included:
+What a dataset may be used for is its owner's (or an admin's) call. Four switches, all on unless
+switched off, apply to everyone, its creator and admins included:
 
 - **Training:** the dataset may train or validate a model. Switched off, the training form
   does not offer it ("2 datasets you can open are not offered") and a run that was already
@@ -266,7 +266,7 @@ turns one off, apply to everyone, its creator and admins included:
 - **External LLM providers:** its pages may go to LLM connections an admin has not marked
   **Self-hosted** (Settings, on the connection). Switched off, only self-hosted models can
   read it, and a reading queued earlier is not sent.
-- **Export by others:** Managers other than its creator, admins included, may export it. Its
+- **Export by others:** people other than its creator, admins included, may export it. Its
   creator always can. Viewing and editing, reading it in Transcript included, are not affected.
 
 The switches are set on the wizard's Review step and changed later on the same step of the
@@ -316,7 +316,8 @@ source and pages. Changes apply to the next run; nothing already recognised is t
   started it (a re-run, a page run, a re-read), who did, the steps it went through and how
   many lines and boxes it changed. **Its pages** opens the page table on the pages it
   changed that nobody has touched since, and **Review its lines** walks those lines in
-  Review. A Manager can **Revert** a run: every line and box it wrote goes back to how it
+  Review. An Annotator can **Revert** a run they started themselves when it does not change
+  checked lines, and a Manager can revert any run: every line and box it wrote goes back to how it
   stood before it, and what it made is taken off the pages. Lines you edited since keep your
   edits, a line you checked keeps the reading you checked, and a box still holding a line you
   kept stays. A page the revert leaves empty goes back to be processed again on the next
@@ -324,8 +325,8 @@ source and pages. Changes apply to the next run; nothing already recognised is t
   before anything changes, and refuses when a colleague has edited what the run changed
   since, or when a later run changed the same lines and has not been reverted itself.
 - A step that was off when some pages went through - layout skipped, or lines or OCR switched
-  off at the time - is remembered per page. Once it is switched on, the dataset's Managers
-  see a banner naming the step and how many pages it has not run on; **Run on those pages…**
+  off at the time - is remembered per page. Once it is switched on, anyone who works on the dataset
+  sees a banner naming the step and how many pages it has not run on; **Run on those pages…**
   opens the Re-run dialog with only those pages ticked, so the pages it did run on keep what
   they have. A page layout passed by reads **Uploaded**, not Layout found, and is not counted
   in the Layout step.
@@ -850,11 +851,17 @@ in Authentik, which nobody has to see or visit.
 - Each account has one role, as in Label Studio, and each role may do everything the one
   below it may:
   - **Viewer:** opens pages, text and results, and changes nothing.
-  - **Annotator:** also corrects text, lines and regions, adds pages to the datasets it can
-    open and creates datasets. What an Annotator draws waits for a Reviewer to check it.
+  - **Annotator:** also corrects text, lines and regions, adds pages and creates datasets, runs
+    and re-runs models (without discarding checked lines), cancels runs, reads with LLMs and
+    ground truth, manages reference documents, changes dataset settings, page types, layout
+    classes and test pages, exports, evaluates, trains (with a training grant) and reverts runs
+    they started themselves when no checked lines change. What an Annotator draws waits for a
+    Reviewer to check it.
   - **Reviewer:** also marks lines, boxes, tiles and pages checked.
-  - **Manager:** also runs models again, reads with LLMs, changes a dataset's settings and
-    data use, marks test pages, exports, trains, deletes and adds people.
+  - **Manager:** also invites and manages workspace and dataset members, deletes and restores
+    pages, deletes datasets, discards checked lines on a re-run, creates and deletes workspaces
+    and folders, moves datasets, hands out pages and double-keying, transfers ownership, and
+    reverts others' or check-changing runs.
   - **Admin:** everything, everywhere, including people and settings.
   Whoever created a dataset manages it, whatever their role. On a single dataset an Annotator
   can be made a Reviewer, or a Reviewer an Annotator.

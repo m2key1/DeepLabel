@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from app import (candidates, characters, config, ingest, keying, layout_classes, newer_models, page_types, registry,
                  store)
 from app.caches import counted_page
-from app.deps import (current_user, get_db, get_user, require_job_access, require_job_manager, require_page_access,
+from app.deps import (current_user, get_db, get_user, require_job_access, require_job_role, require_page_access,
                       role_on_job, role_reaches)
 
 router = APIRouter(tags=['pipeline'])
@@ -26,12 +26,16 @@ def _stale_lines(conn, job_id: str) -> dict:
         f"SELECT COUNT(*) c FROM lines l WHERE l.deleted = 0 AND l.corrected_text IS NOT NULL "
         f"AND trim(l.corrected_text) != '' AND l.element_id IN (SELECT e.id {where})", args).fetchone()['c']
     pages = conn.execute(f'SELECT COUNT(DISTINCT e.page_id) c {where}', args).fetchone()['c']
+    checked = conn.execute(
+        f'SELECT COUNT(*) c FROM lines l WHERE l.deleted = 0 AND l.checked = 1 '
+        f'AND l.element_id IN (SELECT e.id {where})', args).fetchone()['c']
     # Lines under stale elements that a human drew or reshaped - re-detection replaces them.
     hand_edited = conn.execute(
         f"SELECT COUNT(DISTINCT r.target_id) c FROM revisions r JOIN lines l ON l.id = r.target_id "
         f"WHERE r.target_type = 'line' AND {store.person_author_sql('r.author')} "
         f"AND l.deleted = 0 AND l.element_id IN (SELECT e.id {where})", args).fetchone()['c']
-    return {'elements': elements, 'pages': pages, 'corrected': corrected, 'hand_edited': hand_edited}
+    return {'elements': elements, 'pages': pages, 'corrected': corrected,
+            'checked': checked, 'hand_edited': hand_edited}
 
 
 @router.get('/api/jobs/{job_id}/redetect')
@@ -61,13 +65,17 @@ def redetect_cost(conn, job: dict) -> dict:
     return stale
 
 
-def redetect_one(conn, job_id: str) -> dict:
+def redetect_one(conn, job_id: str, user: dict | None = None) -> dict:
     """One dataset's line re-detection, short of the commit, so a run over a whole group
     reaches the same code as a run over one dataset rather than a copy of it."""
     job = store.get_job(conn, job_id)
     if job is None:
         raise HTTPException(404)
+    if user is not None:
+        require_runner(conn, job, user)
     stale = redetect_cost(conn, job)
+    if user is not None and stale['checked'] > 0:
+        require_discard_checked(conn, job, user)
     # Clear lines_bbox on the currently-stale elements so this explicit request is
     # honoured even when auto_redetect is off (phase_relines then keys on NULL).
     conn.execute(
@@ -76,7 +84,7 @@ def redetect_one(conn, job_id: str) -> dict:
         f"WHERE p.job_id = ? AND p.deleted = 0 AND {layout_classes.STALE_LINES_SQL})",
         (job_id, *layout_classes.STALE_LINES_ARGS))
     _queue(conn, job_id)
-    store.note_run(conn, job_id, None, 'redetect')
+    store.note_run(conn, job_id, user['username'] if user else None, 'redetect')
     return {'ok': True, **stale}
 
 
@@ -86,8 +94,7 @@ def redetect_lines(job_id: str, body: Redetect | None = None, conn=Depends(get_d
     """Queue the job so the runner's stale pass picks the work up. Every other phase
     selects its own work by status and finds none on a finished job, so nothing else
     is redone."""
-    require_job_manager(conn, job_id, me)
-    user = me['username']
+    require_job_role(conn, job_id, me, 'annotator')
     job = store.get_job(conn, job_id)
     if job is None:
         raise HTTPException(404)
@@ -100,9 +107,19 @@ def redetect_lines(job_id: str, body: Redetect | None = None, conn=Depends(get_d
                             (body.page_id, job_id)).fetchone()
         if page is None:
             raise HTTPException(404, 'page not in job')
+        checked = conn.execute(
+            "SELECT COUNT(*) c FROM lines l JOIN elements e ON l.element_id = e.id "
+            "WHERE e.page_id = ? AND e.kind = 'content' AND e.deleted = 0 AND l.deleted = 0 AND l.checked = 1",
+            (body.page_id,)).fetchone()['c']
+        if checked > 0:
+            require_discard_checked(conn, job, me)
         conn.execute("UPDATE elements SET lines_bbox = NULL "
                      "WHERE page_id = ? AND kind = 'content' AND deleted = 0", (body.page_id,))
-    result = redetect_one(conn, job_id)
+    try:
+        result = redetect_one(conn, job_id, me)
+    except HTTPException:
+        conn.rollback()
+        raise
     conn.commit()
     return result
 
@@ -191,7 +208,7 @@ def reocr_one(conn, job_id: str, scope: str, user: dict) -> dict:
     job = store.get_job(conn, job_id)
     if job is None:
         raise HTTPException(404)
-    require_rerun_manager(conn, job, user)
+    require_runner(conn, job, user)
     if scope not in ('pending', 'unchecked'):
         raise HTTPException(400, 'scope must be pending or unchecked')
     require_reocr_work(conn, job, scope)
@@ -353,10 +370,11 @@ def rerun_job(job_id: str, body: Rerun, conn=Depends(get_db), me: dict = Depends
     require_job_access(conn, job_id, me)
     job = store.get_job(conn, job_id)
     if job is not None:
-        require_rerun_manager(conn, job, me)
+        require_runner(conn, job, me)
     user = me['username']
     result = rerun_one(conn, job_id, body.from_phase, body.force, user,
-                       keep_checked=body.keep_checked, keep_text=body.keep_text, only_missing=body.only_missing)
+                       keep_checked=body.keep_checked, keep_text=body.keep_text,
+                       only_missing=body.only_missing, auth=me)
     conn.commit()
     drop_box_crops(job_id, body.from_phase)
     return result
@@ -369,9 +387,20 @@ def drop_box_crops(job_id: str, from_phase: str) -> None:
         shutil.rmtree(config.job_dir(job_id) / 'crops', ignore_errors=True)
 
 
+def require_runner(conn, job: dict, user: dict) -> None:
+    """Running models on a dataset is Annotator and up; discarding checked lines still takes a Manager."""
+    if not role_reaches(role_on_job(conn, job['id'], user), 'annotator'):
+        raise HTTPException(403, f"only an Annotator or above may run models on {job['name']}")
+
+
+def require_discard_checked(conn, job: dict, user: dict) -> None:
+    """Throwing away checked lines on a re-run takes a Manager."""
+    if not role_reaches(role_on_job(conn, job['id'], user), 'manager'):
+        raise HTTPException(403, f"only a Manager may discard checked lines on {job['name']}")
+
+
 def require_rerun_manager(conn, job: dict, user: dict) -> None:
-    """Running models again on a dataset, discarding checked work included, is its
-    Managers' call; Annotators and Reviewers correct what is there."""
+    """Legacy helper retained for callers that specifically require a Manager."""
     if not role_reaches(role_on_job(conn, job['id'], user), 'manager'):
         raise HTTPException(403, f"only a Manager may re-run {job['name']}")
 
@@ -392,8 +421,13 @@ def switch_on_phase(conn, job: dict, phase: str) -> None:
         store.enable_ocr_phase(conn, job['id'])
 
 
+def rerun_discards_checked(from_phase: str, keep_checked: bool = True) -> bool:
+    return from_phase in ('layout', 'start', 'lines') or (from_phase == 'ocr' and not keep_checked)
+
+
 def rerun_one(conn, job_id: str, from_phase: str, force: bool, user: str,
-              keep_checked: bool = True, keep_text: bool = True, only_missing: bool = False) -> dict:
+              keep_checked: bool = True, keep_text: bool = True, only_missing: bool = False,
+              auth: dict | None = None) -> dict:
     """One dataset's re-run, short of the commit. Shared with the bulk route, so a group
     discards exactly what the same request over each dataset would have discarded."""
     body = Rerun(from_phase=from_phase, force=force, keep_checked=keep_checked, keep_text=keep_text)
@@ -406,6 +440,8 @@ def rerun_one(conn, job_id: str, from_phase: str, force: bool, user: str,
     match = _missing(body.from_phase) if only_missing else f'{match} AND {kept_by_type(body.from_phase)}'
     require_rerun(conn, job, body.from_phase, body.force, match)
     discarded = rerun_discards(conn, job_id, body.from_phase, only_missing)
+    if auth is not None and rerun_discards_checked(body.from_phase, body.keep_checked) and discarded['checked'] > 0:
+        require_discard_checked(conn, job, auth)
     since = store.begin_span(conn)
     # Deleted pages must never be handed back to the runner.
     pages = f"SELECT id FROM pages WHERE job_id = ? AND deleted = 0 AND {match}"
@@ -486,19 +522,19 @@ def _owned_job(conn, job_id: str, user: dict) -> dict:
     job = store.get_job(conn, job_id)
     if job is None:
         raise HTTPException(404)
-    require_rerun_manager(conn, job, user)
+    require_runner(conn, job, user)
     return job
 
 
 @router.get('/api/jobs/{job_id}/newer-models')
 def newer_models_offer(job_id: str, conn=Depends(get_db), user: dict = Depends(current_user)):
     """The steps a newer model could be run for, old and new model, and what running each
-    would cost. Offered to the dataset's Managers only, since only they may run them."""
+    would cost. Offered to Annotators and up, who may run them."""
     require_job_access(conn, job_id, user)
     job = store.get_job(conn, job_id)
     if job is None:
         raise HTTPException(404)
-    if not role_reaches(role_on_job(conn, job_id, user), 'manager'):
+    if not role_reaches(role_on_job(conn, job_id, user), 'annotator'):
         return {'offers': []}
     return {'offers': newer_models.offers(conn, job)}
 
@@ -530,6 +566,8 @@ def newer_models_run(job_id: str, body: NewerModelsRun, conn=Depends(get_db),
         raise HTTPException(400, f'only these steps have a newer model: {", ".join(sorted(offered)) or "none"}')
     first = next(task for task in registry.TASKS if task in tasks)
     force = first == 'layout' and offered['layout']['layout_checked'] > 0
+    if first != 'ocr' and rerun_discards(conn, job_id, first)['checked'] > 0:
+        require_discard_checked(conn, job, user)
     for task in tasks:
         newer_models.switch_to(conn, job, offered[task])
     for task in set(offered) - tasks:
@@ -538,7 +576,7 @@ def newer_models_run(job_id: str, body: NewerModelsRun, conn=Depends(get_db),
     if first == 'ocr':
         result = reocr_one(conn, job_id, 'unchecked', user)
     else:
-        result = rerun_one(conn, job_id, first, force, user['username'])
+        result = rerun_one(conn, job_id, first, force, user['username'], auth=user)
     conn.commit()
     if first != 'ocr':
         drop_box_crops(job_id, first)
@@ -572,8 +610,10 @@ def _page_costs(conn, page_id: int) -> dict:
     readable = _line_tally(conn, page_id, "e.kind != 'container'")
     return {
         'layout': {'elements': boxes.get('content', 0) + boxes.get('container', 0),
-                   'lines': everything['lines'], 'corrections': everything['corrections']},
-        'lines': {'lines': redetected['lines'], 'corrections': redetected['corrections']},
+                   'lines': everything['lines'], 'corrections': everything['corrections'],
+                   'checked': everything['checked']},
+        'lines': {'lines': redetected['lines'], 'corrections': redetected['corrections'],
+                  'checked': redetected['checked']},
         # A verified line is the corpus; re-reading never touches one.
         'ocr': {'unchecked': readable['lines'] - readable['checked'],
                 'checked': readable['checked']},
@@ -627,7 +667,7 @@ def _runnable_job(conn, job_id: str, user: dict) -> dict:
     job = store.get_job(conn, job_id)
     if job is None:
         raise HTTPException(404)
-    require_rerun_manager(conn, job, user)
+    require_runner(conn, job, user)
     if job['status'] in store.JOB_BUSY:
         raise HTTPException(409, 'the dataset is already queued or running')
     return job
@@ -646,7 +686,8 @@ def _drop_orphan_buckets(conn, page_id: int, author: str) -> None:
         store.log_element(conn, element_id, author, 'delete')
 
 
-def _stage_page_run(conn, page, phase: str, username: str) -> None:
+def _stage_page_run(conn, page, phase: str, username: str, can_discard_checked: bool = True,
+                    job_name: str = '') -> None:
     """Put one page back to the state `phase` selects, keeping whatever that phase is about
     to overwrite. Every reason to refuse is checked before the first write, so a page that
     cannot run leaves nothing behind - which is what lets a batch skip it and carry on.
@@ -668,6 +709,8 @@ def _stage_page_run(conn, page, phase: str, username: str) -> None:
         if not readable['unchecked']:
             raise NotRunnable(400, 'every line on this page is already checked'
                               if readable['checked'] else 'there are no lines on this page')
+    elif not can_discard_checked and _page_costs(conn, page_id)[phase]['checked'] > 0:
+        raise NotRunnable(403, f'only a Manager may discard checked lines on {job_name or "this dataset"}')
 
     candidates.capture_page(conn, page_id)
     is_map = ingest.is_tile_task(store.get_job(conn, page['job_id'])['task'])
@@ -732,11 +775,12 @@ def run_page(page_id: int, body: RunPhase, conn=Depends(get_db),
     if page is None:
         raise HTTPException(404)
     _valid_phase(body.phase)
-    _runnable_job(conn, page['job_id'], user)
+    job = _runnable_job(conn, page['job_id'], user)
+    can_discard = role_reaches(role_on_job(conn, page['job_id'], user), 'manager')
     costs = _page_costs(conn, page_id)
     since = store.begin_span(conn)
     try:
-        _stage_page_run(conn, page, body.phase, user['username'])
+        _stage_page_run(conn, page, body.phase, user['username'], can_discard, job['name'])
     except NotRunnable as exc:
         raise HTTPException(exc.status, exc.reason)
     _queue(conn, page['job_id'])
@@ -755,7 +799,8 @@ def run_pages(job_id: str, body: RunPages, conn=Depends(get_db),
     page id from another dataset is a mistake worth reporting, so that is still a 404."""
     require_job_access(conn, job_id, user)
     _valid_phase(body.phase)
-    _runnable_job(conn, job_id, user)
+    job = _runnable_job(conn, job_id, user)
+    can_discard = role_reaches(role_on_job(conn, job_id, user), 'manager')
     if not body.page_ids:
         raise HTTPException(400, 'no pages given')
     held = {row['id']: row for row in conn.execute(
@@ -770,18 +815,21 @@ def run_pages(job_id: str, body: RunPages, conn=Depends(get_db),
         keying.refuse(conn, 'page', page_id, user)
         chosen.append(held[page_id])
     staged, skipped = [], []
+    first_status = 400
     since = store.begin_span(conn)
     for page in chosen:
         try:
-            _stage_page_run(conn, page, body.phase, user['username'])
+            _stage_page_run(conn, page, body.phase, user['username'], can_discard, job['name'])
         except NotRunnable as exc:
+            if not skipped:
+                first_status = exc.status
             skipped.append({'page_id': page['id'], 'reason': exc.reason})
             continue
         staged.append(page['id'])
     if not staged:
         # Nothing was written - the connection closes without a commit - so the batch is
         # refused with the reason rather than reported as a run that did nothing.
-        raise HTTPException(400, skipped[0]['reason'])
+        raise HTTPException(first_status if first_status == 403 else 400, skipped[0]['reason'])
     _queue(conn, job_id)
     store.note_run(conn, job_id, user['username'], f'pages:{body.phase}', since)
     conn.commit()

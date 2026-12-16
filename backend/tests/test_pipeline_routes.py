@@ -171,7 +171,7 @@ class TestRedetect:
 
         assert client.post('/api/jobs/j1/redetect', headers=ALICE).status_code == 200
 
-    def test_a_reviewer_it_is_shared_with_may_not(self, client, conn):
+    def test_a_reviewer_it_is_shared_with_may_not_discard_checked_lines(self, client, conn):
         make_stale(conn)
         conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j1', 'rita')")
         conn.commit()
@@ -179,7 +179,7 @@ class TestRedetect:
         response = client.post('/api/jobs/j1/redetect', headers=RITA)
 
         assert response.status_code == 403
-        assert response.json()['detail'] == 'not permitted: this takes a Manager'
+        assert response.json()['detail'] == 'only a Manager may discard checked lines on Volume'
 
     def test_a_stranger_may_not_either_however_much_they_may_do(self, client, conn):
         make_stale(conn)
@@ -302,14 +302,13 @@ class TestWhoMayReRead:
 
         assert response.status_code == 200, response.text
 
-    def test_a_reviewer_it_is_shared_with_may_not(self, client, conn):
+    def test_a_reviewer_it_is_shared_with_may_re_read_unchecked_lines(self, client, conn):
         conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j1', 'rita')")
         conn.commit()
 
         response = client.post('/api/jobs/j1/reocr', json={'scope': 'unchecked'}, headers=RITA)
 
-        assert response.status_code == 403
-        assert response.json()['detail'] == 'only a Manager may re-run Volume'
+        assert response.status_code == 200, response.text
 
     def test_a_dataset_nobody_shared_is_still_out_of_reach(self, client):
         assert client.post('/api/jobs/j1/reocr', json={'scope': 'unchecked'},
@@ -627,14 +626,15 @@ class TestRerun:
         assert client.post('/api/jobs/j1/rerun', json={'from_phase': 'ocr'},
                            headers=BOB).status_code == 404
 
-    def test_a_dataset_shared_with_a_reviewer_is_still_its_managers_to_re_run(self, client, conn):
+    def test_a_dataset_shared_with_a_reviewer_may_not_discard_checked_lines(self, client, conn):
         conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j1', 'rita')")
         conn.commit()
 
-        response = client.post('/api/jobs/j1/rerun', json={'from_phase': 'ocr'}, headers=RITA)
+        response = client.post('/api/jobs/j1/rerun', json={'from_phase': 'ocr', 'keep_checked': False},
+                               headers=RITA)
 
         assert response.status_code == 403
-        assert response.json()['detail'] == 'only a Manager may re-run Volume'
+        assert response.json()['detail'] == 'only a Manager may discard checked lines on Volume'
         assert job(conn)['status'] == 'done'
         assert [line['text'] for line in lines(conn)] == ['Machine read', 'Second line']
 

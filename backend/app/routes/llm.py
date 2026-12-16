@@ -3,7 +3,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from app import config, consensus, data_use, keying, llm, llm_client, llm_ocr, store
-from app.deps import current_user, get_db, require_job_access, require_job_manager, require_page_access
+from app.deps import current_user, get_db, require_job_access, require_job_role, require_page_access, require_role_on
 from app.routes.selection import selected_pages
 
 router = APIRouter(tags=['llm'])
@@ -111,8 +111,8 @@ def _reference_scope(conn, job_id: str | None, user: dict, writing: bool) -> str
     job = store.get_job(conn, job_id)
     if job is None:
         raise HTTPException(404)
-    if writing and job['owner'] != user['username'] and user['role'] != 'admin':
-        raise HTTPException(403, 'not permitted')
+    if writing:
+        require_job_role(conn, job_id, user, 'annotator')
     return job_id
 
 
@@ -439,7 +439,7 @@ def read_dataset(job_id: str, body: ReadRequest | None = None, conn=Depends(get_
                  user: dict = Depends(current_user), _on=Depends(require_enabled)):
     """Queue a language-model reading of every page. Runs beside the GPU pipeline rather
     than behind it, and is billed to whoever asked - it uses their own credentials."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     if store.get_job(conn, job_id) is None:
         raise HTTPException(404)
     chosen = _job_models(conn, job_id, body)
@@ -476,7 +476,7 @@ def cancel_reads(job_id: str, body: CancelRequest | None = None, conn=Depends(ge
     """Drop the readings not yet sent, on the whole dataset or the pages given. With
     `in_flight`, a reading already sent is dropped too and its answer discarded when it
     lands - what stopping one page's reading from its chip does."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     page_ids = selected_pages(conn, job_id, body.page_ids if body else None)
     return {'cancelled': llm_ocr.cancel(conn, job_id, page_ids, in_flight=bool(body and body.in_flight))}
 
@@ -485,7 +485,7 @@ def cancel_reads(job_id: str, body: CancelRequest | None = None, conn=Depends(ge
 def retry_reads(job_id: str, conn=Depends(get_db), user: dict = Depends(current_user),
                 _on=Depends(require_enabled)):
     """Ask again for this dataset's failed readings only, billed to whoever asks."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     if store.get_job(conn, job_id) is None:
         raise HTTPException(404)
     data_use.require_llm(conn, job_id, llm_ocr.selected_models(conn, job_id))
@@ -505,7 +505,7 @@ def remove_readings(job_id: str, model_id: int | None = None, conn=Depends(get_d
                     user: dict = Depends(current_user)):
     """Delete the readings of this dataset's scans - every model's, or `model_id`'s -
     wherever they landed. Asking again pays again; a checked line keeps its reading."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     return llm_ocr.remove(conn, job_id, model_id)
 
 
@@ -523,6 +523,7 @@ def remove_page_readings(page_id: int, model_id: int | None = None, conn=Depends
     """Delete this page's readings - every model's, or `model_id`'s - by the dataset's rules.
     Anyone who may edit the page may, as they may remove one line's reading."""
     require_page_access(conn, page_id, user)
+    require_role_on(conn, 'page', page_id, user, 'annotator')
     keying.refuse(conn, 'page', page_id, user)
     page = _live_page(conn, page_id)
     return llm_ocr.remove(conn, page['job_id'], model_id, page_id)
@@ -539,7 +540,7 @@ def _live_page(conn, page_id: int):
 def settle_preview(job_id: str, conn=Depends(get_db), user: dict = Depends(current_user)):
     """How many lines already read the current agreement settings would settle or un-settle.
     The owner's question, like the settings it is about: an assignee cannot change them."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     return consensus.settle_preview(conn, job_id)
 
 
@@ -548,5 +549,5 @@ def settle_again(job_id: str, conn=Depends(get_db), user: dict = Depends(current
                  _on=Depends(require_enabled)):
     """Apply the agreement settings to the lines already read, from the readings on file.
     Saving a setting never does this by itself; no model is asked."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     return consensus.settle_job(conn, job_id)

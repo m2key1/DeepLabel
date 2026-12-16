@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app import caches, page_rows, page_types
-from app.deps import current_user, get_db, require_job_access, require_job_manager
+from app.deps import current_user, get_db, require_job_access, require_job_role
 
 router = APIRouter(tags=['datasets'])
 
@@ -28,7 +28,7 @@ class PageTypePatch(BaseModel):
 def patch_page_type(job_id: str, type_id: int, body: PageTypePatch, conn=Depends(get_db),
                     user: dict = Depends(current_user)):
     """Rename a page type, or switch a step on or off for its pages from the next run on."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     if not page_types.exists(conn, job_id, type_id):
         raise HTTPException(404)
     if body.name is not None:
@@ -59,7 +59,7 @@ class PagesType(BaseModel):
 @router.post('/api/jobs/{job_id}/pages/type')
 def set_pages_type(job_id: str, body: PagesType, conn=Depends(get_db), user: dict = Depends(current_user)):
     """Give pages of the dataset a type, the steps it switches off passing them by from then on."""
-    require_job_manager(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
     if body.type_id is not None and not page_types.exists(conn, job_id, body.type_id):
         raise HTTPException(400, f'this dataset has no page type {body.type_id}')
     changed = sum(conn.execute('UPDATE pages SET page_type = ? WHERE id = ? AND job_id = ?',

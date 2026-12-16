@@ -492,19 +492,17 @@ class TestRemovingAndRereading:
         assert client.post('/api/lines/1/reocr', headers=BOB_ANNOTATING).status_code == 200
         assert line(conn, 1)['needs_ocr'] == 1
 
-    def test_on_a_dataset_that_does_not_read_it_takes_a_manager(self, client, conn):
-        """Queueing the line also switches reading on for the dataset, a setting only its
-        Managers change."""
+    def test_on_a_dataset_that_does_not_read_an_annotator_enables_ocr_and_a_viewer_cannot(self, client, conn):
         conn.execute("UPDATE jobs SET run_ocr = 0 WHERE id = 'j1'")
         conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j1', 'bob')")
         conn.commit()
 
+        assert client.post('/api/lines/1/reocr',
+                           headers={**BOB_ANNOTATING, 'X-Auth-Role': 'viewer'}).status_code == 403
         response = client.post('/api/lines/1/reocr', headers=BOB_ANNOTATING)
-
-        assert response.status_code == 403
-        assert response.json()['detail'] == 'not permitted: this takes a Manager'
-        assert line(conn, 1)['needs_ocr'] == 0
-        assert conn.execute("SELECT run_ocr FROM jobs WHERE id = 'j1'").fetchone()[0] == 0
+        assert response.status_code == 200
+        assert line(conn, 1)['needs_ocr'] == 1
+        assert conn.execute("SELECT run_ocr FROM jobs WHERE id = 'j1'").fetchone()[0] == 1
 
 
 class TestSplitting:
