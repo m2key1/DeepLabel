@@ -1,5 +1,7 @@
 import json
+import os
 import sqlite3
+import threading
 import unicodedata
 from contextvars import ContextVar
 from pathlib import Path
@@ -826,17 +828,37 @@ def _mark_former_test_sets(conn: sqlite3.Connection) -> None:
         conn.execute('UPDATE jobs SET new_pages_test = 1 WHERE id = ?', (job_id,))
 
 
+_SCHEMA_STATE_LOCK = threading.Lock()
+_MIGRATED_DBS: dict[Path, tuple[int, int, int, int]] = {}
+
+
+def _db_signature(conn: sqlite3.Connection, path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    schema_version = conn.execute('PRAGMA schema_version').fetchone()[0]
+    user_version = conn.execute('PRAGMA user_version').fetchone()[0]
+    return (st.st_dev, st.st_ino, schema_version, user_version)
+
+
 def connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path, timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute('PRAGMA foreign_keys=ON')
+    resolved = db_path.resolve()
+    sig = _db_signature(conn, resolved)
+    if sig is not None:
+        with _SCHEMA_STATE_LOCK:
+            if _MIGRATED_DBS.get(resolved) == sig:
+                return conn
     # Switching journal mode takes an exclusive lock and, unlike ordinary writes,
     # returns BUSY instead of waiting out busy_timeout. Setting it only when it is
     # not already WAL keeps concurrent openers off that path - otherwise the first
     # connections to a fresh database race and one of them dies.
     if conn.execute('PRAGMA journal_mode').fetchone()[0].lower() != 'wal':
         conn.execute('PRAGMA journal_mode=WAL')
-    conn.execute('PRAGMA foreign_keys=ON')
     conn.executescript(SCHEMA)
     line_cols = {row[1] for row in conn.execute('PRAGMA table_info(lines)')}
     if 'conf_profile' not in line_cols:
@@ -1280,6 +1302,10 @@ def connect(db_path: Path) -> sqlite3.Connection:
         _move_into_workspaces(conn)
         conn.execute(f'PRAGMA user_version = {WORKSPACES}')
     conn.commit()
+    sig = _db_signature(conn, resolved)
+    if sig is not None:
+        with _SCHEMA_STATE_LOCK:
+            _MIGRATED_DBS[resolved] = sig
     return conn
 
 

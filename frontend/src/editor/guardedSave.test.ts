@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../api'
-import { guardedSaves } from './guardedSave'
+import { guardedSaves, keyedQueue } from './guardedSave'
 
 const refusal = () => new ApiError('changed by bob since you loaded it', 409, {
   code: 'conflict', message: 'changed by bob since you loaded it', author: 'bob',
@@ -57,5 +57,44 @@ describe('guardedSaves', () => {
     const broken = new ApiError('bbox out of range', 400, 'bbox out of range')
     await expect(save('box', { id: 1, revision: 0 }, () => Promise.reject(broken))).rejects.toBe(broken)
     expect(reported).toEqual([])
+  })
+})
+
+describe('keyedQueue', () => {
+  it('runs overlapping work on one key in order while letting other keys run alongside', async () => {
+    const events: string[] = []
+    let releaseFirst!: () => void
+    const queue = keyedQueue()
+
+    const first = queue(1, () => new Promise<string>((resolve) => {
+      events.push('1:start')
+      releaseFirst = () => {
+        events.push('1:end')
+        resolve('text-saved')
+      }
+    }))
+    const second = queue(1, async () => {
+      events.push('1:check')
+      return 'checked'
+    })
+    const other = queue(2, async () => {
+      events.push('2:check')
+      return 'other'
+    })
+
+    await other
+    expect(events).toEqual(['1:start', '2:check'])
+    releaseFirst()
+    expect(await Promise.all([first, second])).toEqual(['text-saved', 'checked'])
+    expect(events).toEqual(['1:start', '2:check', '1:end', '1:check'])
+  })
+
+  it('continues the queue on a key after an earlier step rejects', async () => {
+    const queue = keyedQueue()
+    const failed = queue(7, async () => { throw new Error('conflict') })
+    const next = queue(7, async () => 'ok')
+
+    await expect(failed).rejects.toThrow('conflict')
+    await expect(next).resolves.toBe('ok')
   })
 })

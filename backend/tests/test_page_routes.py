@@ -79,6 +79,50 @@ class TestLoadingOne:
     def test_it_carries_where_a_live_view_starts_listening(self, client):
         assert 'job_revision' in client.get('/api/jobs/j1/pages/1', headers=ALICE).json()
 
+    def test_it_carries_the_callers_role_on_the_dataset(self, client, conn):
+        conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j1', 'carol'), ('j1', 'dave')")
+        conn.commit()
+        carol = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'carol', 'X-Auth-Role': 'annotator'}
+        dave = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'dave', 'X-Auth-Role': 'reviewer'}
+
+        assert client.get('/api/jobs/j1/pages/1', headers=ALICE).json()['my_role'] == 'manager'
+        assert client.get('/api/jobs/j1/pages/1', headers=ADMIN).json()['my_role'] == 'admin'
+        assert client.get('/api/jobs/j1/pages/1', headers=carol).json()['my_role'] == 'annotator'
+        assert client.get('/api/jobs/j1/pages/1', headers=dave).json()['my_role'] == 'reviewer'
+
+    def test_loading_a_dataset_scopes_line_checks_to_that_dataset(self, client, conn):
+        conn.executescript(f"""
+            INSERT INTO jobs (id, name, owner, status) VALUES ('j2', 'Other', 'alice', 'done');
+            INSERT INTO pages (id, job_id, idx, filename, source_file, status, width, height)
+                VALUES (9, 'j2', 0, 'o1.png', '/o1.png', 'done', 120, 60);
+            INSERT INTO elements (id, page_id, order_idx, class_name, raw_class_name, bbox, kind)
+                VALUES (9, 9, 0, 'Paragraph', 'Paragraph', '[0.0,0.0,1.0,0.5]', 'content');
+            INSERT INTO lines (id, element_id, order_idx, polygon, text, checked)
+                VALUES (9, 9, 0, '{POLY}', 'Other line', 1);
+        """)
+        conn.commit()
+
+        executed = []
+        conn.set_trace_callback(executed.append)
+        try:
+            response = client.get('/api/jobs/j1', headers=ALICE)
+        finally:
+            conn.set_trace_callback(None)
+
+        assert response.status_code == 200, response.text
+        page_row = response.json()['pages'][0]
+        assert (page_row['elements_total'], page_row['elements_checked']) == (1, 0)
+
+        for sql in executed:
+            if 'FROM lines' in sql and 'GROUP BY' in sql:
+                plan = [row[3] for row in conn.execute(f'EXPLAIN QUERY PLAN {sql}')]
+                assert not any('SCAN lines' in step for step in plan), (sql, plan)
+
+        conn.execute('UPDATE lines SET checked = 1 WHERE id = 1')
+        conn.commit()
+        page_row = client.get('/api/jobs/j1', headers=ALICE).json()['pages'][0]
+        assert (page_row['elements_total'], page_row['elements_checked']) == (1, 1)
+
     def test_deleted_boxes_are_not_part_of_the_page(self, client, conn):
         conn.execute('UPDATE elements SET deleted = 1 WHERE id = 1')
         conn.commit()

@@ -13,7 +13,8 @@ from pydantic import BaseModel
 from app import (blobs, caches, candidates, config, dataset_sync, geometry, layout_templates, llm_ocr, page_rows,
                  provenance, reading_order, renditions, revert, rotation, serializers, store, training)
 from app.deps import (IMMUTABLE_CACHE, WRITERS, current_user, get_db, get_user, require_job_access,
-                      require_job_manager, require_page_access, require_role, require_role_on, require_unchanged)
+                      require_job_manager, require_page_access, require_role, require_role_on, require_unchanged,
+                      role_on_job)
 from app.routes.jobs import Note
 
 router = APIRouter(tags=['pages'])
@@ -136,7 +137,8 @@ def page_results(job_id: str, page_id: int, conn=Depends(get_db), user: dict = D
                           'anchors': page['reference_anchors']} if page['reference_text'] else None,
             # Where a live view of this page starts listening for other people's edits.
             'job_revision': store.job_revision(conn, job_id),
-            'revision': store.latest_revision(conn, 'page', page_id)}
+            'revision': store.latest_revision(conn, 'page', page_id),
+            'my_role': role_on_job(conn, job_id, user)}
 
 
 @router.get('/api/pages/{page_id}/events')

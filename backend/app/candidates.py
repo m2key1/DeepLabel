@@ -178,8 +178,8 @@ def _release_dead_lines(conn, page_id: int) -> int:
     instead of depending on every future code path remembering."""
     return conn.execute(
         'UPDATE candidates SET line_id = NULL, similarity = NULL WHERE page_id = ? '
-        'AND line_id IS NOT NULL AND line_id NOT IN '
-        '(SELECT id FROM lines WHERE deleted = 0)', (page_id,)).rowcount
+        'AND line_id IS NOT NULL AND NOT EXISTS '
+        '(SELECT 1 FROM lines l WHERE l.id = candidates.line_id AND l.deleted = 0)', (page_id,)).rowcount
 
 
 def _release_doubled(conn, page_id: int) -> int:

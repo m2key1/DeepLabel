@@ -1656,3 +1656,33 @@ class TestWorkspaces:
         conn = store.connect(db)
         assert conn.execute("SELECT group_id FROM jobs WHERE id = 'later'").fetchone()[0] is None
         conn.close()
+
+
+def test_reopening_an_unchanged_database_skips_schema_ddl(tmp_path, monkeypatch):
+    db = tmp_path / 'app.db'
+    store.connect(db).close()
+
+    traced = []
+    real_connect = sqlite3.connect
+
+    def tracing_connect(*args, **kwargs):
+        conn = real_connect(*args, **kwargs)
+        conn.set_trace_callback(traced.append)
+        return conn
+
+    monkeypatch.setattr(store.sqlite3, 'connect', tracing_connect)
+    conn = store.connect(db)
+    conn.close()
+
+    assert not any('CREATE TABLE' in sql.upper() for sql in traced), traced
+    assert not any('PRAGMA TABLE_INFO' in sql.upper() for sql in traced), traced
+
+    monkeypatch.undo()
+    raw = sqlite3.connect(db)
+    raw.execute('DROP TABLE job_assignees')
+    raw.commit()
+    raw.close()
+
+    reopened = store.connect(db)
+    assert 'job_assignees' in {r[0] for r in reopened.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    reopened.close()
