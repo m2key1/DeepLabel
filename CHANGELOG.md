@@ -143,6 +143,9 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- Fine-tuning a token-decoder OCR model (or a fine-tune of one) now resolves its default epoch
+  count from the backend's `default_epochs_by_decoder` across the training form, pre-flight,
+  run page and queue estimate instead of showing the 60-epoch fallback (#177).
 - Turning to another page or tile now clears all page-scoped editor state (gathered merges, armed
   readings, conflicts, cuts, picks and drafts), stale async completions from an earlier page or
   tile can no longer overwrite the current one or its undo history, and live drags and eraser

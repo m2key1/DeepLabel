@@ -86,7 +86,11 @@ def _declared(conn, task: str, base_model_id: int | None) -> dict:
 
 def default_epochs(conn, task: str, base_model_id: int | None) -> int | None:
     """The epochs an untuned run trains for, as its model backend declares them."""
-    return _declared(conn, task, base_model_id).get('default_epochs')
+    from app import tunables
+    return tunables.default_epochs_for(
+        _declared(conn, task, base_model_id),
+        registry.model_decoder(conn, base_model_id),
+    )
 
 
 def train_counts(conn, model_id: int | None) -> dict[str, int] | None:
@@ -509,8 +513,10 @@ def _settings(conn, request: dict, train_samples: int) -> dict:
     scaling = trainer.run_scaling(conn, task, target, request.get('gpu_type'), devices,
                                   request.get('base_model_id'), request.get('batch_size'), request.get('hyperparams'))
     batch = scaling['batch_size']
+    from app import tunables
     declared = _declared(conn, task, request.get('base_model_id'))
-    epochs = request.get('epochs') or declared.get('default_epochs')
+    epochs = request.get('epochs') or tunables.default_epochs_for(
+        declared, registry.model_decoder(conn, request.get('base_model_id')))
     # A trainer that repeats a smaller training split says how much an epoch holds at least.
     minimum = (declared.get('resources') or {}).get('min_epoch_items') or 0
     per_epoch = max(train_samples, minimum) if train_samples else 0

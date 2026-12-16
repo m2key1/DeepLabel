@@ -68,3 +68,11 @@ def test_a_default_that_depends_on_the_base_models_decoder_reaches_the_dialog():
     options = tunables.declared_options(TRAIN_INFO, 'ocr')
 
     assert [t['defaults_by_decoder'] for t in options['tunables']] == [{'token': 1e-5}, {}, {}, {}, {}, {}]
+
+
+def test_default_epochs_uses_decoder_specific_count_when_declared():
+    info = {**TRAIN_INFO, 'default_epochs': 60, 'default_epochs_by_decoder': {'token': 10}}
+
+    assert tunables.declared_options(info, 'ocr')['columns'] == {'epochs': 60}
+    assert tunables.declared_options(info, 'ocr', decoder='ctc')['columns'] == {'epochs': 60}
+    assert tunables.declared_options(info, 'ocr', decoder='token')['columns'] == {'epochs': 10}

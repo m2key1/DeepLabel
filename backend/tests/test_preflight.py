@@ -653,6 +653,20 @@ class TestWhatTheBackendSaid:
         monkeypatch.setattr('app.remote_training.training_backend', lambda _conn, _training: trainer)
         assert preflight.default_epochs(conn, 'ocr', None) == 7
 
+    def test_token_decoder_and_its_fine_tune_use_default_epochs_by_decoder(self, conn, monkeypatch):
+        conn.execute("UPDATE models SET decoder = 'token' WHERE id = 2")
+        conn.execute("UPDATE models SET decoder = NULL, trained_from = 2 WHERE id = 3")
+        conn.commit()
+        fake = FakeTrainer({'default_epochs': 60, 'default_epochs_by_decoder': {'token': 10}})
+        monkeypatch.setattr('app.remote_training.training_backend', lambda _conn, _training: fake)
+
+        assert preflight.default_epochs(conn, 'ocr', None) == 60
+        assert preflight.default_epochs(conn, 'ocr', 1) == 60
+        assert preflight.default_epochs(conn, 'ocr', 2) == 10
+        assert preflight.default_epochs(conn, 'ocr', 3) == 10
+        settings = preflight._settings(conn, {'task': 'ocr', 'base_model_id': 3}, train_samples=100)
+        assert settings['epochs'] == 10
+
     def test_no_backend_leaves_the_epochs_unknown(self, conn, monkeypatch):
         monkeypatch.setattr('app.config.MODEL_BACKENDS', {})
         assert preflight.default_epochs(conn, 'ocr', None) is None

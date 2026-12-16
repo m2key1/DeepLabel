@@ -37,15 +37,25 @@ def declared(train_info: dict) -> tuple[Tunable, ...]:
                  for t in train_info.get('tunables') or [])
 
 
-def declared_options(train_info: dict, backend: str) -> dict:
+def default_epochs_for(train_info: dict, decoder: str | None = None) -> int | None:
+    """The epochs an untuned run trains for: the decoder-specific count when the base model's
+    decoder is listed in `default_epochs_by_decoder`, else `default_epochs`."""
+    by_decoder = train_info.get('default_epochs_by_decoder') or {}
+    if decoder and by_decoder.get(decoder):
+        return by_decoder[decoder]
+    return train_info.get('default_epochs')
+
+
+def declared_options(train_info: dict, backend: str, decoder: str | None = None) -> dict:
     """The dialog's view of a run trained on a model backend: its knobs with the defaults
     it declares, which are what an untuned run there uses, and those a run uses instead when
     its base model has a given kind of decoder."""
     declared_by_key = {t['key']: t for t in train_info.get('tunables') or []}
+    epochs = default_epochs_for(train_info, decoder)
     return {'tunables': [{**t.public(), 'default': declared_by_key[t.key].get('default'),
                           'defaults_by_decoder': declared_by_key[t.key].get('defaults_by_decoder') or {}}
                          for t in declared(train_info)],
-            'columns': {'epochs': train_info['default_epochs']} if train_info.get('default_epochs') else {},
+            'columns': {'epochs': epochs} if epochs else {},
             'source': f'model backend "{backend}"'}
 
 

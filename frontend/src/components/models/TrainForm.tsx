@@ -15,7 +15,7 @@ import { Hint } from '../ui/Hint'
 import { AugmentOverlay } from './AugmentOverlay'
 import { EMPTY_STACK, isEmptyStack } from '../augment/pipeline'
 import { ClusterUnlock } from './ClusterUnlock'
-import { readsWithOwnDecoder } from './families'
+import { modelDecoder, readsWithOwnDecoder } from './families'
 import { useAutoClear } from '../../messages'
 import { Textarea, controlClass } from '../ui/Field'
 import { fieldValue, knobDefault, tunedValues } from './tunables'
@@ -189,8 +189,9 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
   })
   const [baseTouched, setBaseTouched] = useState(false)
   // A token-decoder base fine-tunes with defaults of its own; the fields show those.
-  const baseDecoder = models.find((m) => String(m.id) === baseId)?.decoder
-  const baseReadsItself = readsWithOwnDecoder(models.find((m) => String(m.id) === baseId), models)
+  const baseModel = models.find((m) => String(m.id) === baseId)
+  const baseDecoder = modelDecoder(baseModel, models)
+  const baseReadsItself = readsWithOwnDecoder(baseModel, models)
 
   // The dialog can open before the models list resolves; adopt the task default
   // when it arrives unless the user already made a choice. A rerun never adopts it:
@@ -371,7 +372,8 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
   const earlyStop = earlyStopChoice ?? (offersEarlyStop && baseId !== '')
   const patienceOrDefault = patience.trim() === '' ? DEFAULT_PATIENCE : Number(patience)
   const plannedEpochs = Number(epochs.trim() || options?.columns.epochs || 0)
-  const lrDefault = formatDefault(options?.tunables.find((t) => t.key === 'learning_rate')?.default)
+  const lrKnob = options?.tunables.find((t) => t.key === 'learning_rate')
+  const lrDefault = formatDefault(lrKnob ? knobDefault(lrKnob, baseDecoder) : undefined)
   const batchDefault = String(
     (target === 'local' ? options?.batch.local : options?.batch.cluster[gpuType]) ?? 'auto')
   const knobGroups = groupTunables(options?.tunables ?? [])

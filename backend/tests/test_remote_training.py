@@ -495,6 +495,31 @@ class TestTheBackendsKnobs:
                   if t['id'] in (on_default['id'], chosen['id'])}
         assert listed == {'On the default': (None, 20), 'Chosen': (5, None)}
 
+    def test_token_decoder_fine_tune_records_and_offers_its_decoder_default_epochs(self, client, conn, monkeypatch):
+        from app import backend_client
+        conn.executescript(CHECKED_LINE)
+        conn.execute("UPDATE models SET decoder = 'token' WHERE id = 3")
+        conn.execute("INSERT INTO models (id, task, name, checkpoint, trained_from, decoder) "
+                     "VALUES (4, 'ocr', 'Child', '/c.pt', 3, NULL)")
+        conn.commit()
+        orig_info = backend_client.BackendClient.info
+
+        def with_by_decoder(self):
+            info = orig_info(self)
+            info['train'] = {**info['train'], 'default_epochs': 60, 'default_epochs_by_decoder': {'token': 10}}
+            return info
+
+        monkeypatch.setattr(backend_client.BackendClient, 'info', with_by_decoder)
+
+        from_scratch = client.get('/api/trainings/options?task=ocr', headers=self.FRONT).json()
+        child_opts = client.get('/api/trainings/options?task=ocr&base_model_id=4', headers=self.FRONT).json()
+        assert from_scratch['columns']['epochs'] == 60
+        assert child_opts['columns']['epochs'] == 10
+
+        run = client.post('/api/trainings', headers=self.FRONT, json={
+            'task': 'ocr', 'name': 'Token child', 'dataset_job_ids': ['j1'], 'base_model_id': 4}).json()
+        assert (run['epochs'], run['default_epochs']) == (None, 10)
+
 
 class TestScalingOnTheBackend:
     """6.9: the batch per GPU the backend measured for the card, the accumulation that

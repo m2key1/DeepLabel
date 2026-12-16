@@ -156,7 +156,9 @@ def training_options(task: str, base_model_id: int | None = None, conn=Depends(g
     # The cheapest card that holds the model, which the form starts on; one the cluster
     # does not offer is no default.
     preferred = resources.get('preferred_gpu')
-    return {**tunables.declared_options(train, client.backend.name), 'backend': client.backend.name,
+    return {**tunables.declared_options(train, client.backend.name,
+                                        decoder=registry.model_decoder(conn, base_model_id)),
+            'backend': client.backend.name,
             'builds_lm': task == 'ocr' and _builds_lm(train),
             'line_shape': trainer.line_shape_for(conn, task, base_model_id),
             'batch': {'local': batch('local'), 'cluster': {gpu: batch('slurm', gpu) for gpu in trainer.GPU_TYPES}},

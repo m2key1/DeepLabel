@@ -731,7 +731,9 @@ DeepLabel  GET /v1/train/{id}/progress                 rsync progress.jsonl + lo
 configured as `MODEL_BACKEND_<NAME>_CLUSTER_IMAGE` (6.7).
 
 `default_epochs` is what a run that names no epochs trains for; the training form shows it
-as the Epochs placeholder.
+as the Epochs placeholder. An OCR backend may also declare `default_epochs_by_decoder`
+(for example `{"token": 10}`), which overrides `default_epochs` when fine-tuning a base
+model whose decoder matches (inherited through `trained_from`).
 
 A `lines` backend may also declare `line_shape`, the shape its lines are cut as when a run
 names none: `polygon` (as drawn), `rotated` (the smallest rectangle round the line, at any

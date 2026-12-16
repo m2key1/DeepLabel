@@ -299,14 +299,20 @@ export function buildFamilies(models: RegistryModel[], trainings: Training[], ev
   })
 }
 
-/** Whether a model reads lines with a token decoder of its own. A fine-tune no run has
- *  loaded yet reports no decoder; it reads with the one it was trained from. */
-export function readsWithOwnDecoder(model: RegistryModel | undefined, models: RegistryModel[]): boolean {
+/** The decoder a model reads lines with. A fine-tune no run has loaded yet reports no
+ *  decoder; it keeps the one it was trained from. */
+export function modelDecoder(model: RegistryModel | undefined, models: RegistryModel[]): string | null {
   while (model && !model.decoder && model.trained_from !== null) {
     const from = model.trained_from
     model = models.find((m) => m.id === from)
   }
-  return model?.decoder === 'token'
+  return model?.decoder ?? null
+}
+
+/** Whether a model reads lines with a token decoder of its own. A fine-tune no run has
+ *  loaded yet reports no decoder; it reads with the one it was trained from. */
+export function readsWithOwnDecoder(model: RegistryModel | undefined, models: RegistryModel[]): boolean {
+  return modelDecoder(model, models) === 'token'
 }
 
 /** What a dataset on Automatic reads this model with, as the backend works it out. */

@@ -52,13 +52,21 @@ def chosen_models(conn, job: dict) -> dict:
     return env
 
 
-def has_token_decoder(conn, model_id: int) -> bool:
-    """Whether a model reads lines with a token decoder of its own. A model no run has loaded yet
-    is taken to have its base's: a fine-tune keeps the decoder it started from."""
+def model_decoder(conn, model_id: int | None) -> str | None:
+    """The kind of decoder a model reads lines with. A model no run has loaded yet is taken
+    to have its base's: a fine-tune keeps the decoder it started from."""
+    if model_id is None:
+        return None
     row = get_model(conn, model_id)
     while row is not None and not row['decoder'] and row['trained_from']:
         row = get_model(conn, row['trained_from'])
-    return row is not None and row['decoder'] == 'token'
+    return row['decoder'] if row is not None else None
+
+
+def has_token_decoder(conn, model_id: int) -> bool:
+    """Whether a model reads lines with a token decoder of its own. A model no run has loaded yet
+    is taken to have its base's: a fine-tune keeps the decoder it started from."""
+    return model_decoder(conn, model_id) == 'token'
 
 
 def running_model_id(task: str) -> int | None:
