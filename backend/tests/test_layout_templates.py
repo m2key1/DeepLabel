@@ -72,6 +72,7 @@ class TestSchematismus:
         raw.commit()
         raw.close()
 
+        store._MIGRATED_DBS.pop(db.resolve(), None)
         reopened = store.connect(db)
         store.connect(db).close()  # a second open adds nothing
         assert dataset_classes(reopened, 'old') == [
