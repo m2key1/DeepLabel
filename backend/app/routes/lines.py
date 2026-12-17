@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel, field_validator
 
-from app import caches, candidates, config, geometry, keying, linecrop, serializers, store, training
+from app import caches, candidates, config, entities, geometry, keying, linecrop, serializers, store, training
 from app.deps import (IMMUTABLE_CACHE, current_user, get_db, get_user, job_of, require_job_role,
                       require_line_access, require_page_access, require_role_on, require_unchanged, role_on_job,
                       role_reaches)
@@ -105,11 +105,14 @@ def _write_text(conn, row, line_id: int, text: str | None, checked: bool, user: 
                 from_reading: bool = False) -> None:
     """A check is given to one text, so new text - typed, taken from a reading, or the
     OCR text a revert restores - is unchecked unless the call checks it as well."""
+    old_display = entities.display_text(row['corrected_text'], row['text'])
+    new_display = entities.display_text(text, row['text'])
     if from_reading or text is None:
         _offer_displaced_correction(conn, row, line_id, text)
     conn.execute('UPDATE lines SET corrected_text = ?, corrected_by = ?, needs_ocr = 0 WHERE id = ?',
                  (text, user if text is not None else None, line_id))
     store.check_line_as_person(conn, line_id, checked)
+    entities.realign_line_entities(conn, line_id, old_display, new_display)
 
 
 MAX_TEXTS_PER_REQUEST = 5000

@@ -278,6 +278,30 @@ def transcribe(base_url: str, api_key: str | None, model: str, prompt: str | Seq
             'completion_tokens': usage.get('completion_tokens')}
 
 
+def complete_text(base_url: str, api_key: str | None, model: str, prompt: str,
+                  temperature: float = 0.0, max_tokens: int | None = None,
+                  extra: dict | None = None) -> dict:
+    """Text-only completion against the same OpenAI-compatible endpoint (e.g. entity pre-tagging)."""
+    body: dict = {
+        'model': model,
+        'messages': [{'role': 'user', 'content': prompt}],
+        'temperature': temperature,
+    }
+    if max_tokens:
+        body['max_tokens'] = max_tokens
+    quiet = _merged(_merged(dict(body), NO_REASONING), extra)
+    quietened = True
+    try:
+        payload = _ask(base_url, api_key, quiet)
+    except _RefusedTheSwitch:
+        payload = _ask(base_url, api_key, _merged(dict(body), extra))
+        quietened = False
+    usage = payload.get('usage') or {}
+    return {'text': _content(payload, quietened),
+            'prompt_tokens': usage.get('prompt_tokens'),
+            'completion_tokens': usage.get('completion_tokens')}
+
+
 FENCE = '```'
 
 

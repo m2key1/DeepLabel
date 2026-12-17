@@ -477,6 +477,15 @@ Press `e` to edit the page.
 
 ## Transcripts and exports
 
+- **Entities** tags people, places, organizations, roles, dates and terms in the running
+  text beside the scan. Select text across one or more lines and tag it with a click or its
+  shortcut key. Classes belong to the dataset (seeded from the built-in TEI template:
+  `persName`/PER, `placeName`/LOC, `orgName`/ORG, `roleName`/ROLE, `date`/DATE, `term`/TERM)
+  and can be customised per dataset. Spans are stored as line IDs with character offsets and
+  realign automatically when a line's text is edited (or get flagged **needs review** if an
+  edit overlaps the span; spans are never dropped). A configured LLM connection can pre-tag
+  a page for confirmation, and tagged corpora export as inline **TEI XML**, **JSON** with
+  offsets, or **BIO / CoNLL** text for NER training.
 - **Transcript** reads a dataset as a volume: the scan on one side, its text on the other,
   page by page. Turn pages with the arrows or `j`/`k`. Each page's text is fetched as it is
   reached, so a volume of any size opens at once. Regions of one class that follow each other

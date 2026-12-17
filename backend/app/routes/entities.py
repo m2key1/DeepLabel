@@ -1,0 +1,306 @@
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from pydantic import BaseModel
+
+from app import config, data_use, entities, llm, llm_client, store
+from app.deps import current_user, get_db, require_job_access, require_job_role, require_page_access, require_role_on
+
+router = APIRouter(tags=['entities'])
+
+
+@router.get('/api/entity-templates')
+def list_entity_templates(conn=Depends(get_db), _user: dict = Depends(current_user)):
+    return {'templates': entities.list_templates(conn)}
+
+
+@router.get('/api/jobs/{job_id}/entities/classes')
+def list_job_entity_classes(job_id: str, conn=Depends(get_db), user: dict = Depends(current_user)):
+    require_job_access(conn, job_id, user)
+    if store.get_job(conn, job_id) is None:
+        raise HTTPException(404)
+    return {'classes': entities.ensure_job_classes(conn, job_id)}
+
+
+class EntityClassBody(BaseModel):
+    name: str
+    tei_tag: str = ''
+    bio_label: str
+    color: str = '#2563eb'
+    shortcut: str = ''
+
+
+@router.post('/api/jobs/{job_id}/entities/classes', status_code=201)
+def create_entity_class(job_id: str, body: EntityClassBody, conn=Depends(get_db),
+                        user: dict = Depends(current_user)):
+    require_job_role(conn, job_id, user, 'annotator')
+    if store.get_job(conn, job_id) is None:
+        raise HTTPException(404)
+    entities.ensure_job_classes(conn, job_id)
+    try:
+        name, tei_tag, bio_label, color, shortcut = entities.clean_class_fields(
+            body.name, body.tei_tag, body.bio_label, body.color, body.shortcut)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    if conn.execute('SELECT 1 FROM job_entity_classes WHERE job_id = ? AND lower(name) = lower(?)',
+                    (job_id, name)).fetchone():
+        raise HTTPException(409, f'entity class "{name}" already exists')
+    next_idx = conn.execute(
+        'SELECT COALESCE(MAX(order_idx), -1) + 1 FROM job_entity_classes WHERE job_id = ?',
+        (job_id,)).fetchone()[0]
+    cur = conn.execute(
+        'INSERT INTO job_entity_classes (job_id, name, tei_tag, bio_label, color, shortcut, order_idx) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?)',
+        (job_id, name, tei_tag, bio_label, color, shortcut, next_idx))
+    conn.commit()
+    return dict(conn.execute('SELECT * FROM job_entity_classes WHERE id = ?', (cur.lastrowid,)).fetchone())
+
+
+class EntityClassPatch(BaseModel):
+    name: str | None = None
+    tei_tag: str | None = None
+    bio_label: str | None = None
+    color: str | None = None
+    shortcut: str | None = None
+
+
+@router.patch('/api/jobs/{job_id}/entities/classes/{class_id}')
+def patch_entity_class(job_id: str, class_id: int, body: EntityClassPatch, conn=Depends(get_db),
+                       user: dict = Depends(current_user)):
+    require_job_role(conn, job_id, user, 'annotator')
+    row = conn.execute('SELECT * FROM job_entity_classes WHERE id = ? AND job_id = ?',
+                       (class_id, job_id)).fetchone()
+    if row is None:
+        raise HTTPException(404)
+    try:
+        name, tei_tag, bio_label, color, shortcut = entities.clean_class_fields(
+            body.name if body.name is not None else row['name'],
+            body.tei_tag if body.tei_tag is not None else row['tei_tag'],
+            body.bio_label if body.bio_label is not None else row['bio_label'],
+            body.color if body.color is not None else row['color'],
+            body.shortcut if body.shortcut is not None else row['shortcut'],
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    clash = conn.execute(
+        'SELECT id FROM job_entity_classes WHERE job_id = ? AND lower(name) = lower(?) AND id != ?',
+        (job_id, name, class_id)).fetchone()
+    if clash:
+        raise HTTPException(409, f'entity class "{name}" already exists')
+    conn.execute(
+        'UPDATE job_entity_classes SET name = ?, tei_tag = ?, bio_label = ?, color = ?, shortcut = ? '
+        'WHERE id = ?',
+        (name, tei_tag, bio_label, color, shortcut, class_id))
+    conn.commit()
+    return dict(conn.execute('SELECT * FROM job_entity_classes WHERE id = ?', (class_id,)).fetchone())
+
+
+@router.delete('/api/jobs/{job_id}/entities/classes/{class_id}')
+def delete_entity_class(job_id: str, class_id: int, conn=Depends(get_db),
+                        user: dict = Depends(current_user)):
+    require_job_role(conn, job_id, user, 'annotator')
+    deleted = conn.execute('DELETE FROM job_entity_classes WHERE id = ? AND job_id = ?',
+                           (class_id, job_id)).rowcount
+    if not deleted:
+        raise HTTPException(404)
+    conn.commit()
+    return {'ok': True}
+
+
+class ApplyTemplateBody(BaseModel):
+    template_id: int
+
+
+@router.post('/api/jobs/{job_id}/entities/classes/apply-template')
+def apply_entity_template(job_id: str, body: ApplyTemplateBody, conn=Depends(get_db),
+                          user: dict = Depends(current_user)):
+    require_job_role(conn, job_id, user, 'annotator')
+    if store.get_job(conn, job_id) is None:
+        raise HTTPException(404)
+    try:
+        classes = entities.copy_template_into_job(conn, job_id, body.template_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+    conn.commit()
+    return {'classes': classes}
+
+
+@router.get('/api/jobs/{job_id}/entities')
+def list_job_entities(job_id: str, page_id: int | None = Query(default=None),
+                      conn=Depends(get_db), user: dict = Depends(current_user)):
+    require_job_access(conn, job_id, user)
+    if store.get_job(conn, job_id) is None:
+        raise HTTPException(404)
+    classes = entities.ensure_job_classes(conn, job_id)
+    classes_by_id = {c['id']: c for c in classes}
+    if page_id is not None:
+        rows = conn.execute(
+            'SELECT * FROM entities WHERE job_id = ? AND page_id = ? AND deleted = 0 ORDER BY id',
+            (job_id, page_id)).fetchall()
+        lines_by_page = {page_id: entities.ordered_page_lines(conn, page_id)}
+    else:
+        rows = conn.execute(
+            'SELECT * FROM entities WHERE job_id = ? AND deleted = 0 ORDER BY page_id, id',
+            (job_id,)).fetchall()
+        page_ids = {int(r['page_id']) for r in rows}
+        lines_by_page = {pid: entities.ordered_page_lines(conn, pid) for pid in page_ids}
+    return {
+        'classes': classes,
+        'entities': [entities.entity_payload(r, classes_by_id, lines_by_page) for r in rows],
+    }
+
+
+class EntityCreateBody(BaseModel):
+    class_id: int
+    start_line_id: int
+    start_offset: int
+    end_line_id: int
+    end_offset: int
+
+
+@router.post('/api/pages/{page_id}/entities', status_code=201)
+def create_entity(page_id: int, body: EntityCreateBody, conn=Depends(get_db),
+                  user: dict = Depends(current_user)):
+    require_page_access(conn, page_id, user)
+    require_role_on(conn, 'page', page_id, user, 'annotator')
+    page = conn.execute('SELECT id, job_id FROM pages WHERE id = ? AND deleted = 0', (page_id,)).fetchone()
+    if page is None:
+        raise HTTPException(404)
+    job_id = page['job_id']
+    classes = entities.ensure_job_classes(conn, job_id)
+    classes_by_id = {c['id']: c for c in classes}
+    if body.class_id not in classes_by_id:
+        raise HTTPException(400, 'unknown entity class for this dataset')
+    lines = entities.ordered_page_lines(conn, page_id)
+    try:
+        text_snapshot = entities.slice_span_text(
+            lines, body.start_line_id, body.start_offset, body.end_line_id, body.end_offset)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    cur = conn.execute(
+        'INSERT INTO entities (job_id, page_id, class_id, start_line_id, start_offset, '
+        'end_line_id, end_offset, text_snapshot, needs_review, source, author, checked) '
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'human', ?, 1)",
+        (job_id, page_id, body.class_id, body.start_line_id, body.start_offset,
+         body.end_line_id, body.end_offset, text_snapshot, user['username']))
+    conn.commit()
+    row = conn.execute('SELECT * FROM entities WHERE id = ?', (cur.lastrowid,)).fetchone()
+    return entities.entity_payload(row, classes_by_id, {page_id: lines})
+
+
+class EntityPatchBody(BaseModel):
+    class_id: int | None = None
+    start_line_id: int | None = None
+    start_offset: int | None = None
+    end_line_id: int | None = None
+    end_offset: int | None = None
+    checked: bool | None = None
+    needs_review: bool | None = None
+
+
+@router.patch('/api/entities/{entity_id}')
+def patch_entity(entity_id: int, body: EntityPatchBody, conn=Depends(get_db),
+                 user: dict = Depends(current_user)):
+    row = conn.execute('SELECT * FROM entities WHERE id = ? AND deleted = 0', (entity_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404)
+    page_id = int(row['page_id'])
+    job_id = row['job_id']
+    require_page_access(conn, page_id, user)
+    require_role_on(conn, 'page', page_id, user, 'annotator')
+    classes = entities.ensure_job_classes(conn, job_id)
+    classes_by_id = {c['id']: c for c in classes}
+
+    class_id = body.class_id if body.class_id is not None else int(row['class_id'])
+    if class_id not in classes_by_id:
+        raise HTTPException(400, 'unknown entity class for this dataset')
+    s_id = body.start_line_id if body.start_line_id is not None else int(row['start_line_id'])
+    s_off = body.start_offset if body.start_offset is not None else int(row['start_offset'])
+    e_id = body.end_line_id if body.end_line_id is not None else int(row['end_line_id'])
+    e_off = body.end_offset if body.end_offset is not None else int(row['end_offset'])
+    lines = entities.ordered_page_lines(conn, page_id)
+    span_changed = any(f in body.model_fields_set for f in ('start_line_id', 'start_offset', 'end_line_id', 'end_offset'))
+    text_snapshot = row['text_snapshot']
+    if span_changed:
+        try:
+            text_snapshot = entities.slice_span_text(lines, s_id, s_off, e_id, e_off)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+    checked = int(body.checked) if body.checked is not None else int(row['checked'])
+    needs_review = int(body.needs_review) if body.needs_review is not None else (0 if body.checked else int(row['needs_review']))
+    conn.execute(
+        'UPDATE entities SET class_id = ?, start_line_id = ?, start_offset = ?, end_line_id = ?, '
+        "end_offset = ?, text_snapshot = ?, checked = ?, needs_review = ?, updated_at = datetime('now') "
+        'WHERE id = ?',
+        (class_id, s_id, s_off, e_id, e_off, text_snapshot, checked, needs_review, entity_id))
+    conn.commit()
+    updated = conn.execute('SELECT * FROM entities WHERE id = ?', (entity_id,)).fetchone()
+    return entities.entity_payload(updated, classes_by_id, {page_id: lines})
+
+
+@router.delete('/api/entities/{entity_id}')
+def delete_entity(entity_id: int, conn=Depends(get_db), user: dict = Depends(current_user)):
+    row = conn.execute('SELECT page_id FROM entities WHERE id = ? AND deleted = 0', (entity_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404)
+    page_id = int(row['page_id'])
+    require_page_access(conn, page_id, user)
+    require_role_on(conn, 'page', page_id, user, 'annotator')
+    conn.execute("UPDATE entities SET deleted = 1, updated_at = datetime('now') WHERE id = ?", (entity_id,))
+    conn.commit()
+    return {'ok': True}
+
+
+class PretagBody(BaseModel):
+    model_id: int
+
+
+@router.post('/api/pages/{page_id}/entities/pretag')
+def pretag_page_entities(page_id: int, body: PretagBody, conn=Depends(get_db),
+                         user: dict = Depends(current_user)):
+    if not config.ENABLE_LLM_OCR:
+        raise HTTPException(403, 'LLM pre-annotation is disabled on this deployment')
+    require_page_access(conn, page_id, user)
+    require_role_on(conn, 'page', page_id, user, 'annotator')
+    page = conn.execute('SELECT id, job_id FROM pages WHERE id = ? AND deleted = 0', (page_id,)).fetchone()
+    if page is None:
+        raise HTTPException(404)
+    usable = {m['id'] for m in llm.usable_models(conn, user)}
+    if body.model_id not in usable:
+        raise HTTPException(400, 'that LLM model is not available to you')
+    data_use.require_llm(conn, page['job_id'], [body.model_id])
+    try:
+        created = entities.pretag_page(conn, page_id, body.model_id, user)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except llm.SecretUnavailable as exc:
+        raise HTTPException(503, str(exc))
+    except llm_client.LlmError as exc:
+        raise HTTPException(502, str(exc))
+    return {'entities': created}
+
+
+@router.get('/api/jobs/{job_id}/entities/export')
+def export_job_entities(job_id: str, format: str = Query(default='tei'),
+                        conn=Depends(get_db), user: dict = Depends(current_user)):
+    require_job_access(conn, job_id, user)
+    job = store.get_job(conn, job_id)
+    if job is None:
+        raise HTTPException(404)
+    slug = ''.join(ch if ch.isalnum() or ch in '-_' else '_' for ch in job['name']).strip('_') or job_id
+    fmt = format.lower().strip()
+    if fmt == 'tei':
+        xml = entities.export_tei(conn, job_id)
+        return Response(content=xml.encode('utf-8'), media_type='application/xml',
+                        headers={'Content-Disposition': f'attachment; filename="{slug}_entities.tei.xml"'})
+    if fmt == 'json':
+        data = entities.export_json(conn, job_id)
+        return Response(content=json.dumps(data, ensure_ascii=False, indent=2).encode('utf-8'),
+                        media_type='application/json',
+                        headers={'Content-Disposition': f'attachment; filename="{slug}_entities.json"'})
+    if fmt == 'bio':
+        bio = entities.export_bio(conn, job_id)
+        return Response(content=bio.encode('utf-8'), media_type='text/plain; charset=utf-8',
+                        headers={'Content-Disposition': f'attachment; filename="{slug}_entities.bio.txt"'})
+    raise HTTPException(400, 'format must be one of tei, json, bio')

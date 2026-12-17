@@ -38,6 +38,7 @@ import { EvaluationsPage } from './pages/EvaluationsPage'
 import { AugmentationsPage } from './pages/AugmentationsPage'
 import { ConventionsPage } from './pages/ConventionsPage'
 import { DatasetSettingsPage } from './pages/DatasetSettingsPage'
+import { EntitiesPage } from './pages/EntitiesPage'
 import { TranscriptPage } from './pages/TranscriptPage'
 import { NotFoundPage, RouteError } from './pages/NotFoundPage'
 import { SetPasswordPage } from './pages/SetPasswordPage'
@@ -83,6 +84,7 @@ const router = createBrowserRouter([
           { path: '/jobs/:id', element: <JobDetailPage /> },
           { path: '/jobs/:id/settings', element: <DatasetSettingsPage /> },
           { path: '/jobs/:id/transcript', element: <TranscriptPage /> },
+          { path: '/jobs/:id/entities', element: <EntitiesPage /> },
           { path: '/jobs/:id/history', element: <HistoryPage /> },
           // The Corpus tab was folded into the dataset's menus; old links land on the dataset.
           { path: '/jobs/:id/corpus', element: <DatasetRedirect /> },

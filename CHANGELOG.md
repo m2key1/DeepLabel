@@ -34,6 +34,11 @@ the version in the app's footer opens.
 
 ### Added
 
+- Entities mode: a dataset **Entities** tab showing running text beside the scan for tagging
+  people, places, organizations, roles, dates and terms across single or multiple lines via
+  click or keyboard shortcut, with per-dataset classes seeded from a built-in TEI/BIO template,
+  automatic offset realignment (and review flagging) on line edits, LLM page pre-tagging with
+  confirm/correct workflow, and TEI XML, JSON and BIO/CoNLL exports (#38).
 - Assigning pages: a Manager hands a dataset's pages or ranges to its people, the page table
   shows and filters whose each page is, an Annotator's table keeps to their own pages and the
   unassigned ones, and Next in the page viewer goes to your next page (#137).

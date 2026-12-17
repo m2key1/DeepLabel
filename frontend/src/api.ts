@@ -2604,6 +2604,121 @@ export function closeClusterSession(): Promise<{ closed: boolean }> {
   return request('/api/slurm/session', { method: 'DELETE' })
 }
 
+export interface EntityClass {
+  id: number
+  job_id?: string
+  name: string
+  tei_tag: string
+  bio_label: string
+  color: string
+  shortcut: string
+  order_idx: number
+}
+
+export interface EntityTemplate {
+  id: number
+  name: string
+  builtin: boolean
+  classes: EntityClass[]
+}
+
+export interface EntitySpan {
+  id: number
+  job_id: string
+  page_id: number
+  class_id: number
+  class_name: string
+  tei_tag: string
+  bio_label: string
+  color: string
+  start_line_id: number
+  start_offset: number
+  end_line_id: number
+  end_offset: number
+  text: string
+  text_snapshot: string
+  needs_review: boolean
+  source: string
+  author: string
+  checked: boolean
+  created_at: string
+}
+
+export function listEntityTemplates(): Promise<{ templates: EntityTemplate[] }> {
+  return request('/api/entity-templates')
+}
+
+export function listJobEntityClasses(jobId: string): Promise<{ classes: EntityClass[] }> {
+  return request(`/api/jobs/${jobId}/entities/classes`)
+}
+
+export function createEntityClass(
+  jobId: string,
+  body: { name: string; tei_tag?: string; bio_label: string; color?: string; shortcut?: string },
+): Promise<EntityClass> {
+  return request(`/api/jobs/${jobId}/entities/classes`, json('POST', body))
+}
+
+export function patchEntityClass(
+  jobId: string,
+  classId: number,
+  body: Partial<{ name: string; tei_tag: string; bio_label: string; color: string; shortcut: string }>,
+): Promise<EntityClass> {
+  return request(`/api/jobs/${jobId}/entities/classes/${classId}`, json('PATCH', body))
+}
+
+export function deleteEntityClass(jobId: string, classId: number): Promise<{ ok: boolean }> {
+  return request(`/api/jobs/${jobId}/entities/classes/${classId}`, { method: 'DELETE' })
+}
+
+export function listJobEntities(
+  jobId: string,
+  pageId?: number,
+): Promise<{ classes: EntityClass[]; entities: EntitySpan[] }> {
+  const qs = pageId !== undefined ? `?page_id=${pageId}` : ''
+  return request(`/api/jobs/${jobId}/entities${qs}`)
+}
+
+export function createEntity(
+  pageId: number,
+  body: {
+    class_id: number
+    start_line_id: number
+    start_offset: number
+    end_line_id: number
+    end_offset: number
+  },
+): Promise<EntitySpan> {
+  return request(`/api/pages/${pageId}/entities`, json('POST', body))
+}
+
+export function patchEntity(
+  entityId: number,
+  body: Partial<{
+    class_id: number
+    start_line_id: number
+    start_offset: number
+    end_line_id: number
+    end_offset: number
+    checked: boolean
+    needs_review: boolean
+  }>,
+): Promise<EntitySpan> {
+  return request(`/api/entities/${entityId}`, json('PATCH', body))
+}
+
+export function deleteEntity(entityId: number): Promise<{ ok: boolean }> {
+  return request(`/api/entities/${entityId}`, { method: 'DELETE' })
+}
+
+export function pretagPageEntities(pageId: number, modelId: number): Promise<{ entities: EntitySpan[] }> {
+  return request(`/api/pages/${pageId}/entities/pretag`, json('POST', { model_id: modelId }))
+}
+
+export function entityExportUrl(jobId: string, format: 'tei' | 'json' | 'bio'): string {
+  return `/api/jobs/${jobId}/entities/export?format=${format}`
+}
+
 /** How a transform parameter is edited: one number, a low/high pair, a fixed-size tuple,
  *  a choice, a switch, or - for the few union-typed ones - raw JSON. */
 export type AugmentParamKind = 'integer' | 'number' | 'range' | 'tuple' | 'enum' | 'boolean' | 'json'

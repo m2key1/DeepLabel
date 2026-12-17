@@ -1,11 +1,13 @@
 import { Link } from 'react-router-dom'
 
-export type DatasetView = 'pages' | 'transcript' | 'history'
+export type DatasetView = 'pages' | 'transcript' | 'entities' | 'history'
 
 const VIEWS: { view: DatasetView; label: string; path: string; title: string }[] = [
   { view: 'pages', label: 'Pages', path: '', title: 'The pages, their state and the scans' },
   { view: 'transcript', label: 'Transcript', path: '/transcript',
     title: 'Read the recognized text in order - reviewed lines in full ink' },
+  { view: 'entities', label: 'Entities', path: '/entities',
+    title: 'Tag people, places, organizations, dates and terms in the text' },
   { view: 'history', label: 'History', path: '/history', title: 'Every run of the dataset, and the way back from one' },
 ]
 

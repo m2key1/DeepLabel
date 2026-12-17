@@ -10,7 +10,7 @@ from app import (augmentations, caches, config, dataset_sync, geometry, ingest_q
                  llm_queue, store, trainer, training, weights)
 from app.deps import LEGACY_ROLES
 from app.routes import (assignments, augmentations as augmentation_routes, backend_api, bulk, contributors, conventions,
-                        elements,
+                        elements, entities as entity_routes,
                         evaluations, exports, groups, lines, llm, maps, models, pages, people, pipeline, presence,
                         recognize, reference as reference_routes, reviews, runs, search, trainings, transcript,
                         transfers)
@@ -135,6 +135,7 @@ app.include_router(rights_routes.router)
 app.include_router(conventions.router)
 app.include_router(pages.router)
 app.include_router(elements.router)
+app.include_router(entity_routes.router)
 app.include_router(lines.router)
 app.include_router(exports.router)
 app.include_router(transcript.router)

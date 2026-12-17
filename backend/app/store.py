@@ -575,6 +575,55 @@ CREATE TABLE IF NOT EXISTS slurm_users (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- Named entity templates, per-dataset entity classes, and text spans (#38).
+CREATE TABLE IF NOT EXISTS entity_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    builtin INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS entity_template_classes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    template_id INTEGER NOT NULL REFERENCES entity_templates(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    tei_tag TEXT NOT NULL,
+    bio_label TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '#2563eb',
+    shortcut TEXT NOT NULL DEFAULT '',
+    order_idx INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(template_id, name)
+);
+CREATE TABLE IF NOT EXISTS job_entity_classes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    tei_tag TEXT NOT NULL,
+    bio_label TEXT NOT NULL,
+    color TEXT NOT NULL DEFAULT '#2563eb',
+    shortcut TEXT NOT NULL DEFAULT '',
+    order_idx INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(job_id, name)
+);
+CREATE TABLE IF NOT EXISTS entities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    class_id INTEGER NOT NULL REFERENCES job_entity_classes(id) ON DELETE CASCADE,
+    start_line_id INTEGER NOT NULL REFERENCES lines(id) ON DELETE CASCADE,
+    start_offset INTEGER NOT NULL,
+    end_line_id INTEGER NOT NULL REFERENCES lines(id) ON DELETE CASCADE,
+    end_offset INTEGER NOT NULL,
+    text_snapshot TEXT NOT NULL DEFAULT '',
+    needs_review INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'human',
+    author TEXT NOT NULL DEFAULT '',
+    checked INTEGER NOT NULL DEFAULT 0,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_entities_page ON entities(page_id, deleted);
+CREATE INDEX IF NOT EXISTS idx_entities_lines ON entities(start_line_id, end_line_id);
 -- One model a connection offers. Several per connection is the point: one endpoint, one
 -- credential, many models to read a page with. The prompt lives here rather than on the
 -- connection because how a model must be asked is a property of that model.
@@ -1444,7 +1493,8 @@ def _prepare_connection(conn: sqlite3.Connection, db_path: Path) -> sqlite3.Conn
     # existed, from the legacy default. Idempotent: only jobs with no rows yet.
     # The task list is spelled out rather than imported: ingest imports store, so store
     # cannot import ingest.TILE_TASKS back. Keep the two in sync.
-    from app import layout_templates, map_classes
+    from app import entities, layout_templates, map_classes
+    entities.seed_builtin_template(conn)
     template_cols = {row[1] for row in conn.execute('PRAGMA table_info(layout_templates)')}
     if 'outside_order' not in template_cols:
         conn.execute("ALTER TABLE layout_templates ADD COLUMN outside_order TEXT NOT NULL DEFAULT 'from_page'")
