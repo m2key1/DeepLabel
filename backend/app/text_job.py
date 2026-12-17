@@ -381,10 +381,7 @@ def phase_lines(conn, job_id: str, stage, line_mode: str):
         for order_idx, poly in enumerate(sorted(polygons, key=_reading_key)):
             cur = conn.execute('INSERT INTO lines (element_id, order_idx, polygon) VALUES (?,?,?)',
                                (element_id, order_idx, json.dumps(poly)))
-            store.log_revision(conn, 'line', cur.lastrowid, job_id, stage.author, 'create',
-                               {'id': cur.lastrowid, 'element_id': element_id, 'order_idx': order_idx,
-                                'polygon': poly, 'text': None, 'corrected_text': None,
-                                'confidence': None, 'checked': False})
+            store.log_line(conn, cur.lastrowid, stage.author, 'create')
             total_lines += 1
 
     for page in pages:
@@ -478,10 +475,7 @@ def phase_relines(conn, job_id: str, stage, stale):
             for order_idx, poly in enumerate(polygons):
                 cur = conn.execute('INSERT INTO lines (element_id, order_idx, polygon) VALUES (?,?,?)',
                                    (element['id'], order_idx, json.dumps(poly)))
-                store.log_revision(conn, 'line', cur.lastrowid, job_id, stage.author, 'create',
-                                   {'id': cur.lastrowid, 'element_id': element['id'], 'order_idx': order_idx,
-                                    'polygon': poly, 'text': None, 'corrected_text': None,
-                                    'confidence': None, 'checked': False})
+                store.log_line(conn, cur.lastrowid, stage.author, 'create')
             conn.execute('UPDATE elements SET lines_bbox = bbox WHERE id = ?', (element['id'],))
         counts = candidates.rematch_page(conn, page_id)
         if counts['restored']:
