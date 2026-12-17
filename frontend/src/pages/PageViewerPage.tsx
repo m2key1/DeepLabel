@@ -178,6 +178,11 @@ const CLOSE_SLOP_PX = 12
 const FREEHAND_STEP_PX = 3
 const FREEHAND_TOLERANCE_PX = 2
 const BRUSH_KEY = 'deeplabel.viewer.brushRadius'
+const FILL_KEY = 'deeplabel.viewer.fill'
+// Two tints taken in turn, so lines that touch still read as two. Neither is the accent or
+// the warning colour, which mean hovered and gathered.
+const LINE_FILLS = ['var(--ui-series-1)', 'var(--ui-series-5)']
+  .map((colour) => `color-mix(in srgb, ${colour} 25%, transparent)`)
 // What the brush has reached during one sweep, so the whole sweep persists at once and
 // undoes in one step.
 interface EraseStroke {
@@ -301,6 +306,11 @@ export function PageViewerPage() {
   const [showLabels, setShowLabels] = useState(pageOverlays.labels)
   const [showConfidence, setShowConfidence] = useState(pageOverlays.confidence)
   const [showOrder, setShowOrder] = useState(pageOverlays.order)
+  // Tints every shape on the scan, in the view and in edit mode alike.
+  const [showFill, setShowFill] = useState(() => localStorage.getItem(FILL_KEY) === '1')
+  useEffect(() => {
+    localStorage.setItem(FILL_KEY, showFill ? '1' : '0')
+  }, [showFill])
   const [sortMode, setSortMode] = useState<SortMode>('reading')
   const [lineSort, setLineSort] = useState<'reading' | 'line' | 'min' | 'avg'>('reading')
   const [editingId, setEditingId] = useState<number | null>(null)
@@ -569,6 +579,11 @@ export function PageViewerPage() {
       .sort((a, b) => a.order_idx - b.order_idx)
       .flatMap((e) => [...e.lines].sort((a, b) => a.order_idx - b.order_idx))
   }, [page])
+  // By place on the whole page, so hiding lines or opening one box recolours nothing.
+  const lineFill = useMemo(
+    () => new Map(pageLines.map((l, i) => [l.id, LINE_FILLS[i % LINE_FILLS.length]])),
+    [pageLines],
+  )
   // How far the OCR fell from what people settled on, over the lines they have checked
   // off - the same set a training snapshot is cut from, so the page says what it is about
   // to contribute. Recomputed from the lines in hand, so a correction moves it at once.
@@ -2676,7 +2691,10 @@ export function PageViewerPage() {
                   : { x: el.bbox[0], y: el.bbox[1], width: el.bbox[2] - el.bbox[0], height: el.bbox[3] - el.bbox[1] })}
                 fill={inMerge('element', el.id)
                   ? 'color-mix(in srgb, var(--ui-warn) 20%, transparent)'
-                  : lit ? classColor(el.class_name, 0.15) : 'transparent'}
+                  // A container encloses the rest, so its tint would wash over theirs; the
+                  // selected shape stays clear to show the ink its corners are set against.
+                  : lit || (showFill && !sel && el.kind !== 'container')
+                    ? classColor(el.class_name, lit && showFill ? 0.3 : 0.15) : 'transparent'}
                 stroke={classColor(el.class_name)}
                 strokeWidth={sel || lit ? 2.5 : 1.25}
                 strokeOpacity={ghost ? 0.4 : 1}
@@ -2715,7 +2733,9 @@ export function PageViewerPage() {
                 data-id={l.id}
                 data-merged={inMerge('line', l.id) || undefined}
                 points={pagePoints(l)}
-                fill={inMerge('line', l.id) ? 'color-mix(in srgb, var(--ui-warn) 20%, transparent)' : 'transparent'}
+                fill={inMerge('line', l.id)
+                  ? 'color-mix(in srgb, var(--ui-warn) 20%, transparent)'
+                  : showFill && !ghost ? lineFill.get(l.id) : 'transparent'}
                 stroke={ghost || erasable ? 'var(--ui-accent)' : 'color-mix(in srgb, var(--ui-accent) 55%, transparent)'}
                 strokeWidth={ghost ? 2.5 : erasable ? 1.5 : 1}
                 strokeOpacity={ghost ? 0.4 : 1}
@@ -2974,7 +2994,9 @@ export function PageViewerPage() {
             {...(Shape === 'polygon'
               ? { points: el.polygon!.map(([x, y]) => `${x},${y}`).join(' ') }
               : { x: el.bbox[0], y: el.bbox[1], width: el.bbox[2] - el.bbox[0], height: el.bbox[3] - el.bbox[1] })}
-            fill={showConfidence ? confStroke(elMinConf(el)) : 'transparent'}
+            data-testid="view-box"
+            fill={showConfidence ? confStroke(elMinConf(el))
+              : showFill ? classColor(el.class_name, 0.15) : 'transparent'}
             fillOpacity={showConfidence ? 0.12 : undefined}
             stroke={showConfidence ? confStroke(elMinConf(el)) : classColor(el.class_name)}
             strokeWidth={1.25}
@@ -2985,7 +3007,7 @@ export function PageViewerPage() {
         })}
       </svg>
     ),
-    [shownContainers, shownElements, showConfidence, overlayClick, overlayOver, outlines],
+    [shownContainers, shownElements, showConfidence, showFill, overlayClick, overlayOver, outlines],
   )
 
   const contextLabels = useMemo(
@@ -3015,7 +3037,8 @@ export function PageViewerPage() {
             y={el.bbox[1]}
             width={el.bbox[2] - el.bbox[0]}
             height={el.bbox[3] - el.bbox[1]}
-            fill={showConfidence ? confStroke(elMinConf(el)) : classColor(el.class_name, 0.15)}
+            fill={showConfidence ? confStroke(elMinConf(el))
+              : showFill && el.id !== hoveredEl ? 'none' : classColor(el.class_name, 0.15)}
             fillOpacity={showConfidence ? 0.3 : undefined}
             stroke={showConfidence ? confStroke(elMinConf(el)) : classColor(el.class_name)}
             strokeWidth={2.5}
@@ -3091,11 +3114,19 @@ export function PageViewerPage() {
       {lines.map((line) => {
         const hot = hoveredLine === line.id || activeLine === line.id
         const heat = showConfidence && line.conf_profile
+        const tint = (percent: number) => `color-mix(in srgb, var(--ui-accent) ${percent}%, transparent)`
+        // 'transparent', not 'none': the inside of a line has to keep taking the pointer.
+        const fill = heat ? `url(#${prefix}-${line.id})`
+          : showFill && !showConfidence
+            ? activeLine === line.id ? 'transparent' : hot ? tint(45) : lineFill.get(line.id)
+            : tint(hot ? 25 : 6)
         return (
           <polygon
             key={line.id}
             points={pointsFn(line)}
-            fill={heat ? `url(#${prefix}-${line.id})` : hot ? 'color-mix(in srgb, var(--ui-accent) 25%, transparent)' : 'color-mix(in srgb, var(--ui-accent) 6%, transparent)'}
+            data-testid="view-line"
+            data-id={line.id}
+            fill={fill}
             fillOpacity={heat ? (hot ? 0.7 : 0.45) : undefined}
             stroke={showConfidence ? confStroke(line.confidence) : hot ? 'var(--ui-accent)' : 'color-mix(in srgb, var(--ui-accent) 90%, transparent)'}
             strokeWidth={hot ? 2.5 : 1.5}
@@ -3906,6 +3937,8 @@ export function PageViewerPage() {
                   <GroupButton on={showLinePolys} onClick={toggleLinePolys}>Lines</GroupButton>
                 </>
               )}
+              <GroupButton on={showFill} title="Tint the shapes on the scan"
+                           onClick={() => setShowFill((v) => !v)}>Fill</GroupButton>
               <GroupButton on={showLabels} onClick={() => setShowLabels((v) => !v)}>Labels</GroupButton>
               <GroupButton on={showConfidence && !editing} disabled={editing}
                            title={editing ? 'Not shown while editing' : undefined}

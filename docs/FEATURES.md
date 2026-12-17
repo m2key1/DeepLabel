@@ -307,6 +307,10 @@ Press `e` to edit the page.
   shown). The eye beside each heading (Lines, Content, Containers) does the same for the
   classes under it. Showing them again leaves hidden any class you had hidden by its own eye.
   The eyes stay as you left them, and the view keeps its own setting.
+- Fill in the top bar tints every shape shown on the scan, in the view and in edit mode:
+  boxes in their class colour, lines in two colours in turn so lines that touch stay
+  apart. Containers keep only their outline, the selected shape stays clear, and
+  Confidence shows its own colours instead. Your browser remembers the setting.
 - Labels tags every box with its class name in edit mode too; Confidence is off while
   editing and comes back when you return to viewing. A tag is written in black or white,
   whichever reads better on its class colour, also for a colour you chose.

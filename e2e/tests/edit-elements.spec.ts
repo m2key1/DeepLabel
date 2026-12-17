@@ -309,6 +309,40 @@ test.describe('Scenario: working on several boxes at once', () => {
     await expect(boxes).toHaveCount(els.length - 1)
   })
 
+  test('Fill tints the boxes and lines, and leaves the selected one clear', async ({ page }) => {
+    const { jobId, pageId } = await seedEditor(page)
+    const els = await elements(jobId, pageId)
+    const box = page.locator(`[data-testid="region-box"][data-id="${paragraph(els).id}"]`)
+    const lines = page.getByTestId('line-poly')
+    const fills = () => lines.evaluateAll((all) => all.map((l) => l.getAttribute('fill')))
+    const fill = page.getByRole('button', { name: 'Fill', exact: true })
+    await expect(lines).not.toHaveCount(0)
+    await page.mouse.move(0, 0)
+    expect(new Set(await fills())).toEqual(new Set(['transparent']))
+    await expect(box).toHaveAttribute('fill', 'transparent')
+
+    await fill.click()
+    await expect(box).not.toHaveAttribute('fill', 'transparent')
+    const tinted = await fills()
+    expect(tinted).not.toContain('transparent')
+    // Neighbours in reading order never share a tint.
+    expect(tinted.length).toBeGreaterThan(1)
+    tinted.slice(1).forEach((f, i) => expect(f).not.toBe(tinted[i]))
+
+    // Remembered, and shared with the view.
+    await page.reload()
+    await expect(page.getByTestId('view-box').first()).not.toHaveAttribute('fill', 'transparent')
+    await enterEditMode(page)
+    await expect(box).not.toHaveAttribute('fill', 'transparent')
+
+    await clickAt(page, PARAGRAPH_GAP)
+    await page.mouse.move(0, 0)
+    await expect(box).toHaveAttribute('fill', 'transparent')
+
+    await fill.click()
+    expect(new Set(await fills())).toEqual(new Set(['transparent']))
+  })
+
   test('the gathered set is deleted in one go', async ({ page }) => {
     const { jobId, pageId } = await seedEditor(page)
     const els = await elements(jobId, pageId)
