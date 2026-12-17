@@ -30,7 +30,7 @@ import { comboLabel, eventCombo, useSettings } from '../settings'
 import { PresenceBanner } from '../components/presence/PresenceBanner'
 import { usePresence, usePresenceLocation } from '../presence'
 import { AddClassDialog, RemoveClassDialog } from '../components/tile/ClassDialogs'
-import { Button } from '../components/ui/Button'
+import { Button, Toggle } from '../components/ui/Button'
 import { Check, Select } from '../components/ui/Field'
 import { Segmented } from '../components/ui/Segmented'
 import { EditorShell } from '../editor/EditorShell'
@@ -43,6 +43,7 @@ import type { Tool } from '../editor/types'
 import { ShortcutSheet } from '../editor/ShortcutSheet'
 import { StatusBar } from '../editor/StatusBar'
 import { useZoomReadout } from '../editor/useZoomReadout'
+import { coalescedPointers, isDrawPointer, isPenEraser } from '../editor/pointerInput'
 import { hexToRgb, rgbToHex } from '../lib/color'
 import { useAutoClear } from '../messages'
 
@@ -235,6 +236,14 @@ export function TileEditorPage() {
   const [marquee, setMarquee] = useState<{ a: Pt; b: Pt } | null>(null)
   // Select tool: vertices picked to be moved or removed together, across shapes.
   const [picks, setPicks] = useState<PickedVertex[]>([])
+  // Touch/stylus equivalents for Shift (multi-pick/gather), double-click (add corner),
+  // and right-click (remove corner).
+  const [multiToggle, setMultiToggle] = useState(false)
+  const [vertexMode, setVertexMode] = useState<'drag' | 'add' | 'remove'>('drag')
+  const lastPointerTypeRef = useRef<string>('mouse')
+  const insertVertexAtCursorRef = useRef<(e: { stopPropagation(): void; clientX: number; clientY: number }) => void>(
+    () => undefined,
+  )
   const [edgeInfo, setEdgeInfo] = useState<{ configured: boolean; methods: EdgeMethod[] } | null>(null)
   const [edgeMethod, setEdgeMethod] = useState('')
   const [edgeMethodsFailed, setEdgeMethodsFailed] = useState(false)
@@ -899,10 +908,15 @@ export function TileEditorPage() {
   // start joins what it begins on and its end what it reaches - while the points between
   // follow the hand and are then thinned to the ones that bend the line.
   const onDrawDown = (e: React.PointerEvent) => {
-    if (tool !== 'draw' || handHeld || readOnly || busy || e.button !== 0 || e.altKey) return
+    if (tool !== 'draw' || readOnly || busy || !isDrawPointer(e, handHeld)) return
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     const base: Draft = draft ?? { pts: [], holeFor: null }
     if (base.holeFor === null && refuseWithoutClass()) return
+    const isPen = e.pointerType === 'pen'
+    if (isPen) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
     const pressed: Pt = [e.clientX, e.clientY]
     const placed = base.pts.length
     const start = toNorm(e.clientX, e.clientY)
@@ -910,20 +924,30 @@ export function TileEditorPage() {
     const show = (pts: Ring) => setDraft({ pts: [...base.pts, ...pts], holeFor: base.holeFor })
     drag.begin(e, {
       onMove: (ev) => {
-        if (!run) {
-          if (Math.hypot(ev.clientX - pressed[0], ev.clientY - pressed[1]) < CLICK_SLOP_PX) return
-          run = [snapPoint(start)]
-          setStrokeFrom(placed)
+        let added = false
+        for (const sample of coalescedPointers(ev)) {
+          if (!run) {
+            if (Math.hypot(sample.clientX - pressed[0], sample.clientY - pressed[1]) < CLICK_SLOP_PX) continue
+            run = [snapPoint(start)]
+            setStrokeFrom(placed)
+          }
+          const pt = toNorm(sample.clientX, sample.clientY)
+          const last = run[run.length - 1]
+          if (Math.hypot((pt[0] - last[0]) * displayW, (pt[1] - last[1]) * displayH) < FREEHAND_STEP_PX) continue
+          run.push(pt)
+          added = true
         }
-        const pt = toNorm(ev.clientX, ev.clientY)
-        const last = run[run.length - 1]
-        if (Math.hypot((pt[0] - last[0]) * displayW, (pt[1] - last[1]) * displayH) < FREEHAND_STEP_PX) return
-        run.push(pt)
-        show(run)
+        if (run && added) show(run)
       },
-      onEnd: () => {
+      onEnd: (ev) => {
         setStrokeFrom(null)
-        if (!run) return
+        if (!run) {
+          if (isPen) {
+            swallowNextClick.current = true
+            placeVertex({ clientX: ev.clientX, clientY: ev.clientY, detail: 1 })
+          }
+          return
+        }
         swallowNextClick.current = true // the click that follows the release must not add a vertex
         run[run.length - 1] = snapPoint(run[run.length - 1])
         const pts = [...base.pts, ...simplifyPolyline(run, FREEHAND_TOLERANCE_PX / zoom, tileW, tileH)]
@@ -1015,6 +1039,7 @@ export function TileEditorPage() {
         swallowNextClick.current = false
         return
       }
+      if (lastPointerTypeRef.current === 'touch') return
       if (e.altKey || e.button !== 0 || panning) return
       if (tool === 'erase') return // the eraser works on drag; a click must not select
       if (tool === 'draw' || tool === 'detect') {
@@ -1028,6 +1053,10 @@ export function TileEditorPage() {
       }
       if (draft?.redraw) {
         placeVertex(e)
+        return
+      }
+      if (vertexMode === 'add' && selectedId !== null) {
+        insertVertexAtCursorRef.current(e)
         return
       }
       // A press on a shape is handled on the shape itself; a click that reaches the canvas
@@ -1046,8 +1075,8 @@ export function TileEditorPage() {
       if (near && near.distPx <= INSERT_HIT_PX) return
       setSelectedId(null)
     },
-    [tool, panning, regions, selectedId, draft, cutArmed, mergeSet, picks, toNorm, placeVertex, cutSelectedAt, edgeHitOf,
-     scheduleDeselect],
+    [tool, panning, regions, selectedId, draft, cutArmed, vertexMode, mergeSet, picks, toNorm, placeVertex,
+     cutSelectedAt, edgeHitOf, scheduleDeselect],
   )
 
   const onSvgMove = useCallback(
@@ -1081,6 +1110,7 @@ export function TileEditorPage() {
       swallowNextClick.current = false
       return
     }
+    if (lastPointerTypeRef.current === 'touch') return
     // The hand pans, and the click that ends an alt-drag is not a vertex either.
     if (e.altKey || e.button !== 0 || panning) return
     placeVertex(e)
@@ -1107,7 +1137,8 @@ export function TileEditorPage() {
   // captured while no shape is being drawn, so every control behaves normally.
   useEffect(() => {
     if (!drawingAnchored) return
-    const outside = (t: EventTarget | null) => !paneRef.current?.contains(t as Node)
+    const outside = (t: EventTarget | null) =>
+      !paneRef.current?.contains(t as Node) && !(t instanceof Element && t.closest('[data-editor-control]'))
     const onClick = (e: MouseEvent) => {
       if (e.button !== 0 || e.altKey || panning || !outside(e.target)) return
       // preventDefault as well as stopPropagation: a router <Link> navigates natively once
@@ -1147,11 +1178,12 @@ export function TileEditorPage() {
   // Dragging a box: the ring is built on release, so both shapes reach runDetect the
   // same way.
   const onDetectDown = (e: React.PointerEvent) => {
-    if (tool !== 'detect' || handHeld || areaShape !== 'rect' || readOnly || busy) return
-    if (e.button !== 0 || e.altKey) return // alt/middle still pan
+    if (tool !== 'detect' || areaShape !== 'rect' || readOnly || busy) return
+    if (!isDrawPointer(e, handHeld)) return // fingers/alt/middle/hand still pan
     if (refuseWithoutClass()) return
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     e.preventDefault()
+    if (e.pointerType === 'pen') e.stopPropagation()
     const box = { a: toNorm(e.clientX, e.clientY), b: toNorm(e.clientX, e.clientY) }
     setMarquee({ ...box })
     drag.begin(e, {
@@ -1179,11 +1211,23 @@ export function TileEditorPage() {
   // ends move together. Shift adds to the picks. A press that barely moves is a click and
   // is left to onSvgClick, where it deselects - or opens a double-click insert.
   const onPickDown = (e: React.PointerEvent) => {
-    if (tool !== 'select' || handHeld || readOnly || busy) return
-    if (e.button !== 0 || e.altKey || cutArmed || draft) return
+    if (tool !== 'select' || readOnly || busy) return
+    if (!isDrawPointer(e, handHeld)) return
+    if (e.pointerType === 'pen' && (cutArmed || draft?.redraw || (vertexMode === 'add' && selectedId !== null))) {
+      e.preventDefault()
+      e.stopPropagation()
+      swallowNextClick.current = true
+      if (cutArmed) void cutSelectedAt(toNorm(e.clientX, e.clientY))
+      else if (draft?.redraw) placeVertex({ clientX: e.clientX, clientY: e.clientY, detail: 1 })
+      else insertVertexAtCursor(e)
+      return
+    }
+    if (cutArmed || draft) return
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     e.preventDefault()
-    const shift = e.shiftKey
+    const isPen = e.pointerType === 'pen'
+    if (isPen) e.stopPropagation()
+    const shift = e.shiftKey || multiToggle
     const box = { a: toNorm(e.clientX, e.clientY), b: toNorm(e.clientX, e.clientY) }
     let shown = false
     drag.begin(e, {
@@ -1195,7 +1239,15 @@ export function TileEditorPage() {
         setMarquee({ ...box })
       },
       onEnd: () => {
-        if (!shown) return
+        if (!shown) {
+          if (isPen) {
+            swallowNextClick.current = true
+            if (mergeSet.size) setMergeSet(new Set())
+            if (picks.length) setPicks([])
+            setSelectedId(null)
+          }
+          return
+        }
         setMarquee(null)
         swallowNextClick.current = true // the click this release makes must not deselect
         cancelDeselect()
@@ -1240,7 +1292,13 @@ export function TileEditorPage() {
     setAreaDraft(null)
     setMarquee(null)
     setPicks([])
+    setMultiToggle(false)
+    setVertexMode('drag')
   }, [tool, areaShape])
+
+  useEffect(() => {
+    if (selectedId === null) setVertexMode('drag')
+  }, [selectedId])
 
   // --- eraser brush ---------------------------------------------------------
 
@@ -1295,13 +1353,14 @@ export function TileEditorPage() {
   )
 
   const onEraseDown = (e: React.PointerEvent) => {
-    // Alt/middle-button belong to the pan gesture, which must keep working in this tool.
-    if (tool !== 'erase' || handHeld || readOnly || busy || e.button !== 0 || e.altKey) return
+    // Fingers, Alt, middle-button and Hand tool pan; stylus eraser end erases in any tool.
+    if ((tool !== 'erase' && !isPenEraser(e)) || readOnly || busy || !isDrawPointer(e, handHeld)) return
     // preventDefault keeps the drag from selecting the page, but it also freezes focus:
     // without this the radius input stays focused and goes on eating Ctrl+Z and the
     // other hotkeys, which the keydown handler ignores while an input has focus.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
     e.preventDefault()
+    if (e.pointerType === 'pen') e.stopPropagation()
     const pt = toNorm(e.clientX, e.clientY)
     const stroke: EraseStroke = {
       touched: new Set(), after: new Map(), deletedIds: new Set(), loaded: new Map(), regions: regions.slice(), last: pt,
@@ -1309,10 +1368,12 @@ export function TileEditorPage() {
     applyBrush(stroke, pt, pt)
     drag.begin(e, {
       onMove: (ev) => {
-        const cur = toNorm(ev.clientX, ev.clientY)
-        setCursor(cur)
-        applyBrush(stroke, stroke.last, cur)
-        stroke.last = cur
+        for (const sample of coalescedPointers(ev)) {
+          const cur = toNorm(sample.clientX, sample.clientY)
+          setCursor(cur)
+          applyBrush(stroke, stroke.last, cur)
+          stroke.last = cur
+        }
       },
       onEnd: () => void persistStroke(stroke),
       onCancel: () => void persistStroke(stroke),
@@ -1324,7 +1385,7 @@ export function TileEditorPage() {
   // The drag owns the ring it is reshaping: `gestureOverlay` displays it on top of
   // EditQueue, and the release persists from the drag's copy.
   const startVertexDrag = (e: React.PointerEvent, r: Region, ringIdx: number, index: number) => {
-    if (readOnly || handHeld || e.button !== 0) return
+    if (readOnly || !isDrawPointer(e, handHeld)) return
     e.stopPropagation()
     e.preventDefault()
     const ring = toPoly(r)[ringIdx].slice()
@@ -1421,8 +1482,13 @@ export function TileEditorPage() {
   // A press on a dot: Shift toggles its pick; on a picked dot it moves the picks; on any
   // other dot the picks are let go and that one vertex is dragged as it always was.
   const onHandleDown = (e: React.PointerEvent, r: Region, ringIdx: number, index: number) => {
-    if (readOnly || handHeld || e.button !== 0) return
-    if (e.shiftKey) {
+    if (readOnly || !isDrawPointer(e, handHeld)) return
+    if (vertexMode === 'remove') {
+      swallowNextClick.current = true
+      deleteVertex(e, r, ringIdx, index)
+      return
+    }
+    if (e.shiftKey || multiToggle) {
       e.stopPropagation()
       e.preventDefault()
       swallowNextClick.current = true // its click would reach the canvas and drop the picks
@@ -1488,7 +1554,7 @@ export function TileEditorPage() {
   // A press on a shape's body: released in place it is a click - select it, or with Shift
   // gather it for a merge - and dragged it moves the whole shape.
   const startRegionDrag = (e: React.PointerEvent, r: Region) => {
-    const shift = e.shiftKey
+    const shift = e.shiftKey || multiToggle
     const from = toNorm(e.clientX, e.clientY)
     let moved: Region | null = null
     drag.begin(e, {
@@ -1516,7 +1582,12 @@ export function TileEditorPage() {
     })
   }
 
-  const deleteVertex = (e: React.MouseEvent, r: Region, ringIdx: number, index: number) => {
+  const deleteVertex = (
+    e: { preventDefault(): void; stopPropagation(): void },
+    r: Region,
+    ringIdx: number,
+    index: number,
+  ) => {
     e.preventDefault()
     e.stopPropagation()
     if (readOnly) return
@@ -1540,7 +1611,13 @@ export function TileEditorPage() {
 
   // `at` places the new vertex explicitly (double-click on the outline); without it the
   // edge's midpoint is used (the midpoint handles).
-  const insertVertex = (e: React.MouseEvent, r: Region, ringIdx: number, edgeIndex: number, at?: Pt) => {
+  const insertVertex = (
+    e: { stopPropagation(): void },
+    r: Region,
+    ringIdx: number,
+    edgeIndex: number,
+    at?: Pt,
+  ) => {
     e.stopPropagation()
     if (readOnly) return
     const ring = toPoly(r)[ringIdx]
@@ -1561,7 +1638,7 @@ export function TileEditorPage() {
   // bend, so the intended target is never ambiguous, and pulling a vertex out to a distant
   // spot is exactly the fiddly drag this gesture replaces. A polygon keeps the radius —
   // sight-unseen, a double-click in open space should not reshape it.
-  const insertVertexAtCursor = (e: React.MouseEvent) => {
+  const insertVertexAtCursor = (e: { stopPropagation(): void; clientX: number; clientY: number }) => {
     const r = regions.find((x) => x.id === selectedId)
     if (readOnly || tool !== 'select' || !r) return
     const at = toNorm(e.clientX, e.clientY)
@@ -1572,6 +1649,7 @@ export function TileEditorPage() {
     if (hit.vertexDistPx < VERTEX_HIT_PX) return
     insertVertex(e, r, hit.ringIdx, hit.edgeIndex, at)
   }
+  insertVertexAtCursorRef.current = insertVertexAtCursor
 
   // --- region-level actions -------------------------------------------------
 
@@ -2009,6 +2087,56 @@ export function TileEditorPage() {
             detectDisabled={detectUnavailable}
             readOnly={readOnly}
           />
+          {!readOnly && (tool === 'select' || (draft && draft.pts.length >= (isRingDraft(draft) ? 3 : 2)) || (areaDraft && areaDraft.length >= 3)) && (
+            <div data-testid="tile-touch-controls" data-editor-control="true" className="flex shrink-0 flex-wrap gap-1">
+              {tool === 'select' && (
+                <>
+                  <Toggle
+                    on={multiToggle}
+                    data-testid="tile-toggle-multi"
+                    title="Multi-pick corners or gather shapes without holding Shift"
+                    onClick={() => setMultiToggle((v) => !v)}
+                    className="flex-1 justify-center whitespace-nowrap px-1.5 text-[11px]"
+                  >
+                    Multi
+                  </Toggle>
+                  {selected && (
+                    <>
+                      <Toggle
+                        on={vertexMode === 'add'}
+                        data-testid="tile-add-vertex"
+                        title="Tap an outline to add a corner without double-clicking"
+                        onClick={() => setVertexMode((m) => (m === 'add' ? 'drag' : 'add'))}
+                        className="flex-1 justify-center whitespace-nowrap px-1.5 text-[11px]"
+                      >
+                        + Corner
+                      </Toggle>
+                      <Toggle
+                        on={vertexMode === 'remove'}
+                        data-testid="tile-remove-vertex"
+                        title="Tap any corner to remove it without right-clicking"
+                        onClick={() => setVertexMode((m) => (m === 'remove' ? 'drag' : 'remove'))}
+                        className="flex-1 justify-center whitespace-nowrap px-1.5 text-[11px]"
+                      >
+                        - Corner
+                      </Toggle>
+                    </>
+                  )}
+                </>
+              )}
+              {((draft && draft.pts.length >= (isRingDraft(draft) ? 3 : 2)) || (areaDraft && areaDraft.length >= 3)) && (
+                <Button
+                  size="xs"
+                  variant="primary"
+                  data-testid="tile-finish-draft"
+                  onClick={() => finishDraft()}
+                  className="w-full"
+                >
+                  Finish shape
+                </Button>
+              )}
+            </div>
+          )}
           {tool === 'erase' && (
             <div>
               <BrushPanel radius={brushRadius} onRadius={setBrushRadius} />
@@ -2076,6 +2204,7 @@ export function TileEditorPage() {
             </div>
           )}
           <PenPanel
+            className="shrink-0"
             pens={drawable.map((c, i) => ({
               key: c.id, label: c.name, color: rgbToHex(c.color), digit: i < 9 ? i + 1 : null,
             }))}
@@ -2158,7 +2287,7 @@ export function TileEditorPage() {
                 <input
                   type="range" min={0} max={1} step={0.05} value={fillOpacity}
                   onChange={(e) => setFillOpacity(Number(e.target.value))}
-                  onMouseUp={(e) => e.currentTarget.blur()}
+                  onPointerUp={(e) => e.currentTarget.blur()}
                   className="w-full accent-accent"
                 />
               </label>
@@ -2170,7 +2299,7 @@ export function TileEditorPage() {
                   data-testid="line-opacity"
                   type="range" min={0} max={1} step={0.05} value={lineOpacity}
                   onChange={(e) => setLineOpacity(Number(e.target.value))}
-                  onMouseUp={(e) => e.currentTarget.blur()}
+                  onPointerUp={(e) => e.currentTarget.blur()}
                   className="w-full accent-accent"
                 />
               </label>
@@ -2181,7 +2310,7 @@ export function TileEditorPage() {
                 data-testid="handle-opacity"
                 type="range" min={0} max={1} step={0.05} value={handleOpacity}
                 onChange={(e) => setHandleOpacity(Number(e.target.value))}
-                onMouseUp={(e) => e.currentTarget.blur()}
+                onPointerUp={(e) => e.currentTarget.blur()}
                 className="w-full accent-accent"
               />
             </label>
@@ -2235,7 +2364,7 @@ export function TileEditorPage() {
                       type="range" min={1} max={25} step={1} value={previewWidth}
                       list="export-width-ticks"
                       onChange={(e) => setPreviewWidth(Number(e.target.value))}
-                      onMouseUp={(e) => e.currentTarget.blur()}
+                      onPointerUp={(e) => e.currentTarget.blur()}
                       className="w-full accent-accent"
                     />
                     <datalist id="export-width-ticks">
@@ -2313,6 +2442,13 @@ export function TileEditorPage() {
         <div
           ref={paneRef}
           onPointerDown={(e) => {
+            lastPointerTypeRef.current = e.pointerType
+            swallowNextClick.current = false
+            if (drag.isDragging() && e.pointerType === 'touch') {
+              e.preventDefault()
+              e.stopPropagation()
+              return
+            }
             onPanStart(e)
             // The blank space around the tile starts a box too: it is the only place to
             // begin one that must take in dots sitting on the tile's own border.
@@ -2326,7 +2462,8 @@ export function TileEditorPage() {
             if (!fromCanvas(e.target)) finishDraft()
           }}
           onContextMenu={onPaneContextMenu}
-          className="no-scrollbar relative min-w-0 flex-1 overflow-hidden bg-ground"
+          style={{ WebkitTouchCallout: 'none' }}
+          className="no-scrollbar relative min-w-0 flex-1 select-none overflow-hidden bg-ground touch-none"
         >
           <div ref={tileRefs.host} className="absolute inset-0" />
           {page && (
@@ -2340,18 +2477,36 @@ export function TileEditorPage() {
                 width="100%"
                 height="100%"
                 viewBox={`0 0 ${displayW} ${displayH}`}
-                className="absolute inset-0"
-                // The brush circle stands in for the pointer while erasing. A finger or pen
-                // in a drawing tool must draw rather than scroll the pane; in select mode the
-                // handles carry that rule themselves, so touch can still pan the tile.
+                className="absolute inset-0 select-none"
+                // Fingers always pan/pinch through useImageSurface, and stylus/mouse
+                // strokes draw directly, so the browser never scrolls or zooms the SVG.
                 style={{
                   cursor: wheelHeld ? 'grabbing' : panning ? 'grab'
                     : tool === 'draw' || tool === 'detect' ? 'crosshair'
                     : tool === 'erase' ? 'none' : 'default',
-                  touchAction: tool === 'select' || panning ? 'auto' : 'none',
+                  touchAction: 'none',
+                  WebkitTouchCallout: 'none',
                 }}
                 onClick={onSvgClick}
                 onPointerDown={(e) => {
+                  lastPointerTypeRef.current = e.pointerType
+                  swallowNextClick.current = false
+                  if (drag.isDragging() && e.pointerType === 'touch') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    return
+                  }
+                  if (isPenEraser(e)) {
+                    onEraseDown(e)
+                    return
+                  }
+                  if (e.pointerType === 'pen' && tool === 'detect' && areaShape === 'polygon' && !handHeld && !readOnly && !busy) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    swallowNextClick.current = true
+                    placeVertex({ clientX: e.clientX, clientY: e.clientY, detail: 1 })
+                    return
+                  }
                   onDrawDown(e)
                   onEraseDown(e)
                   onDetectDown(e)
@@ -2398,7 +2553,14 @@ export function TileEditorPage() {
                   // With the scissors armed or a redraw in hand the press goes to the canvas
                   // instead, where it cuts or places a point.
                   const onRegionDown = (e: React.PointerEvent) => {
-                    if (tool !== 'select' || handHeld || e.button !== 0 || e.altKey || cutArmed || draft?.redraw) return
+                    if (tool !== 'select' || !isDrawPointer(e, handHeld) || cutArmed || draft?.redraw) return
+                    if (vertexMode === 'add' && isSel) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      swallowNextClick.current = true
+                      insertVertexAtCursor(e)
+                      return
+                    }
                     e.stopPropagation()
                     if (picks.length) setPicks([])
                     startRegionDrag(e, r)
@@ -2643,8 +2805,23 @@ export function TileEditorPage() {
                             style={{ cursor: 'copy', pointerEvents: cutArmed || draft?.redraw ? 'none' : 'all' }}
                             // A press here is the dot's, as on a vertex: a box pick from the canvas
                             // would capture the pointer and take the click away from it.
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => void insertVertex(e, selected, ringIdx, i)}
+                            onPointerDown={(e) => {
+                              if (!isDrawPointer(e, handHeld)) return
+                              e.stopPropagation()
+                              if (e.pointerType === 'pen') {
+                                e.preventDefault()
+                                swallowNextClick.current = true
+                                insertVertex(e, selected, ringIdx, i)
+                              }
+                            }}
+                            onClick={(e) => {
+                              if (swallowNextClick.current) {
+                                swallowNextClick.current = false
+                                return
+                              }
+                              if (lastPointerTypeRef.current === 'touch') return
+                              void insertVertex(e, selected, ringIdx, i)
+                            }}
                           />
                         </Fragment>
                       ))}

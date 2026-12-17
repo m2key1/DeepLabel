@@ -956,6 +956,13 @@ in Authentik, which nobody has to see or visit.
   and the splitters and the transcript's page spine take a tap well beside them. With a
   mouse the layout is as dense as before.
 - On a tablet, tapping a transcript line outlines it on the scan, as hovering does.
+- On an iPad with an Apple Pencil (or any stylus), the page and tile editors separate stylus
+  and touch input: fingers always pan and pinch-zoom/rotate the scan, while the stylus draws,
+  selects, reshapes and erases directly (only panning when the Hand tool is active) with
+  palm rejection during active strokes, stylus eraser-end support and high-frequency coalesced
+  freehand sampling. On-screen rail toggles replace keyboard-only and right-click gestures
+  (**Multi**, **Free**, **Snap**, **Erase checked**, **Add corner**, **Remove corner** and
+  **Finish shape**), and the character keyboard responds to touch and stylus taps.
 
 ## Keyboard shortcuts
 

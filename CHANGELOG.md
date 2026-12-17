@@ -34,6 +34,11 @@ the version in the app's footer opens.
 
 ### Added
 
+- iPad & Apple Pencil editing: both the page and tile editors now separate stylus (`pen`) and
+  touch (`touch`) input so fingers always pan and pinch-zoom while the stylus draws, selects,
+  reshapes and erases with active palm rejection, stylus eraser-end support, coalesced freehand
+  sampling, touch-friendly character keyboard taps, and on-screen rail controls for Multi-select,
+  Free reshape, Snap angle, Erase checked, Add/Remove corner and Finish shape (#84).
 - Entities mode: a dataset **Entities** tab showing running text beside the scan for tagging
   people, places, organizations, roles, dates and terms across single or multiple lines via
   click or keyboard shortcut, with per-dataset classes seeded from a built-in TEI/BIO template,

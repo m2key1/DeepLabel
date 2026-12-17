@@ -81,6 +81,7 @@ import { PageInfo } from '../components/viewer/PageInfo'
 import { PageRightsChip } from '../components/job/RightsDialog'
 import type { Notice } from '../editor/StatusBar'
 import { useZoomReadout } from '../editor/useZoomReadout'
+import { coalescedPointers, isDrawPointer, isPenEraser, mergeModifiers } from '../editor/pointerInput'
 import { useImageSurface } from '../hooks/useImageSurface'
 import { usePointerDrag } from '../hooks/usePointerDrag'
 import { usePolling } from '../hooks/usePolling'
@@ -166,8 +167,6 @@ interface Modifiers {
   shift: boolean
   ctrl: boolean
 }
-const modifiersOf = (e: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean }): Modifiers =>
-  ({ shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey })
 const MODIFIER_KEYS = new Set(['Control', 'Meta', 'Shift'])
 
 // A press that travels less than this (screen px) before release is a click.
@@ -365,7 +364,23 @@ export function PageViewerPage() {
   // Ctrl (or Cmd) held with the Draw tool draws over the selected shape: its handles go
   // away until the key is let go.
   const [ctrlHeld, setCtrlHeld] = useState(false)
-  const forcingDraw = tool === 'draw' && ctrlHeld
+  // On-screen touch/stylus equivalents for keyboard modifiers and right-click actions.
+  const [multiToggle, setMultiToggle] = useState(false)
+  const [freeToggle, setFreeToggle] = useState(false)
+  const [snapToggle, setSnapToggle] = useState(false)
+  const [eraseCheckedToggle, setEraseCheckedToggle] = useState(false)
+  const [removeVertexMode, setRemoveVertexMode] = useState(false)
+  const touchModsRef = useRef({ multi: false, free: false, snap: false })
+  touchModsRef.current = { multi: multiToggle, free: freeToggle, snap: snapToggle }
+  useEffect(() => {
+    if (editing) return
+    setMultiToggle(false)
+    setFreeToggle(false)
+    setSnapToggle(false)
+    setEraseCheckedToggle(false)
+    setRemoveVertexMode(false)
+  }, [editing])
+  const forcingDraw = tool === 'draw' && (ctrlHeld || freeToggle)
   const handKey = tool === 'hand' || spaceHeld || altHeld
   // The corners clicked so far, first one first. Closed by clicking that first corner again.
   const [polyDraft, setPolyDraft] = useState<Ring | null>(null)
@@ -1491,7 +1506,7 @@ export function PageViewerPage() {
       setDragView(next)
     }
     const onModifierKey = (ev: KeyboardEvent) => {
-      if (last && MODIFIER_KEYS.has(ev.key)) apply(last, modifiersOf(ev))
+      if (last && MODIFIER_KEYS.has(ev.key)) apply(last, mergeModifiers(ev, touchModsRef.current))
     }
     window.addEventListener('keydown', onModifierKey)
     window.addEventListener('keyup', onModifierKey)
@@ -1583,7 +1598,7 @@ export function PageViewerPage() {
         const pt = toNorm(ev)
         if (!pt) return
         last = pt
-        apply(pt, modifiersOf(ev))
+        apply(pt, mergeModifiers(ev, touchModsRef.current))
       },
       onEnd: commit,
       onCancel: stop,
@@ -1758,17 +1773,23 @@ export function PageViewerPage() {
     let run: Ring | null = null
     drag.begin(e, {
       onMove: (ev) => {
-        const at = toNorm(ev)
-        if (!at) return
-        if (!run) {
-          if (Math.hypot(ev.clientX - pressed.x, ev.clientY - pressed.y) < CLICK_SLOP_PX) return
-          run = [pt]
-          setStrokeFrom(base?.length ?? 0)
+        let latest: Pt | null = null
+        for (const sample of coalescedPointers(ev)) {
+          const at = toNorm(sample)
+          if (!at) continue
+          if (!run) {
+            if (Math.hypot(sample.clientX - pressed.x, sample.clientY - pressed.y) < CLICK_SLOP_PX) continue
+            run = [pt]
+            setStrokeFrom(base?.length ?? 0)
+          }
+          if (screenDistance(run[run.length - 1], at) < FREEHAND_STEP_PX) continue
+          run.push(at)
+          latest = at
         }
-        if (screenDistance(run[run.length - 1], at) < FREEHAND_STEP_PX) return
-        run.push(at)
-        setPolyDraft([...(base ?? []), ...run])
-        setDrawCursor(at)
+        if (run && latest) {
+          setPolyDraft([...(base ?? []), ...run])
+          setDrawCursor(latest)
+        }
       },
       onEnd: () => {
         setStrokeFrom(null)
@@ -1928,16 +1949,18 @@ export function PageViewerPage() {
     const stroke: EraseStroke = {
       touched: new Set(), after: new Map(), deletedIds: new Set(), spared: new Set(), lines, last: pt,
     }
-    const takeChecked = e.shiftKey
+    const takeChecked = e.shiftKey || eraseCheckedToggle
     setErasedNotice(null)
     applyBrush(stroke, pt, pt, takeChecked)
     drag.begin(e, {
       onMove: (ev) => {
-        const at = toNorm(ev)
-        if (!at) return
-        setBrushAt(at)
-        applyBrush(stroke, stroke.last, at, takeChecked)
-        stroke.last = at
+        for (const sample of coalescedPointers(ev)) {
+          const at = toNorm(sample)
+          if (!at) continue
+          setBrushAt(at)
+          applyBrush(stroke, stroke.last, at, takeChecked)
+          stroke.last = at
+        }
       },
       onEnd: () => void persistStroke(stroke),
       onCancel: () => void persistStroke(stroke),
@@ -1946,11 +1969,15 @@ export function PageViewerPage() {
 
   // A press on the pane beside the scan - the gutter once the view is zoomed out - starts
   // an eraser stroke like a press on the scan would: toNorm puts it on the nearest edge,
-  // so a sweep in from the margin takes the corners on it. Everything the eraser does
-  // not claim stays the pane's own pan: Alt, the middle button, the hand, a finger or pen.
+  // so a sweep in from the margin takes the corners on it. Fingers pan/pinch the pane,
+  // while active stylus/mouse strokes reject accidental palm touches.
   const onOverlayPanePointerDown = (e: React.PointerEvent<HTMLElement>) => {
-    const erasing = editing && tool === 'erase' && !handTool
-      && e.pointerType === 'mouse' && e.button === 0 && !e.altKey
+    if (drag.isDragging() && e.pointerType === 'touch') {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
+    const erasing = editing && (tool === 'erase' || isPenEraser(e)) && isDrawPointer(e, handTool)
     const pt = erasing ? toNorm(e) : null
     if (!pt) {
       onPanStart(e)
@@ -1978,15 +2005,26 @@ export function PageViewerPage() {
     target?: { kind: 'element'; id: number; corner?: string; bbox: Bbox }
             | { kind: 'line'; of?: Outlined; id: number; vi?: number; ei?: number; rotate?: boolean; poly: Ring },
   ) => {
-    // Alt-drag, middle-drag and the hand tool are all pan: left alone, the press reaches
-    // the pane underneath, which is what scrolls.
-    if (e.button !== 0 || e.altKey || handTool) return
+    // Active palm rejection: while a stylus or mouse stroke is in progress, ignore stray
+    // finger/palm touches so they never steal pan mid-stroke.
+    if (drag.isDragging() && e.pointerType === 'touch') {
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
+    // Fingers/touch, Alt-drag, middle-drag and the hand tool all pan: left alone, the press
+    // reaches the pane underneath, which handles pan and pinch-zoom.
+    if (!isDrawPointer(e, handTool)) return
     e.preventDefault()
     e.stopPropagation()
     const pt = toNorm(e)
     if (!pt) return
-    if (tool === 'erase') {
+    if (tool === 'erase' || isPenEraser(e)) {
       beginEraseStroke(e, pt)
+      return
+    }
+    if (removeVertexMode && target?.kind === 'line' && target.vi !== undefined && target.poly.length > 3) {
+      reshapeLine(dropVertex(target.poly, target.vi))
       return
     }
     // A shape in progress takes every click, wherever it lands - that is what makes it
@@ -2008,13 +2046,14 @@ export function PageViewerPage() {
       beginDrag(e, { mode: 'cut', from: pt, to: pt })
       return
     }
-    // Shift-click: add/remove the hit item from the merge set instead of selecting. Not on
-    // a handle, where Shift modifies the drag (angle snapping) rather than the selection.
-    const forced = tool === 'draw' && (e.ctrlKey || e.metaKey)
+    // Shift-click (or Multi toggle): add/remove the hit item from the merge set instead of
+    // selecting. Not on a handle, where Shift modifies the drag (angle snapping).
+    const mods = mergeModifiers(e, touchModsRef.current)
+    const forced = tool === 'draw' && mods.ctrl
     const onHandle = !forced && target !== undefined && (target.kind === 'element'
       ? target.corner !== undefined
       : target.vi !== undefined || target.ei !== undefined || target.rotate === true)
-    if (e.shiftKey && !onHandle) {
+    if ((e.shiftKey || multiToggle) && !onHandle) {
       beginDrag(e, { mode: 'lasso', from: pt, to: pt })
       return
     }
@@ -2686,7 +2725,7 @@ export function PageViewerPage() {
     const inMerge = (kind: 'element' | 'line', id: number) => mergeKind.current === kind && mergeSet.has(id)
     return (
       <div
-        className="absolute inset-0"
+        className="absolute inset-0 select-none"
         style={{
           cursor: wheelHeld ? 'grabbing' : handTool ? 'grab'
             // The brush circle is the cursor while erasing; a second one beside it only
@@ -2696,6 +2735,7 @@ export function PageViewerPage() {
               || lineDraft || boxDraft || polyDraft
             ? 'crosshair' : 'default',
           touchAction: 'none',
+          WebkitTouchCallout: 'none',
         }}
         onPointerDown={(e) => onEditPointerDown(e)}
         onPointerMove={(e) => {
@@ -2922,7 +2962,7 @@ export function PageViewerPage() {
               onPointerDown={(e) => onEditPointerDown(e, { kind: 'element', id: curEl!.id, corner, bbox: box })}
               style={{ left: `${(box[0] + (box[2] - box[0]) * fx) * 100}%`,
                        top: `${(box[1] + (box[3] - box[1]) * fy) * 100}%`, cursor: `${corner}-resize` }}
-              className="absolute -ml-[5px] -mt-[5px] h-[10px] w-[10px] rounded-sm border border-white bg-accent shadow"
+              className="absolute -ml-[5px] -mt-[5px] h-[10px] w-[10px] rounded-sm border border-white bg-accent shadow pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"
             />
           ))}
         {poly && handlesShown &&
@@ -2940,7 +2980,7 @@ export function PageViewerPage() {
                 onPointerDown={(e) => onEditPointerDown(e, outlineTarget({ ei: i }))}
                 style={{ left: `${((x + bx) / 2) * 100}%`, top: `${((y + by) / 2) * 100}%`,
                          cursor: alongX ? 'ns-resize' : 'ew-resize' }}
-                className="absolute -ml-[5px] -mt-[5px] h-[10px] w-[10px] rounded-sm border border-white bg-accent shadow"
+                className="absolute -ml-[5px] -mt-[5px] h-[10px] w-[10px] rounded-sm border border-white bg-accent shadow pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"
               />
             )
           })}
@@ -2949,7 +2989,9 @@ export function PageViewerPage() {
             <span
               key={`v${i}`}
               data-testid="line-vertex-handle"
-              title={poly.length === 4
+              title={removeVertexMode
+                ? 'Tap to remove this corner'
+                : poly.length === 4
                 ? 'Drag: resize, keeping the angle - hold Ctrl to move this corner alone'
                   + (edited!.of === 'element' ? ' - right-click to remove it' : '')
                 : 'Drag to move this corner - right-click to remove it'}
@@ -2959,8 +3001,8 @@ export function PageViewerPage() {
                 if (poly.length > 3) reshapeLine(dropVertex(poly, i))
               }}
               onPointerDown={(e) => onEditPointerDown(e, outlineTarget({ vi: i }))}
-              style={{ left: `${x * 100}%`, top: `${y * 100}%`, cursor: 'grab', touchAction: 'none' }}
-              className="absolute -ml-[5px] -mt-[5px] h-[10px] w-[10px] rounded-full border border-white bg-accent shadow"
+              style={{ left: `${x * 100}%`, top: `${y * 100}%`, cursor: removeVertexMode ? 'pointer' : 'grab', touchAction: 'none' }}
+              className="absolute -ml-[5px] -mt-[5px] h-[10px] w-[10px] rounded-full border border-white bg-accent shadow pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"
             />
           ))}
         {poly && handlesShown && rotateHandle && (
@@ -2977,7 +3019,7 @@ export function PageViewerPage() {
               style={{ left: `${rotateHandle.at[0] * 100}%`, top: `${rotateHandle.at[1] * 100}%`, cursor: 'grab',
                        touchAction: 'none',
                        transform: `translate(${rotateHandle.dir[0] * ROTATE_HANDLE_PX}px, ${rotateHandle.dir[1] * ROTATE_HANDLE_PX}px)` }}
-              className="absolute -ml-[6px] -mt-[6px] h-[12px] w-[12px] rounded-full border-2 border-accent bg-white shadow"
+              className="absolute -ml-[6px] -mt-[6px] h-[12px] w-[12px] rounded-full border-2 border-accent bg-white shadow pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"
             />
           </>
         )}
@@ -3094,7 +3136,7 @@ export function PageViewerPage() {
   const panelBox = `h-full overflow-auto ${boxChrome}`
   // The viewer draws into the pane and clips to it; the overlay is placed over the scan
   // by the surface, in pixels, so it is out of the flow and starts hidden.
-  const scanPane = `relative h-full overflow-hidden ${boxChrome}`
+  const scanPane = `relative h-full overflow-hidden touch-none select-none ${boxChrome}`
   const overlayBoxClass = 'absolute left-0 top-0 z-10 origin-top-left invisible'
 
   /** The region the selected line is actually cut from - the padded rectangle the crop is
@@ -3738,6 +3780,68 @@ export function PageViewerPage() {
           capabilities={{ erase: true, detect: false }}
           bindings={{ select: hk.toolSelect, hand: hk.toolHand, draw: hk.toolDraw, erase: hk.toolErase }}
         />
+        <div data-testid="touch-edit-controls" className="flex shrink-0 flex-wrap gap-1">
+          <Toggle
+            on={multiToggle}
+            data-testid="toggle-multi-select"
+            title="Multi-select / lasso without holding Shift"
+            onClick={() => setMultiToggle((v) => !v)}
+            className="flex-1 justify-center text-[11px]"
+          >
+            Multi
+          </Toggle>
+          <Toggle
+            on={freeToggle}
+            data-testid="toggle-free-reshape"
+            title="Free corner/edge drag or draw over selection without holding Ctrl"
+            onClick={() => setFreeToggle((v) => !v)}
+            className="flex-1 justify-center text-[11px]"
+          >
+            Free
+          </Toggle>
+          <Toggle
+            on={snapToggle}
+            data-testid="toggle-snap-angle"
+            title={`Snap rotation angle to ${TURN_SNAP_DEG}° without holding Shift`}
+            onClick={() => setSnapToggle((v) => !v)}
+            className="flex-1 justify-center text-[11px]"
+          >
+            Snap
+          </Toggle>
+          {tool === 'erase' && (
+            <Toggle
+              on={eraseCheckedToggle}
+              data-testid="toggle-erase-checked"
+              title="Erase checked/edited lines without holding Shift"
+              onClick={() => setEraseCheckedToggle((v) => !v)}
+              className="w-full justify-center text-[11px]"
+            >
+              Erase checked
+            </Toggle>
+          )}
+          {((curLine?.polygon.length ?? curOutlined?.polygon?.length ?? 0) > 3) && (
+            <Toggle
+              on={removeVertexMode}
+              data-testid="toggle-remove-vertex"
+              title="Tap any corner to remove it without right-clicking"
+              onClick={() => setRemoveVertexMode((v) => !v)}
+              className="w-full justify-center text-[11px]"
+            >
+              Remove corner
+            </Toggle>
+          )}
+          {polyDraft && polyDraft.length >= 3 && (
+            <Button
+              size="xs"
+              variant="primary"
+              data-testid="finish-poly-draft"
+              onClick={() => finishPolyDraft()}
+              className="w-full"
+            >
+              Finish shape
+            </Button>
+          )}
+        </div>
         {tool === 'erase' && <BrushPanel radius={brushRadius} onRadius={setBrushRadius} />}
         {/* One row, which the class lists below would otherwise squeeze when the rail is full. */}
         {penGroup('Lines', [[LINE_CLASS, null]], 'shrink-0')}
@@ -4127,6 +4231,7 @@ export function PageViewerPage() {
           // Anywhere on the board, not only on a key: a press that misses one must not take
           // the focus, or the edit closes and saves.
           onMouseDown={(e) => e.preventDefault()}
+          onPointerDown={(e) => { if (e.pointerType !== 'mouse') e.preventDefault() }}
           // A width, not a ceiling: the keys are fewer than the canvas is wide, so a cap
           // they never reach would leave the board the same size whatever it was set to.
           style={{ width: `${kbSize.span * 100}%`, maxWidth: '98%', ...kbFloat }}
@@ -4171,7 +4276,10 @@ export function PageViewerPage() {
             <button
               key={i}
               type="button"
-              onMouseDown={() => insertChar(c)}
+              onPointerDown={(e) => {
+                e.preventDefault()
+                insertChar(c)
+              }}
               title={`Insert ${c}`}
               style={{ height: kbSize.key, minWidth: kbSize.key,
                        fontSize: Math.max(10, Math.round(kbSize.key * 0.5)) }}
@@ -4220,6 +4328,7 @@ export function PageViewerPage() {
               onPointerUp={onPanEnd}
               onPointerCancel={onPanEnd}
               onDoubleClick={resetOnDoubleClick}
+              style={{ WebkitTouchCallout: 'none' }}
               className={scanPane}
             >
               <div ref={plainRefs.host} className="absolute inset-0" />
@@ -4240,6 +4349,7 @@ export function PageViewerPage() {
               onPointerUp={onPanEnd}
               onPointerCancel={onPanEnd}
               onDoubleClick={resetOnDoubleClick}
+              style={{ WebkitTouchCallout: 'none' }}
               className={scanPane}
             >
               <div ref={overlayRefs.host} className="absolute inset-0" />

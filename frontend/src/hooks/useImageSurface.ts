@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import OpenSeadragon from 'openseadragon'
+import { isPanPointer } from '../editor/pointerInput'
 
 // Wheel deltas as d3-zoom normalizes them, so a notch means the same on every engine and
 // on a trackpad: pixels, lines and pages each scaled to an exponent of two, and the zoom
@@ -195,7 +196,7 @@ export function useImageSurface(
   // follower that mirrored back would push the pair apart a little on every frame.
   const driving = useRef<string | null>(null)
   // Every pointer currently down on a pane, so a second finger can be noticed arriving.
-  const down = useRef(new Map<number, { id: string; x: number; y: number }>())
+  const down = useRef(new Map<number, { id: string; x: number; y: number; type: string }>())
   const pinch = useRef<
     { cx: number; cy: number; span: number; angle: number; from: number; turning: boolean } | null
   >(null)
@@ -731,8 +732,8 @@ export function useImageSurface(
   // viewer never sees them.
   const [wheelHeld, setWheelHeld] = useState(false)
   const onPanStart = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    const handed = e.pointerType !== 'mouse'
-    if (!handed && e.button !== 1 && !e.altKey && !(opts.current.grab && e.button === 0)) return
+    const handed = e.pointerType === 'touch'
+    if (!isPanPointer(e, opts.current.grab)) return
     const p = paneOf(e.currentTarget)
     if (!p) return
     e.preventDefault()
@@ -745,13 +746,25 @@ export function useImageSurface(
     } catch {
       /* not capturable */
     }
-    down.current.set(e.pointerId, { id: p.id, x: e.clientX, y: e.clientY })
+    down.current.set(e.pointerId, { id: p.id, x: e.clientX, y: e.clientY, type: e.pointerType })
     // A pinch starts from where the two fingers already are, not from where they have
     // got to by the time the first move arrives - otherwise the first step of every
-    // gesture is spent working out where it began.
-    const two = [...down.current.values()].filter((d) => d.id === p.id).slice(0, 2)
+    // gesture is spent working out where it began. Only touch pointers form a pinch, so
+    // a stylus in Hand mode and a resting palm never pinch together.
+    const two = [...down.current.values()].filter((d) => d.id === p.id && d.type === 'touch').slice(0, 2)
     pinch.current = two.length === 2 ? spanOf(two[0], two[1]) : null
     if (!handed && e.button === 1) setWheelHeld(true)
+  }, [])
+
+  // Clear tracked pointers if the tab loses focus mid-gesture (e.g. iPadOS app switcher),
+  // so a missed pointerup never leaves a phantom finger behind.
+  useEffect(() => {
+    const clearDown = () => {
+      down.current.clear()
+      pinch.current = null
+    }
+    window.addEventListener('blur', clearDown)
+    return () => window.removeEventListener('blur', clearDown)
   }, [])
 
   // Let go wherever the button comes up, or when the window loses it, so it cannot stick.
@@ -778,7 +791,9 @@ export function useImageSurface(
     const p = panes.current.get(held.id)
     if (!p) return
 
-    const two = [...down.current.values()].filter((d) => d.id === held.id).slice(0, 2)
+    const two = held.type === 'touch'
+      ? [...down.current.values()].filter((d) => d.id === held.id && d.type === 'touch').slice(0, 2)
+      : []
     if (two.length === 2) {
       const was = pinch.current
       const now = spanOf(two[0], two[1], was)
