@@ -3538,6 +3538,7 @@ export function PageViewerPage() {
     if (!reading?.active || shownPage === null) return
     let live = true
     const timer = window.setInterval(() => {
+      if (document.hidden) return
       getLlmReadStatus(jobId, [shownPage])
         .then((status) => {
           if (!live) return

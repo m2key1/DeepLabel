@@ -225,7 +225,7 @@ function PendingReocrRow({ pending }: { pending: PendingReocr }) {
     setTarget(pending.next_pass_in === null ? null : Date.now() + pending.next_pass_in * 1000)
   }, [pending])
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000)
+    const t = setInterval(() => { if (!document.hidden) setNow(Date.now()) }, 1000)
     return () => clearInterval(t)
   }, [])
   const seconds = target === null ? null : Math.max(0, Math.ceil((target - now) / 1000))
@@ -277,7 +277,7 @@ export function QueuePage() {
   const [now, setNow] = useState(() => Date.now())
 
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000)
+    const t = setInterval(() => { if (!document.hidden) setNow(Date.now()) }, 1000)
     return () => clearInterval(t)
   }, [])
 

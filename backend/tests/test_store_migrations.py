@@ -259,6 +259,11 @@ class TestMigrations:
         'review_flags': ['created_at', 'evaluation_id', 'flagged_by', 'line_id'],
         'runs': ['finished_at', 'id', 'job_id', 'phases', 'queued_at', 'reason', 'reverted_at', 'reverted_by', 'started_at', 'started_by', 'status'],
         'revisions': ['action', 'author', 'created_at', 'id', 'job_id', 'snapshot', 'target_id', 'target_type'],
+        'slurm_users': ['cluster_user', 'created_at', 'public_key', 'updated_at', 'username'],
+        'entities': ['author', 'checked', 'class_id', 'created_at', 'deleted', 'end_line_id', 'end_offset', 'id', 'job_id', 'needs_review', 'page_id', 'source', 'start_line_id', 'start_offset', 'text_snapshot', 'updated_at'],
+        'entity_template_classes': ['bio_label', 'color', 'id', 'name', 'order_idx', 'shortcut', 'tei_tag', 'template_id'],
+        'entity_templates': ['builtin', 'created_at', 'id', 'name'],
+        'job_entity_classes': ['bio_label', 'color', 'id', 'job_id', 'name', 'order_idx', 'shortcut', 'tei_tag'],
         'training_preflights': ['created_at', 'error', 'id', 'owner', 'request', 'result', 'status', 'task'],
         'trainings': ['base_model_id', 'created_at', 'dataset_job_ids', 'epochs', 'error', 'id', 'metrics', 'model_id', 'name', 'owner', 'phase', 'pid', 'slurm_job_id', 'snapshot_counts', 'status', 'target', 'task', 'val_fraction'],
     }
@@ -964,7 +969,7 @@ class TestCandidatePool:
 class TestPromptColumns:
     def test_fresh_database_carries_the_personal_and_dataset_prompts(self, tmp_path):
         conn = store.connect(tmp_path / 'app.db')
-        assert cols(conn, 'llm_prompts') == {'owner', 'prompt', 'updated_at'}
+        assert cols(conn, 'llm_prompts') == {'owner', 'prompt', 'version', 'updated_at'}
         assert 'llm_prompt' in cols(conn, 'jobs')
         assert {'prompt_hash', 'job_id'} <= cols(conn, 'llm_reads')
         conn.close()

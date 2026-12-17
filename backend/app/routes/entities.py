@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from app import config, data_use, entities, llm, llm_client, store
+from app import config, data_use, entities, entity_pretag, llm, llm_client, store
 from app.deps import current_user, get_db, require_job_access, require_job_role, require_page_access, require_role_on
 
 router = APIRouter(tags=['entities'])
@@ -12,11 +12,13 @@ router = APIRouter(tags=['entities'])
 
 @router.get('/api/entity-templates')
 def list_entity_templates(conn=Depends(get_db), _user: dict = Depends(current_user)):
+    """List reusable named-entity templates (including the built-in TEI template)."""
     return {'templates': entities.list_templates(conn)}
 
 
 @router.get('/api/jobs/{job_id}/entities/classes')
 def list_job_entity_classes(job_id: str, conn=Depends(get_db), user: dict = Depends(current_user)):
+    """List the dataset's active entity classes, seeding from the built-in template on first read."""
     require_job_access(conn, job_id, user)
     if store.get_job(conn, job_id) is None:
         raise HTTPException(404)
@@ -34,6 +36,7 @@ class EntityClassBody(BaseModel):
 @router.post('/api/jobs/{job_id}/entities/classes', status_code=201)
 def create_entity_class(job_id: str, body: EntityClassBody, conn=Depends(get_db),
                         user: dict = Depends(current_user)):
+    """Add a custom entity class to a dataset."""
     require_job_role(conn, job_id, user, 'annotator')
     if store.get_job(conn, job_id) is None:
         raise HTTPException(404)
@@ -68,6 +71,7 @@ class EntityClassPatch(BaseModel):
 @router.patch('/api/jobs/{job_id}/entities/classes/{class_id}')
 def patch_entity_class(job_id: str, class_id: int, body: EntityClassPatch, conn=Depends(get_db),
                        user: dict = Depends(current_user)):
+    """Update a dataset entity class's name, TEI tag, BIO label, colour or shortcut."""
     require_job_role(conn, job_id, user, 'annotator')
     row = conn.execute('SELECT * FROM job_entity_classes WHERE id = ? AND job_id = ?',
                        (class_id, job_id)).fetchone()
@@ -99,6 +103,7 @@ def patch_entity_class(job_id: str, class_id: int, body: EntityClassPatch, conn=
 @router.delete('/api/jobs/{job_id}/entities/classes/{class_id}')
 def delete_entity_class(job_id: str, class_id: int, conn=Depends(get_db),
                         user: dict = Depends(current_user)):
+    """Remove an entity class and its tagged spans from a dataset."""
     require_job_role(conn, job_id, user, 'annotator')
     deleted = conn.execute('DELETE FROM job_entity_classes WHERE id = ? AND job_id = ?',
                            (class_id, job_id)).rowcount
@@ -115,6 +120,7 @@ class ApplyTemplateBody(BaseModel):
 @router.post('/api/jobs/{job_id}/entities/classes/apply-template')
 def apply_entity_template(job_id: str, body: ApplyTemplateBody, conn=Depends(get_db),
                           user: dict = Depends(current_user)):
+    """Copy a named-entity template's classes into a dataset."""
     require_job_role(conn, job_id, user, 'annotator')
     if store.get_job(conn, job_id) is None:
         raise HTTPException(404)
@@ -129,6 +135,7 @@ def apply_entity_template(job_id: str, body: ApplyTemplateBody, conn=Depends(get
 @router.get('/api/jobs/{job_id}/entities')
 def list_job_entities(job_id: str, page_id: int | None = Query(default=None),
                       conn=Depends(get_db), user: dict = Depends(current_user)):
+    """List tagged entity spans for a dataset or one page alongside its entity classes."""
     require_job_access(conn, job_id, user)
     if store.get_job(conn, job_id) is None:
         raise HTTPException(404)
@@ -162,6 +169,7 @@ class EntityCreateBody(BaseModel):
 @router.post('/api/pages/{page_id}/entities', status_code=201)
 def create_entity(page_id: int, body: EntityCreateBody, conn=Depends(get_db),
                   user: dict = Depends(current_user)):
+    """Tag a single-line or cross-line character span on a page with an entity class."""
     require_page_access(conn, page_id, user)
     require_role_on(conn, 'page', page_id, user, 'annotator')
     page = conn.execute('SELECT id, job_id FROM pages WHERE id = ? AND deleted = 0', (page_id,)).fetchone()
@@ -202,6 +210,7 @@ class EntityPatchBody(BaseModel):
 @router.patch('/api/entities/{entity_id}')
 def patch_entity(entity_id: int, body: EntityPatchBody, conn=Depends(get_db),
                  user: dict = Depends(current_user)):
+    """Reclassify, adjust bounds, or confirm an existing entity span."""
     row = conn.execute('SELECT * FROM entities WHERE id = ? AND deleted = 0', (entity_id,)).fetchone()
     if row is None:
         raise HTTPException(404)
@@ -241,6 +250,7 @@ def patch_entity(entity_id: int, body: EntityPatchBody, conn=Depends(get_db),
 
 @router.delete('/api/entities/{entity_id}')
 def delete_entity(entity_id: int, conn=Depends(get_db), user: dict = Depends(current_user)):
+    """Soft-delete a tagged entity span."""
     row = conn.execute('SELECT page_id FROM entities WHERE id = ? AND deleted = 0', (entity_id,)).fetchone()
     if row is None:
         raise HTTPException(404)
@@ -259,6 +269,7 @@ class PretagBody(BaseModel):
 @router.post('/api/pages/{page_id}/entities/pretag')
 def pretag_page_entities(page_id: int, body: PretagBody, conn=Depends(get_db),
                          user: dict = Depends(current_user)):
+    """Ask a configured language model to pre-tag named entities on one page for review."""
     if not config.ENABLE_LLM_OCR:
         raise HTTPException(403, 'LLM pre-annotation is disabled on this deployment')
     require_page_access(conn, page_id, user)
@@ -271,7 +282,7 @@ def pretag_page_entities(page_id: int, body: PretagBody, conn=Depends(get_db),
         raise HTTPException(400, 'that LLM model is not available to you')
     data_use.require_llm(conn, page['job_id'], [body.model_id])
     try:
-        created = entities.pretag_page(conn, page_id, body.model_id, user)
+        created = entity_pretag.pretag_page(conn, page_id, body.model_id, user)
     except LookupError as exc:
         raise HTTPException(404, str(exc))
     except llm.SecretUnavailable as exc:
@@ -284,6 +295,7 @@ def pretag_page_entities(page_id: int, body: PretagBody, conn=Depends(get_db),
 @router.get('/api/jobs/{job_id}/entities/export')
 def export_job_entities(job_id: str, format: str = Query(default='tei'),
                         conn=Depends(get_db), user: dict = Depends(current_user)):
+    """Export a dataset's tagged entities as TEI XML, JSON, or BIO/CoNLL."""
     require_job_access(conn, job_id, user)
     job = store.get_job(conn, job_id)
     if job is None:

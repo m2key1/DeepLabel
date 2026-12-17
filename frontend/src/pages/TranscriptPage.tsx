@@ -111,6 +111,11 @@ interface Block {
 }
 
 const LOADING_LINES = ['82%', '64%', '90%', '71%', '58%', '86%', '67%', '79%']
+/** Cap in-memory page cache so scrubbing through 10k-18k page volumes stays bounded. */
+const MAX_CACHED_PAGES = 60
+/** Window the filmstrip around the open page once a volume grows beyond this many pages. */
+const FILMSTRIP_WINDOW_THRESHOLD = 160
+const FILMSTRIP_RADIUS = 60
 
 export function TranscriptPage() {
   const { id } = useParams<{ id: string }>()
@@ -237,7 +242,18 @@ function Transcript({ jobId }: { jobId: string }) {
       if (asked.current.has(near.idx)) continue
       asked.current.add(near.idx)
       getTranscriptPage(jobId, near.idx)
-        .then((data) => setLoaded((was) => new Map(was).set(near.idx, data)))
+        .then((data) => setLoaded((was) => {
+          const next = new Map(was)
+          next.delete(near.idx)
+          next.set(near.idx, data)
+          while (next.size > MAX_CACHED_PAGES) {
+            const oldest = next.keys().next().value
+            if (oldest === undefined) break
+            next.delete(oldest)
+            asked.current.delete(oldest)
+          }
+          return next
+        }))
         .catch((e: Error) => {
           asked.current.delete(near.idx)
           setError(e.message)
@@ -579,8 +595,8 @@ function Transcript({ jobId }: { jobId: string }) {
                   onPointerCancel={onPanEnd}
                   onDoubleClick={() => setZoom(1)}
                   title={zoom > 1 ? 'Drag to move, double-click to fit' : 'Ctrl-wheel to magnify'}
-                  style={{ cursor: zoom > 1 ? 'grab' : undefined }}
-                  className="relative h-full w-full overflow-hidden"
+                  style={{ cursor: zoom > 1 ? 'grab' : undefined, WebkitTouchCallout: 'none' }}
+                  className="relative h-full w-full touch-none select-none overflow-hidden"
                 >
                   <div ref={scanRefs.host} className="absolute inset-0" />
                   <div ref={scanRefs.box} className="absolute left-0 top-0 z-10 origin-top-left invisible">
@@ -602,13 +618,30 @@ function Transcript({ jobId }: { jobId: string }) {
                   <ChevronIcon dir="right" />
                 </button>
               </div>
-              {strip && (
+              {strip && (() => {
+                const windowed = shown.length > FILMSTRIP_WINDOW_THRESHOLD
+                const winStart = windowed ? Math.max(0, at - FILMSTRIP_RADIUS) : 0
+                const winEnd = windowed ? Math.min(shown.length, at + FILMSTRIP_RADIUS + 1) : shown.length
+                const slice = windowed ? shown.slice(winStart, winEnd) : shown
+                return (
                 <div
                   ref={filmstrip}
                   data-testid="transcript-strip"
-                  className="flex shrink-0 gap-2 overflow-x-auto border-t border-line px-3 py-2"
+                  className="flex shrink-0 items-center gap-2 overflow-x-auto border-t border-line px-3 py-2"
                 >
-                  {shown.map((p, i) => (
+                  {winStart > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => { landing.current = 'head'; setOpen(shown[0].idx) }}
+                      title="Jump to first page"
+                      className="shrink-0 rounded border border-line bg-surface px-2 py-1 text-[11px] text-ink-muted hover:border-accent"
+                    >
+                      1 …
+                    </button>
+                  )}
+                  {slice.map((p, offset) => {
+                    const i = winStart + offset
+                    return (
                     <button
                       key={p.idx}
                       type="button"
@@ -640,9 +673,21 @@ function Transcript({ jobId }: { jobId: string }) {
                         className="block h-14 w-auto rounded-sm bg-surface"
                       />
                     </button>
-                  ))}
+                    )
+                  })}
+                  {winEnd < shown.length && (
+                    <button
+                      type="button"
+                      onClick={() => { landing.current = 'head'; setOpen(shown[shown.length - 1].idx) }}
+                      title="Jump to last page"
+                      className="shrink-0 rounded border border-line bg-surface px-2 py-1 text-[11px] text-ink-muted hover:border-accent"
+                    >
+                      … {shown.length}
+                    </button>
+                  )}
                 </div>
-              )}
+                )
+              })()}
             </>
           ) : (
             <div className="flex flex-1 items-center justify-center text-sm text-ink-subtle">

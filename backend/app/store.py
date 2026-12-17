@@ -623,7 +623,10 @@ CREATE TABLE IF NOT EXISTS entities (
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_entities_page ON entities(page_id, deleted);
+CREATE INDEX IF NOT EXISTS idx_entities_job ON entities(job_id, deleted);
 CREATE INDEX IF NOT EXISTS idx_entities_lines ON entities(start_line_id, end_line_id);
+CREATE INDEX IF NOT EXISTS idx_entities_end_line ON entities(end_line_id);
+CREATE INDEX IF NOT EXISTS idx_entities_class ON entities(class_id);
 -- One model a connection offers. Several per connection is the point: one endpoint, one
 -- credential, many models to read a page with. The prompt lives here rather than on the
 -- connection because how a model must be asked is a property of that model.
@@ -1098,7 +1101,8 @@ def _prepare_connection(conn: sqlite3.Connection, db_path: Path) -> sqlite3.Conn
         conn.execute('ALTER TABLE revisions ADD COLUMN run_id INTEGER')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_revisions_person '
                  'ON revisions(author, target_type, checks_line, action, target_id)')
-    conn.execute('CREATE INDEX IF NOT EXISTS idx_revisions_run ON revisions(run_id, target_type, target_id)')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_revisions_run '
+                 'ON revisions(run_id, target_type, target_id) WHERE run_id IS NOT NULL')
     page_cols = {row[1] for row in conn.execute('PRAGMA table_info(pages)')}
     if 'layout_checked' not in page_cols:
         conn.execute('ALTER TABLE pages ADD COLUMN layout_checked INTEGER NOT NULL DEFAULT 0')

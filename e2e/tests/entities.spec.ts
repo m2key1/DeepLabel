@@ -48,7 +48,8 @@ test.describe('Scenario: tagging named entities in the text (#38)', () => {
       await expect(page.getByTestId('entity-row')).toHaveCount(1)
       await expect(page.getByTestId('entity-row').first()).toContainText('Franz von Grill-')
 
-      // Select "Wien" on line 1 and click placeName pill.
+      // Select "Wien" on line 1 without dispatching mouseup (verifying selectionchange for iPad/touch)
+      // and click placeName pill.
       await page.evaluate(() => {
         const lineEls = document.querySelectorAll('[data-entity-line-id]')
         const walkers: Text[] = []
@@ -64,8 +65,20 @@ test.describe('Scenario: tagging named entities in the text (#38)', () => {
         sel.removeAllRanges()
         sel.addRange(range)
       })
-      await page.getByTestId('entities-text').dispatchEvent('mouseup')
+      await expect(page.getByTestId('entity-selection-hint')).toContainText('Wien')
       await page.locator('[data-testid="entity-class-btn"][data-class="placeName"]').click()
+      await expect(page.getByTestId('entity-row')).toHaveCount(2)
+
+      // Filter by text query and by class, then clear.
+      await page.getByTestId('entities-filter-query').fill('Wien')
+      await expect(page.getByTestId('entity-row')).toHaveCount(1)
+      await page.getByTestId('entities-filter-query').fill('')
+      await expect(page.getByTestId('entity-row')).toHaveCount(2)
+
+      // Undo and Redo the last entity creation.
+      await page.getByTestId('entities-undo').click()
+      await expect(page.getByTestId('entity-row')).toHaveCount(1)
+      await page.getByTestId('entities-redo').click()
       await expect(page.getByTestId('entity-row')).toHaveCount(2)
 
       // Add a custom class in Classes modal.

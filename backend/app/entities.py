@@ -1,13 +1,10 @@
 """Named entity tagging (#38): built-in TEI template, per-dataset classes, cross-line
-text spans, offset realignment on line text edits, LLM pre-tagging, and TEI / JSON / BIO
-exports."""
+text spans, offset realignment on line text edits, and TEI / JSON / BIO exports."""
 import difflib
-import json
 import re
 import unicodedata
+from collections import defaultdict
 from xml.sax.saxutils import escape
-
-from app import llm, llm_client
 
 BUILTIN_TEMPLATE_NAME = 'TEI Standard'
 BUILTIN_TEI_CLASSES = (
@@ -284,134 +281,37 @@ def realign_line_entities(conn, line_id: int, old_text: str, new_text: str) -> N
                     (row['id'],))
 
 
-def _parse_json_array(raw: str) -> list[dict]:
-    text = (raw or '').strip()
-    if text.startswith('```'):
-        text = text.split('\n', 1)[1] if '\n' in text else text[3:]
-        text = text.rsplit('```', 1)[0].strip()
-    start = text.find('[')
-    end = text.rfind(']')
-    if start == -1 or end == -1 or end < start:
-        return []
-    try:
-        parsed = json.loads(text[start:end + 1])
-    except ValueError:
-        return []
-    return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []
-
-
-def _locate_span(lines: list[dict], start_idx: int, end_idx: int, needle: str
-                 ) -> tuple[int, int, int, int] | None:
-    if not needle or start_idx < 0 or end_idx >= len(lines) or start_idx > end_idx:
-        return None
-    if start_idx == end_idx:
-        pos = lines[start_idx]['text'].find(needle)
-        if pos == -1:
-            return None
-        return lines[start_idx]['id'], pos, lines[start_idx]['id'], pos + len(needle)
-    parts = [p for p in needle.split('\n')]
-    first_part = parts[0]
-    last_part = parts[-1]
-    s_pos = lines[start_idx]['text'].find(first_part) if first_part else 0
-    if s_pos == -1:
-        return None
-    e_pos = lines[end_idx]['text'].find(last_part)
-    if e_pos == -1:
-        return None
-    return lines[start_idx]['id'], s_pos, lines[end_idx]['id'], e_pos + len(last_part)
-
-
-def pretag_page(conn, page_id: int, model_id: int, user: dict) -> list[dict]:
-    """Ask a configured language model to propose entity spans on one page."""
-    page = conn.execute('SELECT id, job_id FROM pages WHERE id = ? AND deleted = 0', (page_id,)).fetchone()
-    if page is None:
-        raise LookupError('page not found')
-    job_id = page['job_id']
-    classes = ensure_job_classes(conn, job_id)
-    lines = ordered_page_lines(conn, page_id)
-    if not lines or not classes:
-        return []
-
-    model, connection, api_key = llm.credentials(conn, model_id)
-    class_desc = '\n'.join(f"- {c['name']} (BIO: {c['bio_label']}, TEI: <{c['tei_tag']}>)" for c in classes)
-    numbered = '\n'.join(f'[{i}] {ln["text"]}' for i, ln in enumerate(lines))
-    prompt = (
-        'Identify named entities in the following numbered lines of historical text.\n'
-        'Allowed classes:\n'
-        f'{class_desc}\n\n'
-        'Return ONLY a JSON array of objects, each with:\n'
-        '{"class": "<class name>", "start_line": <int>, "end_line": <int>, "text": "<exact substring, with \\n across line breaks>"}\n'
-        'Use exact character substrings from the lines. Do not invent text or add commentary.\n\n'
-        f'Lines:\n{numbered}'
-    )
-    answer = llm_client.complete_text(
-        connection['base_url'], api_key, model['model'], prompt,
-        temperature=model['temperature'], max_tokens=model['max_tokens'], extra=llm.extra_body(model))
-
-    by_name = {c['name'].lower(): c for c in classes}
-    by_bio = {c['bio_label'].lower(): c for c in classes}
-    existing = {
-        (r['class_id'], r['start_line_id'], r['start_offset'], r['end_line_id'], r['end_offset'])
-        for r in conn.execute(
-            'SELECT class_id, start_line_id, start_offset, end_line_id, end_offset '
-            'FROM entities WHERE page_id = ? AND deleted = 0', (page_id,)).fetchall()
-    }
-    created_ids: list[int] = []
-    author = f"llm:{model['label']}"
-    for item in _parse_json_array(answer.get('text', '')):
-        raw_cls = str(item.get('class') or '').strip().lower()
-        cls = by_name.get(raw_cls) or by_bio.get(raw_cls)
-        if cls is None:
-            continue
-        try:
-            si = int(item.get('start_line', -1))
-            ei = int(item.get('end_line', si))
-        except (TypeError, ValueError):
-            continue
-        needle = unicodedata.normalize('NFC', str(item.get('text') or '').strip())
-        located = _locate_span(lines, si, ei, needle)
-        if located is None:
-            continue
-        s_id, s_off, e_id, e_off = located
-        key = (cls['id'], s_id, s_off, e_id, e_off)
-        if key in existing:
-            continue
-        try:
-            snap = slice_span_text(lines, s_id, s_off, e_id, e_off)
-        except ValueError:
-            continue
-        cur = conn.execute(
-            'INSERT INTO entities (job_id, page_id, class_id, start_line_id, start_offset, '
-            'end_line_id, end_offset, text_snapshot, needs_review, source, author, checked) '
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'llm', ?, 0)",
-            (job_id, page_id, cls['id'], s_id, s_off, e_id, e_off, snap, author))
-        created_ids.append(int(cur.lastrowid))
-        existing.add(key)
-    conn.commit()
-    classes_by_id = {c['id']: c for c in classes}
-    lines_by_page = {page_id: lines}
-    if not created_ids:
-        return []
-    marks = ','.join('?' * len(created_ids))
-    rows = conn.execute(f'SELECT * FROM entities WHERE id IN ({marks}) ORDER BY id', created_ids).fetchall()
-    return [entity_payload(r, classes_by_id, lines_by_page) for r in rows]
-
-
 def _page_entity_data(conn, job_id: str) -> tuple[dict, list[dict], list[dict]]:
     job = conn.execute('SELECT id, name FROM jobs WHERE id = ?', (job_id,)).fetchone()
     if job is None:
         raise LookupError('dataset not found')
     classes = ensure_job_classes(conn, job_id)
     classes_by_id = {c['id']: c for c in classes}
+    pages = conn.execute(
+        'SELECT id, idx, filename FROM pages WHERE job_id = ? AND deleted = 0 ORDER BY idx, id',
+        (job_id,)).fetchall()
+    lines_by_page: dict[int, list[dict]] = defaultdict(list)
+    for row in conn.execute(
+            'SELECT e.page_id, l.id, l.text, l.corrected_text FROM lines l '
+            'JOIN elements e ON e.id = l.element_id '
+            'JOIN pages p ON p.id = e.page_id '
+            "WHERE p.job_id = ? AND p.deleted = 0 AND e.deleted = 0 AND e.kind != 'container' "
+            'AND l.deleted = 0 ORDER BY e.page_id, e.order_idx, e.id, l.order_idx, l.id',
+            (job_id,)):
+        lines_by_page[int(row['page_id'])].append({
+            'id': int(row['id']),
+            'text': display_text(row['corrected_text'], row['text']),
+        })
+    ents_by_page: dict[int, list] = defaultdict(list)
+    for row in conn.execute(
+            'SELECT * FROM entities WHERE job_id = ? AND deleted = 0 ORDER BY page_id, id',
+            (job_id,)):
+        ents_by_page[int(row['page_id'])].append(row)
     pages_out = []
-    for p in conn.execute(
-            'SELECT id, idx, filename FROM pages WHERE job_id = ? AND deleted = 0 ORDER BY idx, id',
-            (job_id,)).fetchall():
+    for p in pages:
         pid = int(p['id'])
-        lines = ordered_page_lines(conn, pid)
-        rows = conn.execute(
-            'SELECT * FROM entities WHERE page_id = ? AND deleted = 0 ORDER BY id', (pid,)).fetchall()
-        entities = [entity_payload(r, classes_by_id, {pid: lines}) for r in rows]
+        lines = lines_by_page.get(pid, [])
+        entities = [entity_payload(r, classes_by_id, {pid: lines}) for r in ents_by_page.get(pid, ())]
         pages_out.append({'page_id': pid, 'idx': int(p['idx']), 'filename': p['filename'],
                           'lines': lines, 'entities': entities})
     return dict(job), classes, pages_out

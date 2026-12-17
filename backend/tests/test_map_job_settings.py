@@ -183,11 +183,18 @@ class TestTileSizeUnderProcessing:
 
     def test_someone_else_may_not(self, tiled):
         api, conn, job_id = tiled
+        # An unassigned user gets 404 (cannot see the dataset) and a viewer gets 403;
+        # an assigned writer can edit dataset settings (#176).
+        res = api.patch(f'/api/jobs/{job_id}', headers=OTHER, json={'tile_size': 1024})
+        assert res.status_code == 404
+        assert store.get_job(conn, job_id)['tile_size'] == 512
         conn.execute("INSERT INTO job_assignees (job_id, username) VALUES (?, 'bob')", (job_id,))
         conn.commit()
-        res = api.patch(f'/api/jobs/{job_id}', headers=OTHER, json={'tile_size': 1024})
-        assert res.status_code == 403
+        viewer = {**OTHER, 'X-Auth-Role': 'viewer'}
+        assert api.patch(f'/api/jobs/{job_id}', headers=viewer, json={'tile_size': 1024}).status_code == 403
         assert store.get_job(conn, job_id)['tile_size'] == 512
+        assert api.patch(f'/api/jobs/{job_id}', headers=OTHER, json={'tile_size': 1024}).status_code == 200
+        assert store.get_job(conn, job_id)['tile_size'] == 1024
 
     def test_not_while_it_runs(self, tiled):
         api, conn, job_id = tiled

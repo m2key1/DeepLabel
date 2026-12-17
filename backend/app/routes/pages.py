@@ -202,7 +202,7 @@ async def page_change_events(page_id: int, job_id: str, cursor: int, request: Re
     """The SSE body: one event per batch of new revisions on the page, a comment now and
     then so idle proxies keep the connection, and an end as soon as the browser has gone
     - otherwise a closed tab would keep polling the database until the next write failed."""
-    username = request.headers.get('X-Auth-User') or ''
+    username = (getattr(request, 'headers', None) or {}).get('X-Auth-User') or ''
     quiet = 0
     while not await request.is_disconnected():
         cursor, changes = await asyncio.to_thread(_poll_page_changes, page_id, job_id, cursor, username)

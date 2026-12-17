@@ -125,6 +125,9 @@ class TestActivity:
 
 def test_the_log_is_indexed_by_author(tmp_path):
     conn = store.connect(tmp_path / 'app.db')
-    indexes = {row['name'] for row in conn.execute('PRAGMA index_list(revisions)')}
-    assert 'idx_revisions_author' in indexes
+    leading_cols = {
+        conn.execute(f"PRAGMA index_info({row['name']})").fetchone()['name']
+        for row in conn.execute('PRAGMA index_list(revisions)')
+    }
+    assert 'author' in leading_cols
     conn.close()

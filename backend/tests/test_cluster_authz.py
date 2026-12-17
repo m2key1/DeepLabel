@@ -100,14 +100,13 @@ def test_a_granted_member_passes_the_cluster_gate(client):
     assert 'no checked material' in res.json()['detail']
 
 
-def test_a_granted_member_sees_the_session_but_cannot_unlock(client):
+def test_a_granted_member_manages_their_own_session(client):
     assert client.get('/api/slurm/session', headers=GRANTED).status_code == 200
-    for method, url in (('POST', '/api/slurm/session'),
-                        ('POST', '/api/slurm/session/answer'),
-                        ('DELETE', '/api/slurm/session')):
-        body = {'session_id': 'x', 'code': '123456'} if url.endswith('answer') else None
-        res = client.request(method, url, headers=GRANTED, **({'json': body} if body else {}))
-        assert res.status_code == 403, f'{method} {url} let a granted member unlock'
+    # Under per-person cluster training (#10), a cluster-granted user unlocks their own
+    # personal session once their cluster_user is set (400 here because none is set yet, not 403).
+    res = client.post('/api/slurm/session', headers=GRANTED)
+    assert res.status_code == 400
+    assert client.delete('/api/slurm/session', headers=GRANTED).status_code == 200
 
 
 def test_the_unlock_is_admin_only(client):

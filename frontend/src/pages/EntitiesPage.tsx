@@ -27,6 +27,11 @@ interface PendingSelection {
   text: string
 }
 
+type EntityUndoOp =
+  | { kind: 'create'; entity: EntitySpan }
+  | { kind: 'delete'; entity: EntitySpan }
+  | { kind: 'patch'; id: number; before: { class_id: number; checked: boolean; needs_review: boolean }; after: { class_id: number; checked: boolean; needs_review: boolean } }
+
 interface LineSegment {
   start: number
   end: number
@@ -215,6 +220,10 @@ function EntitiesView({ jobId }: { jobId: string }) {
   const [pretagModelId, setPretagModelId] = useState<string>('')
   const [pretagging, setPretagging] = useState(false)
   const [classesOpen, setClassesOpen] = useState(false)
+  const [filterClassId, setFilterClassId] = useState<string>('')
+  const [filterQuery, setFilterQuery] = useState('')
+  const [undoStack, setUndoStack] = useState<EntityUndoOp[]>([])
+  const [redoStack, setRedoStack] = useState<EntityUndoOp[]>([])
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   useAutoClear(error, setError)
@@ -255,6 +264,8 @@ function EntitiesView({ jobId }: { jobId: string }) {
     if (!currentPage) return
     setSelection(null)
     setActiveEntityId(null)
+    setUndoStack([])
+    setRedoStack([])
     getTranscriptPage(jobId, currentPage.idx)
       .then(setPageData)
       .catch((e: Error) => setError(e.message))
@@ -310,32 +321,119 @@ function EntitiesView({ jobId }: { jobId: string }) {
     setSelection({ startLineId, startOffset, endLineId, endOffset, text })
   }, [])
 
+  // Listen to selectionchange so touch and Apple Pencil text selection on iPadOS Safari
+  // activates the class palette reliably without depending on mouseup.
+  useEffect(() => {
+    document.addEventListener('selectionchange', captureSelection)
+    return () => document.removeEventListener('selectionchange', captureSelection)
+  }, [captureSelection])
+
+  const pushUndo = useCallback((op: EntityUndoOp) => {
+    setUndoStack((prev) => [...prev.slice(-49), op])
+    setRedoStack([])
+  }, [])
+
   const applyClassToSelection = useCallback(async (cls: EntityClass) => {
     if (!currentPage || !selection || !canEdit) return
     try {
-      await createEntity(currentPage.id, {
+      const created = await createEntity(currentPage.id, {
         class_id: cls.id,
         start_line_id: selection.startLineId,
         start_offset: selection.startOffset,
         end_line_id: selection.endLineId,
         end_offset: selection.endOffset,
       })
+      pushUndo({ kind: 'create', entity: created })
       document.getSelection()?.removeAllRanges()
       setSelection(null)
       refreshEntities()
     } catch (e) {
       setError((e as Error).message)
     }
-  }, [currentPage, selection, canEdit, refreshEntities])
+  }, [currentPage, selection, canEdit, pushUndo, refreshEntities])
 
-  // Keyboard shortcuts: press a class's shortcut key while text is selected to tag immediately.
+  const undoEntity = useCallback(async () => {
+    if (!canEdit || !currentPage || undoStack.length === 0) return
+    const op = undoStack[undoStack.length - 1]
+    setUndoStack((prev) => prev.slice(0, -1))
+    try {
+      if (op.kind === 'create') {
+        await deleteEntity(op.entity.id)
+        setRedoStack((prev) => [...prev, op])
+      } else if (op.kind === 'delete') {
+        const recreated = await createEntity(currentPage.id, {
+          class_id: op.entity.class_id,
+          start_line_id: op.entity.start_line_id,
+          start_offset: op.entity.start_offset,
+          end_line_id: op.entity.end_line_id,
+          end_offset: op.entity.end_offset,
+        })
+        if (!op.entity.checked || op.entity.needs_review) {
+          await patchEntity(recreated.id, { checked: op.entity.checked, needs_review: op.entity.needs_review })
+        }
+        setRedoStack((prev) => [...prev, { kind: 'delete', entity: { ...op.entity, id: recreated.id } }])
+      } else if (op.kind === 'patch') {
+        await patchEntity(op.id, op.before)
+        setRedoStack((prev) => [...prev, op])
+      }
+      refreshEntities()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [canEdit, currentPage, undoStack, refreshEntities])
+
+  const redoEntity = useCallback(async () => {
+    if (!canEdit || !currentPage || redoStack.length === 0) return
+    const op = redoStack[redoStack.length - 1]
+    setRedoStack((prev) => prev.slice(0, -1))
+    try {
+      if (op.kind === 'create') {
+        const recreated = await createEntity(currentPage.id, {
+          class_id: op.entity.class_id,
+          start_line_id: op.entity.start_line_id,
+          start_offset: op.entity.start_offset,
+          end_line_id: op.entity.end_line_id,
+          end_offset: op.entity.end_offset,
+        })
+        if (!op.entity.checked || op.entity.needs_review) {
+          await patchEntity(recreated.id, { checked: op.entity.checked, needs_review: op.entity.needs_review })
+        }
+        setUndoStack((prev) => [...prev, { kind: 'create', entity: { ...op.entity, id: recreated.id } }])
+      } else if (op.kind === 'delete') {
+        await deleteEntity(op.entity.id)
+        setUndoStack((prev) => [...prev, op])
+      } else if (op.kind === 'patch') {
+        await patchEntity(op.id, op.after)
+        setUndoStack((prev) => [...prev, op])
+      }
+      refreshEntities()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [canEdit, currentPage, redoStack, refreshEntities])
+
+  // Keyboard shortcuts: Ctrl+Z / Ctrl+Shift+Z for undo/redo, and single-key class tagging
+  // while text is selected.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!selection || !canEdit || e.ctrlKey || e.metaKey || e.altKey) return
       const target = e.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
         return
       }
+      if (canEdit && (e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (e.key.toLowerCase() === 'z') {
+          e.preventDefault()
+          if (e.shiftKey) void redoEntity()
+          else void undoEntity()
+          return
+        }
+        if (e.key.toLowerCase() === 'y') {
+          e.preventDefault()
+          void redoEntity()
+          return
+        }
+      }
+      if (!selection || !canEdit || e.ctrlKey || e.metaKey || e.altKey) return
       const match = classes.find((c) => c.shortcut && c.shortcut.toLowerCase() === e.key.toLowerCase())
       if (match) {
         e.preventDefault()
@@ -344,7 +442,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selection, canEdit, classes, applyClassToSelection])
+  }, [selection, canEdit, classes, applyClassToSelection, undoEntity, redoEntity])
 
   const runPretag = async () => {
     if (!currentPage || !pretagModelId) return
@@ -363,7 +461,24 @@ function EntitiesView({ jobId }: { jobId: string }) {
 
   const confirmEntity = async (entity: EntitySpan) => {
     try {
+      const before = { class_id: entity.class_id, checked: entity.checked, needs_review: entity.needs_review }
+      const after = { class_id: entity.class_id, checked: true, needs_review: false }
       await patchEntity(entity.id, { checked: true, needs_review: false })
+      pushUndo({ kind: 'patch', id: entity.id, before, after })
+      refreshEntities()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const confirmAllOnPage = async () => {
+    const pending = entities.filter((e) => !e.checked || e.needs_review)
+    if (pending.length === 0) return
+    try {
+      for (const ent of pending) {
+        await patchEntity(ent.id, { checked: true, needs_review: false })
+      }
+      setNotice(`Confirmed ${pending.length} entit${pending.length === 1 ? 'y' : 'ies'} on this page.`)
       refreshEntities()
     } catch (e) {
       setError((e as Error).message)
@@ -372,7 +487,10 @@ function EntitiesView({ jobId }: { jobId: string }) {
 
   const reclassifyEntity = async (entity: EntitySpan, classId: number) => {
     try {
+      const before = { class_id: entity.class_id, checked: entity.checked, needs_review: entity.needs_review }
+      const after = { class_id: classId, checked: true, needs_review: false }
       await patchEntity(entity.id, { class_id: classId, checked: true, needs_review: false })
+      pushUndo({ kind: 'patch', id: entity.id, before, after })
       refreshEntities()
     } catch (e) {
       setError((e as Error).message)
@@ -382,6 +500,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
   const removeEntity = async (entity: EntitySpan) => {
     try {
       await deleteEntity(entity.id)
+      pushUndo({ kind: 'delete', entity })
       if (activeEntityId === entity.id) setActiveEntityId(null)
       refreshEntities()
     } catch (e) {
@@ -391,6 +510,14 @@ function EntitiesView({ jobId }: { jobId: string }) {
 
   const needsReviewCount = entities.filter((e) => e.needs_review).length
   const unconfirmedCount = entities.filter((e) => !e.checked).length
+  const filteredEntities = useMemo(() => {
+    const q = filterQuery.trim().toLowerCase()
+    return entities.filter((ent) => {
+      if (filterClassId && String(ent.class_id) !== filterClassId) return false
+      if (q && !ent.text.toLowerCase().includes(q) && !ent.class_name.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [entities, filterClassId, filterQuery])
 
   return (
     <div className="flex h-[calc(100vh-3rem)] flex-col bg-ground text-ink" data-testid="entities-page">
@@ -427,6 +554,18 @@ function EntitiesView({ jobId }: { jobId: string }) {
               <Button size="xs" disabled={pretagging} onClick={() => void runPretag()}
                       data-testid="entities-pretag-btn">
                 {pretagging ? 'Pre-tagging…' : 'LLM pre-tag'}
+              </Button>
+            </div>
+          )}
+          {canEdit && (
+            <div className="flex items-center gap-1">
+              <Button size="xs" disabled={undoStack.length === 0} onClick={() => void undoEntity()}
+                      data-testid="entities-undo" title="Undo (Ctrl+Z)">
+                Undo
+              </Button>
+              <Button size="xs" disabled={redoStack.length === 0} onClick={() => void redoEntity()}
+                      data-testid="entities-redo" title="Redo (Ctrl+Shift+Z)">
+                Redo
               </Button>
             </div>
           )}
@@ -493,9 +632,11 @@ function EntitiesView({ jobId }: { jobId: string }) {
               const up = () => {
                 window.removeEventListener('pointermove', move)
                 window.removeEventListener('pointerup', up)
+                window.removeEventListener('pointercancel', up)
               }
               window.addEventListener('pointermove', move)
               window.addEventListener('pointerup', up)
+              window.addEventListener('pointercancel', up)
             }}
           />
 
@@ -511,6 +652,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
                     data-testid="entity-class-btn"
                     data-class={cls.name}
                     onMouseDown={(e) => e.preventDefault()}
+                    onPointerDown={(e) => e.preventDefault()}
                     onClick={() => void applyClassToSelection(cls)}
                     className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium text-ink transition disabled:cursor-default disabled:opacity-75"
                     style={{
@@ -605,7 +747,9 @@ function EntitiesView({ jobId }: { jobId: string }) {
                  data-testid="entity-list">
               <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
                 <span className="font-medium text-ink">
-                  Entities on this page ({entities.length})
+                  Entities on this page ({filteredEntities.length === entities.length
+                    ? entities.length
+                    : `${filteredEntities.length} / ${entities.length}`})
                 </span>
                 {needsReviewCount > 0 && (
                   <Badge tone="warn">{needsReviewCount} needs review</Badge>
@@ -613,12 +757,45 @@ function EntitiesView({ jobId }: { jobId: string }) {
                 {unconfirmedCount > 0 && (
                   <Badge tone="accent">{unconfirmedCount} unconfirmed</Badge>
                 )}
+                <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                  {entities.length > 0 && (
+                    <>
+                      <select
+                        value={filterClassId}
+                        onChange={(e) => setFilterClassId(e.target.value)}
+                        aria-label="Filter entities by class"
+                        data-testid="entities-filter-class"
+                        className="rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] text-ink"
+                      >
+                        <option value="">All classes</option>
+                        {classes.map((c) => <option key={c.id} value={String(c.id)}>{c.name}</option>)}
+                      </select>
+                      <input
+                        type="search"
+                        value={filterQuery}
+                        onChange={(e) => setFilterQuery(e.target.value)}
+                        placeholder="Filter text…"
+                        aria-label="Filter entities by text"
+                        data-testid="entities-filter-query"
+                        className="w-28 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] text-ink"
+                      />
+                    </>
+                  )}
+                  {canEdit && (unconfirmedCount > 0 || needsReviewCount > 0) && (
+                    <Button size="xs" variant="primary" data-testid="entities-confirm-all"
+                            onClick={() => void confirmAllOnPage()}>
+                      Confirm all
+                    </Button>
+                  )}
+                </div>
               </div>
-              {entities.length === 0 ? (
-                <p className="text-xs text-ink-subtle">No entities tagged on this page yet.</p>
+              {filteredEntities.length === 0 ? (
+                <p className="text-xs text-ink-subtle">
+                  {entities.length === 0 ? 'No entities tagged on this page yet.' : 'No entities match the current filter.'}
+                </p>
               ) : (
                 <ul className="space-y-1">
-                  {entities.map((ent) => (
+                  {filteredEntities.map((ent) => (
                     <li
                       key={ent.id}
                       data-testid="entity-row"
