@@ -279,6 +279,36 @@ test.describe('Scenario: working on several boxes at once', () => {
       .toHaveCount(0)
   })
 
+  test('the eye beside a heading hides and shows its whole category', async ({ page }) => {
+    const { jobId, pageId } = await seedEditor(page)
+    const els = await elements(jobId, pageId)
+    const boxes = page.getByTestId('region-box')
+    await expect(boxes).toHaveCount(els.length)
+
+    // One class already hidden: the heading hides the rest rather than flipping each, and
+    // showing the category again leaves that class hidden, also after a reload.
+    await page.getByRole('button', { name: `Hide ${paragraph(els).class_name}`, exact: true }).click()
+    await expect(boxes).toHaveCount(els.length - 1)
+    await page.getByRole('button', { name: 'Hide all Content' }).click()
+    await expect(boxes).toHaveCount(0)
+    // The other categories keep their own eye.
+    await expect(page.getByRole('button', { name: 'Hide all Lines' })).toBeVisible()
+
+    await page.reload()
+    await enterEditMode(page)
+    await page.getByRole('button', { name: 'Show Content', exact: true }).click()
+    await expect(boxes).toHaveCount(els.length - 1)
+    await page.getByRole('button', { name: `Show ${paragraph(els).class_name}`, exact: true }).click()
+    await expect(boxes).toHaveCount(els.length)
+
+    // A region hidden from the list stays hidden through the same round trip.
+    await page.getByRole('button', { name: 'Hide Paragraph 2' }).click()
+    await page.getByRole('button', { name: 'Hide all Content' }).click()
+    await expect(boxes).toHaveCount(0)
+    await page.getByRole('button', { name: 'Show Content', exact: true }).click()
+    await expect(boxes).toHaveCount(els.length - 1)
+  })
+
   test('the gathered set is deleted in one go', async ({ page }) => {
     const { jobId, pageId } = await seedEditor(page)
     const els = await elements(jobId, pageId)

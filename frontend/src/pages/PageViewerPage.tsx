@@ -94,7 +94,7 @@ import {
   REVIEW_THRESHOLDS, classColor, classInk, confBadgeClass, getElementPenShapes, getHiddenClasses, setClassColors, getLinePenShape,
   getOcrFrac, setElementPenShapes,
   getPenClass, clampKeyboardSize, clampLoupeHeight, getKeyboardPlace, getKeyboardSize, getLoupeHeight,
-  getReadingsFrac, getReadingsOpen, setReadingsOpen, setHiddenClasses, setLoupeHeight,
+  getReadingsFrac, getReadingsOpen, setReadingsOpen, getGroupHiddenClasses, setGroupHiddenClasses, setHiddenClasses, setLoupeHeight,
   setKeyboardPlace, setKeyboardSize, setLinePenShape, setOcrFrac, setPenClass, setReadingsFrac, setReviewConf,
 } from '../util'
 import type { LinePenShape } from '../util'
@@ -358,6 +358,8 @@ export function PageViewerPage() {
   // what the tool does, this says what it just did.
   const [erasedNotice, setErasedNotice] = useState<Notice | null>(null)
   const [hidden, setHidden] = useState<Set<string>>(() => getHiddenClasses())
+  // Which of those a category's eye hid, so showing the category brings back only them.
+  const [hiddenByGroup, setHiddenByGroup] = useState<Set<string>>(() => getGroupHiddenClasses())
   const [ocrFrac, setOcrFracState] = useState(getOcrFrac)
   const [readingsFrac, setReadingsFracState] = useState(getReadingsFrac)
   const [readingsOpen, setReadingsOpenState] = useState(getReadingsOpen)
@@ -1202,14 +1204,21 @@ export function PageViewerPage() {
     if (penClass !== className || tool !== 'draw') pickClass(className)
   }
 
+  const saveHidden = (next: Set<string>, nextByGroup: Set<string>) => {
+    setHidden(next)
+    setHiddenClasses(next)
+    setHiddenByGroup(nextByGroup)
+    setGroupHiddenClasses(nextByGroup)
+  }
+
   const toggleHidden = (name: string) => {
-    setHidden((prev) => {
-      const next = new Set(prev)
-      if (next.has(name)) next.delete(name)
-      else next.add(name)
-      setHiddenClasses(next)
-      return next
-    })
+    const next = new Set(hidden)
+    if (next.has(name)) next.delete(name)
+    else next.add(name)
+    // Its own eye has spoken, so the class no longer follows its category.
+    const byGroup = new Set(hiddenByGroup)
+    byGroup.delete(name)
+    saveHidden(next, byGroup)
   }
 
   // Edit mode's Layout button speaks for every layout class's eye at once: the dataset's
@@ -1220,16 +1229,26 @@ export function PageViewerPage() {
     [layoutClasses, page])
   const layoutShown = layoutClassNames.some((c) => !hidden.has(c))
 
-  const toggleLayoutClasses = () => {
-    setHidden((prev) => {
-      const next = new Set(prev)
-      for (const c of layoutClassNames) {
-        if (layoutShown) next.add(c)
-        else next.delete(c)
+  // Several classes as one: hidden while any of them is shown. Showing them again leaves
+  // hidden what its own eye had hidden before - unless that is all of them, when the click
+  // would otherwise do nothing.
+  const toggleClasses = (names: readonly string[]) => {
+    const next = new Set(hidden)
+    const byGroup = new Set(hiddenByGroup)
+    const shown = names.filter((c) => !hidden.has(c))
+    if (shown.length > 0) {
+      for (const c of shown) {
+        next.add(c)
+        byGroup.add(c)
       }
-      setHiddenClasses(next)
-      return next
-    })
+    } else {
+      const followed = names.filter((c) => byGroup.has(c))
+      for (const c of followed.length > 0 ? followed : names) {
+        next.delete(c)
+        byGroup.delete(c)
+      }
+    }
+    saveHidden(next, byGroup)
   }
 
   const toggleHiddenElement = (id: number) => {
@@ -3520,6 +3539,7 @@ export function PageViewerPage() {
         selected={curLine ? LINE_CLASS : curEl?.class_name ?? null}
         onPick={(key) => pickClass(String(key))}
         onToggleHidden={(key) => toggleHidden(String(key))}
+        onToggleAll={() => toggleClasses(items.map(([name]) => name))}
         extra={(pen) => pen.key === LINE_CLASS ? (
           <ButtonGroup aria-label="Line pen shape">
             {shapeToggle('box', 'Draw lines as a box', 'Box: three clicks - the start of the line, its end, then its height', <TurnedBoxIcon />)}
@@ -3877,7 +3897,7 @@ export function PageViewerPage() {
             {!textOnly && <ButtonGroup aria-label="Show on the scan">
               {editing ? (
                 <>
-                  <GroupButton on={layoutShown} onClick={toggleLayoutClasses}>Layout</GroupButton>
+                  <GroupButton on={layoutShown} onClick={() => toggleClasses(layoutClassNames)}>Layout</GroupButton>
                   <GroupButton on={!hidden.has(LINE_CLASS)} onClick={() => toggleHidden(LINE_CLASS)}>Lines</GroupButton>
                 </>
               ) : (

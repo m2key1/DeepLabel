@@ -187,6 +187,21 @@ export function setHiddenClasses(hidden: Set<string>): void {
   localStorage.setItem(HIDDEN_CLASSES_KEY, JSON.stringify([...hidden]))
 }
 
+const GROUP_HIDDEN_CLASSES_KEY = 'deeplabel.groupHiddenClasses'
+
+/** The hidden classes that went with their whole category, not by their own eye. */
+export function getGroupHiddenClasses(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(GROUP_HIDDEN_CLASSES_KEY) || '[]'))
+  } catch {
+    return new Set()
+  }
+}
+
+export function setGroupHiddenClasses(hidden: Set<string>): void {
+  localStorage.setItem(GROUP_HIDDEN_CLASSES_KEY, JSON.stringify([...hidden]))
+}
+
 const OCR_FRAC_KEY = 'deeplabel.ocrFrac'
 
 // Fraction of the editor width given to the OCR panel; 0 collapses it (full-width scan).

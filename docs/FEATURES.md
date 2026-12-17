@@ -304,7 +304,9 @@ Press `e` to edit the page.
   and carries on after.
 - In edit mode, Layout and Lines in the top bar are the class eyes in the left panel: Lines
   is the Line eye, and Layout hides or shows every layout class at once (lit while any is
-  shown). The eyes stay as you left them, and the view keeps its own setting.
+  shown). The eye beside each heading (Lines, Content, Containers) does the same for the
+  classes under it. Showing them again leaves hidden any class you had hidden by its own eye.
+  The eyes stay as you left them, and the view keeps its own setting.
 - Labels tags every box with its class name in edit mode too; Confidence is off while
   editing and comes back when you return to viewing. A tag is written in black or white,
   whichever reads better on its class colour, also for a colour you chose.
