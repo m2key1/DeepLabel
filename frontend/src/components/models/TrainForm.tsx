@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useAuth } from '../../auth'
 import {
-  createTraining, getTrainingOptions, LINE_SHAPES, listAugmentPipelines, listGroups, listJobs, trainingPreview,
+  createTraining, getSlurmAccounts, getTrainingOptions, LINE_SHAPES, listAugmentPipelines, listGroups, listJobs,
+  trainingPreview,
 } from '../../api'
 import type {
   AugmentPipeline, AugmentSpec, ClusterSession, Group, Job, LineShape, ModelTask, RegistryModel,
@@ -199,7 +199,6 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
   useEffect(() => {
     if (!from && !baseTouched && baseId === '' && defaultModel) setBaseId(String(defaultModel.id))
   }, [from, baseTouched, baseId, defaultModel])
-  const { isAdmin } = useAuth()
   const restoredTarget = from && targets[from.target] ? from.target : null
   // A run validated on datasets of its own has no field here that says it.
   const lostHoldout = !!from && from.split_strategy === 'holdout'
@@ -252,8 +251,20 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
   const [busy, setBusy] = useState(false)
   const [reviewing, setReviewing] = useState(false)
   const [session, setSession] = useState<ClusterSession | null>(null)
+  const [slurmAccounts, setSlurmAccounts] = useState<string[]>([])
+  const [slurmAccount, setSlurmAccount] = useState(from?.slurm_account ?? '')
 
   const clusterBlocked = target === 'slurm' && !!session?.enabled && !session.connected
+
+  useEffect(() => {
+    if (target !== 'slurm' || !session?.connected) return
+    getSlurmAccounts()
+      .then((r) => {
+        setSlurmAccounts(r.accounts)
+        setSlurmAccount((cur) => (cur || r.accounts[0] || ''))
+      })
+      .catch(() => undefined)
+  }, [target, session?.connected])
 
   // The knobs and their defaults come from the model backend the run would train on; with
   // none, the form says why the run cannot train.
@@ -471,6 +482,7 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
         name: name.trim(),
         description: description.trim() === '' ? null : description.trim(),
         preflight_id: reviewed.id,
+        ...(target === 'slurm' && slurmAccount.trim() ? { slurm_account: slurmAccount.trim() } : {}),
       })
       onClose()
       onStarted()
@@ -718,10 +730,27 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
         )}
 
         {target === 'slurm' && (
-          <div className="mb-3">
-            {/* Answering the cluster's second factor needs the admin's own code, so a
-                granted member sees the session state but never the connect step. */}
-            <ClusterUnlock autoStart={isAdmin} canUnlock={isAdmin} onStatus={setSession} />
+          <div className="mb-3 space-y-2">
+            <ClusterUnlock autoStart canUnlock onStatus={setSession} />
+            {slurmAccounts.length > 0 && (
+              <div>
+                <label htmlFor="training-slurm-account" className="mb-1 block text-xs font-medium text-ink">
+                  Billing account
+                </label>
+                <select
+                  id="training-slurm-account"
+                  data-testid="train-slurm-account"
+                  value={slurmAccount}
+                  onChange={(e) => setSlurmAccount(e.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">Cluster default</option>
+                  {slurmAccounts.map((acct) => (
+                    <option key={acct} value={acct}>{acct}</option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
         )}
 

@@ -851,6 +851,8 @@ export interface Training {
   metric_info: MetricInfo[] | null
   gpu_type: string | null
   gpu_count: number | null
+  cluster_user?: string
+  slurm_account?: string
   val_fraction: number
   hyperparams: Record<string, TunableValue>
   snapshot_counts: Record<string, number> | null
@@ -2327,9 +2329,15 @@ export function listTrainings(): Promise<{
   targets: TrainingTargets
   gpu_types: Record<string, number>
   trainable_tasks: ModelTask[]
-  // Null unless the caller may act on it. reachable=false means a running cluster run
-  // stopped reporting - the job is fine, the connection is not.
-  cluster: { reachable: boolean } | null
+  // Null unless the caller has cluster access. needs_reconnect=true means one of the
+  // caller's running cluster jobs is waiting for them to unlock their session.
+  cluster: {
+    reachable: boolean
+    needs_reconnect?: boolean
+    connected?: boolean
+    configured?: boolean
+    cluster_user?: string
+  } | null
 }> {
   return request('/api/trainings')
 }
@@ -2546,6 +2554,18 @@ export function trainingRights(trainingId: number): Promise<{ datasets: RunMater
 export interface ClusterSession {
   enabled: boolean
   connected: boolean
+  cluster_user?: string
+  configured?: boolean
+}
+
+export interface ClusterSettings {
+  enabled: boolean
+  host: string
+  cluster_user: string
+  effective_cluster_user: string
+  public_key: string
+  has_key: boolean
+  connected: boolean
 }
 
 // A cluster behind a second factor hands back its own prompt to relay; the code the
@@ -2554,6 +2574,18 @@ export interface ClusterUnlock {
   connected: boolean
   session_id?: string
   prompt?: string
+}
+
+export function getClusterSettings(): Promise<ClusterSettings> {
+  return request('/api/slurm/settings')
+}
+
+export function putClusterSettings(clusterUser: string): Promise<ClusterSettings> {
+  return request('/api/slurm/settings', json('PUT', { cluster_user: clusterUser }))
+}
+
+export function generateClusterKey(): Promise<{ public_key: string; has_key: boolean }> {
+  return request('/api/slurm/key', { method: 'POST' })
 }
 
 export function getClusterSession(): Promise<ClusterSession> {
@@ -2566,6 +2598,10 @@ export function openClusterSession(): Promise<ClusterUnlock> {
 
 export function answerClusterSession(sessionId: string, code: string): Promise<{ connected: boolean }> {
   return request('/api/slurm/session/answer', json('POST', { session_id: sessionId, code }))
+}
+
+export function closeClusterSession(): Promise<{ closed: boolean }> {
+  return request('/api/slurm/session', { method: 'DELETE' })
 }
 
 /** How a transform parameter is edited: one number, a low/high pair, a fixed-size tuple,
@@ -2783,6 +2819,8 @@ export interface TrainingRequest {
   augmentation?: AugmentSpec | null
   /** The pre-flight the form showed, kept with the run when its settings still match. */
   preflight_id?: number | null
+  /** Billing account picked from the submitter's own sacctmgr associations. */
+  slurm_account?: string | null
   /** A lines run's line shape; left out it takes the model's default. */
   line_shape?: LineShape | null
 }

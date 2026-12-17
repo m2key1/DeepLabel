@@ -296,9 +296,14 @@ export function QueuePage() {
   if (!queue) {
     return failure ? <div className={pageShell}><PageHeader title="Queue" />{failure}</div> : null
   }
-  const cancelOf = (entry: QueueEntry) => (isAdmin || entry.owner === user)
-    ? () => { CANCEL[entry.kind](entry.id).then(refresh).catch((e: Error) => setError(e.message)) }
-    : undefined
+  const cancelOf = (entry: QueueEntry) => {
+    const allowed = entry.kind === 'training' && entry.training?.target === 'slurm'
+      ? entry.owner === user
+      : (isAdmin || entry.owner === user)
+    return allowed
+      ? () => { CANCEL[entry.kind](entry.id).then(refresh).catch((e: Error) => setError(e.message)) }
+      : undefined
+  }
   const { running, queued } = queue.gpu
   const recognition = queue.recognition ?? []
   const localBars = placeLocal(running, queued)

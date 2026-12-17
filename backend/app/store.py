@@ -464,6 +464,7 @@ CREATE TABLE IF NOT EXISTS trainings (
     -- Copied from the submitter rather than read at submit time, so a retry charges the
     -- same account even if theirs has changed since.
     slurm_account TEXT NOT NULL DEFAULT '',
+    cluster_user TEXT NOT NULL DEFAULT '',
     snapshot_counts TEXT,
     -- {done, total} while the snapshot is being cut, so a long preparation reads as
     -- progress rather than a hang. Cleared once the training itself starts.
@@ -565,6 +566,13 @@ CREATE TABLE IF NOT EXISTS llm_prompts (
     owner TEXT PRIMARY KEY,
     prompt TEXT NOT NULL DEFAULT '',
     version INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS slurm_users (
+    username TEXT PRIMARY KEY,
+    cluster_user TEXT NOT NULL DEFAULT '',
+    public_key TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 -- One model a connection offers. Several per connection is the point: one endpoint, one
@@ -1238,6 +1246,8 @@ def _prepare_connection(conn: sqlite3.Connection, db_path: Path) -> sqlite3.Conn
         conn.execute("ALTER TABLE trainings ADD COLUMN valid_job_ids TEXT NOT NULL DEFAULT '[]'")
     if 'batch_size' not in training_cols:
         conn.execute('ALTER TABLE trainings ADD COLUMN batch_size INTEGER')
+    if 'cluster_user' not in training_cols:
+        conn.execute("ALTER TABLE trainings ADD COLUMN cluster_user TEXT NOT NULL DEFAULT ''")
     if 'description' not in training_cols:
         conn.execute('ALTER TABLE trainings ADD COLUMN description TEXT')
     if 'hyperparams' not in training_cols:

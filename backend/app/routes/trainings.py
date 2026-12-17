@@ -39,29 +39,79 @@ def _require_training_grant(user: dict, target: str) -> None:
         raise HTTPException(403, 'you may not train on the local GPU - ask an admin to grant it')
 
 
+class ClusterSettingsBody(BaseModel):
+    cluster_user: str
+
+
+@router.get('/api/slurm/settings')
+def get_cluster_settings(conn=Depends(get_db), user: dict = Depends(current_user)):
+    """This person's cluster login and generated ed25519 public key."""
+    if not _can_cluster(user):
+        raise HTTPException(403, 'not permitted')
+    return slurm_session.get_user_settings(conn, user['username'])
+
+
+@router.put('/api/slurm/settings')
+def put_cluster_settings(body: ClusterSettingsBody, conn=Depends(get_db),
+                         user: dict = Depends(current_user)):
+    """Save this person's cluster username."""
+    if not _can_cluster(user):
+        raise HTTPException(403, 'not permitted')
+    try:
+        return slurm_session.set_cluster_user(conn, user['username'], body.cluster_user)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@router.post('/api/slurm/key')
+def generate_cluster_key(conn=Depends(get_db), user: dict = Depends(current_user)):
+    """Generate (or rotate) this person's ed25519 SSH key for the cluster."""
+    if not _can_cluster(user):
+        raise HTTPException(403, 'not permitted')
+    return slurm_session.generate_key(conn, user['username'])
+
+
 @router.get('/api/slurm/accounts')
-def cluster_accounts(_admin: dict = Depends(require_role('admin'))):
-    """The accounts the cluster login may charge to, for the Admin page's picker. Empty
-    when the cluster is unconfigured or locked, which the page shows as a free-text field."""
-    return {'accounts': trainer.cluster_accounts()}
+def cluster_accounts(conn=Depends(get_db), user: dict = Depends(current_user)):
+    """The billing accounts this person's own cluster login may charge to, from sacctmgr."""
+    if not _can_cluster(user):
+        raise HTTPException(403, 'not permitted')
+    session = trainer.session_for_user(conn, user['username'])
+    return {'accounts': trainer.cluster_accounts(session)}
+
+
+def _require_personal_cluster_login(conn, user: dict) -> tuple[str, str, str]:
+    owner, cluster_user, key_path = slurm_session.resolve_user_session(conn, user['username'])
+    if not cluster_user:
+        raise HTTPException(400, 'set your cluster username in Settings -> Cluster first')
+    if not key_path:
+        raise HTTPException(400, 'generate your cluster SSH key in Settings -> Cluster first')
+    return owner, cluster_user, key_path
 
 
 @router.get('/api/slurm/session')
-def cluster_session(user: dict = Depends(current_user)):
-    """Whether the shared cluster ssh session is currently open."""
+def cluster_session(conn=Depends(get_db), user: dict = Depends(current_user)):
+    """Whether this person's own cluster ssh session is currently open."""
     if not _can_cluster(user):
         raise HTTPException(403, 'not permitted')
-    return slurm_session.status()
+    owner, cluster_user, key_path = slurm_session.resolve_user_session(conn, user['username'])
+    st = slurm_session.status(owner=owner, cluster_user=cluster_user)
+    return {**st, 'cluster_user': cluster_user, 'configured': bool(cluster_user and key_path)}
 
 
 @router.post('/api/slurm/session')
-def open_cluster_session(_admin: dict = Depends(require_role('admin'))):
-    """Start the unlock. Returns the cluster's own prompt for the UI to relay, or
-    reports the session connected when no second factor was asked for."""
+def open_cluster_session(conn=Depends(get_db), user: dict = Depends(current_user)):
+    """Start unlocking this person's own cluster session."""
+    if not _can_cluster(user):
+        raise HTTPException(403, 'not permitted')
+    owner, cluster_user, key_path = _require_personal_cluster_login(conn, user)
     try:
-        return slurm_session.start()
+        result = slurm_session.start(owner=owner, cluster_user=cluster_user, key_path=key_path)
     except slurm_session.SessionError as e:
         raise HTTPException(400, str(e))
+    if result.get('connected'):
+        threading.Thread(target=trainer.poll_slurm_now, daemon=True).start()
+    return result
 
 
 class ClusterCode(BaseModel):
@@ -70,34 +120,48 @@ class ClusterCode(BaseModel):
 
 
 @router.post('/api/slurm/session/answer')
-def answer_cluster_session(body: ClusterCode, _admin: dict = Depends(require_role('admin'))):
-    """Answer the cluster's second-factor prompt to finish the login."""
+def answer_cluster_session(body: ClusterCode, user: dict = Depends(current_user)):
+    """Answer the cluster's second-factor prompt to finish this person's login."""
+    if not _can_cluster(user):
+        raise HTTPException(403, 'not permitted')
     try:
-        return slurm_session.answer(body.session_id, body.code)
+        result = slurm_session.answer(body.session_id, body.code, owner=user['username'])
     except slurm_session.SessionError as e:
         raise HTTPException(400, str(e))
+    if result.get('connected'):
+        threading.Thread(target=trainer.poll_slurm_now, daemon=True).start()
+    return result
 
 
 @router.delete('/api/slurm/session')
-def close_cluster_session(_admin: dict = Depends(require_role('admin'))):
-    """Close the shared cluster ssh session."""
-    return {'closed': slurm_session.disconnect()}
+def close_cluster_session(conn=Depends(get_db), user: dict = Depends(current_user)):
+    """Close this person's own cluster ssh session."""
+    if not _can_cluster(user):
+        raise HTTPException(403, 'not permitted')
+    owner, cluster_user, _ = slurm_session.resolve_user_session(conn, user['username'])
+    return {'closed': slurm_session.disconnect(owner=owner, cluster_user=cluster_user)}
 
 
 @router.get('/api/trainings')
 def list_trainings(conn=Depends(get_db), user: dict = Depends(current_user)):
     """Training runs, the targets this caller may use, and cluster reachability."""
     rows = conn.execute('SELECT * FROM trainings ORDER BY created_at DESC').fetchall()
+    cluster_info = None
+    if trainer.slurm_available() and _can_cluster(user):
+        owner, cluster_user, key_path = slurm_session.resolve_user_session(conn, user['username'])
+        connected = bool(cluster_user) and slurm_session.is_connected(owner=owner, cluster_user=cluster_user)
+        needs_reconnect = trainer.owner_needs_reconnect(conn, user['username'])
+        cluster_info = {
+            'reachable': trainer.cluster_reachable(user['username']) and not needs_reconnect,
+            'needs_reconnect': needs_reconnect,
+            'connected': connected,
+            'configured': bool(cluster_user and key_path),
+            'cluster_user': cluster_user,
+        }
     return {'trainings': [trainer.training_payload(r) for r in rows],
-            # The cluster is a shared, admin-owned resource: its jobs run under one
-            # account, spend one allocation, and share the unlocked ssh session.
             'targets': {'local': _can_train_local(user),
                         'slurm': trainer.slurm_available() and _can_cluster(user)},
-            # Only meaningful to whoever can act on it. Granted users see the state so a
-            # refused submit explains itself; opening the session stays admin-only, because
-            # answering the cluster's second factor needs the admin's own code.
-            'cluster': ({'reachable': trainer.cluster_reachable()}
-                        if trainer.slurm_available() and _can_cluster(user) else None),
+            'cluster': cluster_info,
             'gpu_types': trainer.GPU_TYPES,
             'trainable_tasks': list(trainer.TRAINABLE_TASKS)}
 
@@ -204,6 +268,8 @@ class TrainingCreate(BaseModel):
     preflight_id: int | None = None
     # What a lines run trains each line as; unset takes the model's default (line_shapes).
     line_shape: str | None = None
+    # Billing account picked from the submitter's own sacctmgr associations (#10).
+    slurm_account: str | None = None
 
 
 class PreflightCreate(TrainingCreate):
@@ -438,20 +504,33 @@ def create_training(body: TrainingCreate, conn=Depends(get_db),
     preflight_id = (preflight.adopt(conn, body.preflight_id, user['username'], settings)
                     or preflight.begin(conn, user['username'], settings, kept=True))
 
+    cluster_user = ''
+    chosen_account = user.get('slurm_account') or ''
+    if body.target == 'slurm':
+        _, cluster_user, _ = slurm_session.resolve_user_session(conn, user['username'])
+        if not cluster_user:
+            raise HTTPException(400, 'set your cluster username in Settings -> Cluster before submitting')
+        if body.slurm_account is not None:
+            requested = body.slurm_account.strip()
+            clean = trainer.sanitize_slurm_account(requested)
+            if requested and not clean:
+                raise HTTPException(400, 'invalid SLURM billing account')
+            chosen_account = clean
+
     cur = conn.execute(
         'INSERT INTO trainings (task, name, owner, base_model_id, target, dataset_job_ids, '
         'description, epochs, batch_size, gpu_type, gpu_count, hyperparams, val_fraction, '
         'split_strategy, valid_job_ids, test_job_ids, build_lm, human_checked_only, signed_off_only, '
-        'slurm_account, augmentation, augmentation_name, preflight_id, grad_accum_steps, lr_scale, line_shape, '
-        'default_epochs) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'slurm_account, cluster_user, augmentation, augmentation_name, preflight_id, grad_accum_steps, '
+        'lr_scale, line_shape, default_epochs) '
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         (body.task, name, user['username'], body.base_model_id, body.target,
          json.dumps(body.dataset_job_ids), (body.description or '').strip() or None,
          body.epochs, scaling['batch_size'], body.gpu_type, body.gpu_count,
          json.dumps(hyperparams), body.val_fraction,
          body.split_strategy, json.dumps(body.valid_job_ids), json.dumps(body.test_job_ids),
          int(body.build_lm), int(body.human_checked_only), int(body.signed_off_only),
-         user.get('slurm_account') or '',
+         chosen_account, cluster_user,
          json.dumps(augmentation) if augmentation is not None else None, augmentation_name,
          preflight_id, scaling['grad_accum_steps'], scaling['lr_scale'],
          trainer.line_shape_for(conn, body.task, body.base_model_id, body.line_shape),
@@ -492,9 +571,10 @@ def training_progress(training_id: int, conn=Depends(get_db), user: dict = Depen
            for job_id in json.loads(training.get(field) or '[]')]
     datasets, _hidden = _dataset_names(conn, ids, user)
     mine = user['role'] == 'admin' or training['owner'] == user['username']
+    can_stop = training['owner'] == user['username'] if training['target'] == 'slurm' else mine
     return {'points': points, 'log_tail': trainer.read_log_tail(training) if mine else '',
             'updated_at': updated_at, 'datasets': datasets,
-            'can_finish': mine and training['status'] == 'running' and trainer.can_finish(conn, training)}
+            'can_finish': can_stop and training['status'] == 'running' and trainer.can_finish(conn, training)}
 
 
 @router.get('/api/trainings/{training_id}/rights')
@@ -609,7 +689,10 @@ def finish_training(training_id: int, conn=Depends(get_db), user: dict = Depends
     training = trainer.get_training(conn, training_id)
     if training is None:
         raise HTTPException(404)
-    if user['role'] != 'admin' and training['owner'] != user['username']:
+    if training['target'] == 'slurm':
+        if training['owner'] != user['username']:
+            raise HTTPException(403, 'only the owner can stop a cluster run')
+    elif user['role'] != 'admin' and training['owner'] != user['username']:
         raise HTTPException(403, 'not permitted')
     if training['status'] != 'running':
         raise HTTPException(409, f'this training is {training["status"]} - only a running one can be stopped')
@@ -626,7 +709,10 @@ def cancel_training(training_id: int, conn=Depends(get_db), user: dict = Depends
     training = trainer.get_training(conn, training_id)
     if training is None:
         raise HTTPException(404)
-    if user['role'] != 'admin' and training['owner'] != user['username']:
+    if training['target'] == 'slurm':
+        if training['owner'] != user['username']:
+            raise HTTPException(403, 'only the owner can cancel a cluster run')
+    elif user['role'] != 'admin' and training['owner'] != user['username']:
         raise HTTPException(403, 'not permitted')
     if not trainer.cancel(conn, training_id):
         raise HTTPException(409, f'this training is already {training["status"]} - '

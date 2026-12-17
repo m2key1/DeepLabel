@@ -686,8 +686,15 @@ local GPU or on a Slurm cluster (marked *highly experimental*).
   moved with it. An RF-DETR trainer (layout, and the RF-DETR line detector) refuses a group
   below p 1 and a step that would move the page without its boxes or lines. Pipelines are
   private; an admin can make one a task's default.
-- If the cluster asks for a second factor, an admin unlocks it from the training form.
-  Admins grant training per person and per target (local or cluster).
+- Cluster training runs under each person's own login: under **Settings -> Cluster (SLURM)**
+  you generate a personal ed25519 SSH key (add its public half to your cluster's SSH-key
+  console) and set your cluster username. Each person unlocks their own second-factor session
+  and picks their billing account from their own `sacctmgr` associations. Cluster images live
+  in a group-readable folder (`MODEL_BACKEND_*_CLUSTER_IMAGE` takes the absolute path). If
+  your session drops while a cluster job is running, the job keeps running and shows
+  **waiting for \<owner\> to reconnect** with an unlock banner for you, catching up as soon
+  as you unlock. Only the owner can cancel a cluster run. Admins grant training per person
+  and per target (local or cluster).
 
 ## Evaluation
 

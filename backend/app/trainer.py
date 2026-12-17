@@ -1,3 +1,4 @@
+import inspect
 import json
 import math
 import os
@@ -613,7 +614,8 @@ def finish(conn, training: dict) -> None:
     if not (client.info().get('train') or {}).get('finish'):
         raise CannotFinish(f'model backend "{client.backend.name}" cannot end a run early - cancel it instead')
     if training['target'] == 'slurm':
-        _check(_ssh(['touch', f'{config.SLURM_REMOTE_DIR}/{training["id"]}/output/{FINISH_NAME}']),
+        session = session_for(conn, training)
+        _check(_run_ssh(['touch', f'{config.SLURM_REMOTE_DIR}/{training["id"]}/output/{FINISH_NAME}'], session),
                'asking the cluster run to finish')
     else:
         backend_client.Training(client, training['backend_train_id']).finish()
@@ -638,7 +640,7 @@ def cancel(conn, training_id: int) -> bool:
         except ProcessLookupError:
             pass
     if training['target'] == 'slurm' and training.get('slurm_job_id'):
-        _ssh(['scancel', training['slurm_job_id']])
+        _run_ssh(['scancel', training['slurm_job_id']], session_for(conn, training))
     return True
 
 
@@ -647,6 +649,7 @@ def delete(conn, training: dict):
     too - its checkpoint lives in the deleted directory - so every reference to
     that model is cleared first (readers fall back to the task default). The rows go
     before the files, so a delete that fails leaves no model without its checkpoint."""
+    session = session_for(conn, training) if training['target'] == 'slurm' else None
     # Queued evals would find no snapshot to read once the directory is gone.
     conn.execute("DELETE FROM evaluations WHERE training_id = ? AND status = 'queued'",
                  (training['id'],))
@@ -658,7 +661,7 @@ def delete(conn, training: dict):
     shutil.rmtree(config.training_dir(training['id']), ignore_errors=True)
     if training['target'] == 'slurm' and slurm_available():
         try:
-            _ssh(['rm', '-rf', f'{config.SLURM_REMOTE_DIR}/{training["id"]}'])
+            _run_ssh(['rm', '-rf', f'{config.SLURM_REMOTE_DIR}/{training["id"]}'], session)
         except Exception:
             pass
 
@@ -667,18 +670,42 @@ def slurm_available() -> bool:
     return bool(config.SLURM_HOST)
 
 
-def probe_cluster() -> str | None:
+SlurmSession = tuple[str | None, str | None, str | None]
+
+
+def session_for_user(conn, username: str, explicit_cluster_user: str | None = None) -> SlurmSession:
+    if not username:
+        return (None, explicit_cluster_user or config.SLURM_USER, config.SLURM_SSH_KEY)
+    return slurm_session.resolve_user_session(conn, username, explicit_cluster_user=explicit_cluster_user)
+
+
+def session_for(conn, training: dict) -> SlurmSession:
+    owner = (training.get('owner') or '').strip()
+    cluster_user = (training.get('cluster_user') or '').strip()
+    if not owner and not cluster_user:
+        return (None, config.SLURM_USER, config.SLURM_SSH_KEY)
+    return session_for_user(conn, owner, explicit_cluster_user=cluster_user or None)
+
+
+def _unpack_session(session: SlurmSession | None) -> tuple[str | None, str | None, str | None]:
+    if session is None:
+        return (None, None, None)
+    return session
+
+
+def probe_cluster(session: SlurmSession | None = None) -> str | None:
     """Why the cluster cannot be used right now, in words that name the cure - or None
     when it answers. A live check, unlike cluster_reachable(), which only reports the last
     call that happened to run. Cheap enough to sit in front of work that would be wasted."""
     if not slurm_available():
         return 'no cluster is configured'
+    owner, _, _ = _unpack_session(session)
     try:
-        proc = _ssh(['true'])
+        proc = _run_ssh(['true'], session)
         detail = None if proc.returncode == 0 else _last_line(proc)
     except subprocess.TimeoutExpired:
         detail = f'no answer within {SSH_TIMEOUT} s'
-    _set_reachable(detail is None)
+    _set_reachable(detail is None, owner=owner)
     if detail is None:
         return None
     if 'keyboard-interactive' in detail:
@@ -697,26 +724,39 @@ def sanitize_slurm_account(value: str | None) -> str:
     return value if SLURM_ACCOUNT_RE.match(value) else ''
 
 
-def cluster_accounts() -> list[str]:
-    """The SLURM accounts the shared login may charge to, so an admin picks one instead of
-    typing it and finding out hours later that it was wrong. Best effort: an unreachable or
-    locked cluster yields nothing and the Admin page falls back to free text."""
+def cluster_accounts(session: SlurmSession | None = None) -> list[str]:
+    """The SLURM accounts this person's cluster login may charge to, from sacctmgr."""
     if not slurm_available():
         return []
-    proc = _ssh(['sacctmgr', '-n', '-P', 'show', 'assoc', f'user={config.SLURM_USER}',
-                 'format=Account'])
+    _, cluster_user, _ = _unpack_session(session)
+    login = cluster_user or config.SLURM_USER
+    if not login:
+        return []
+    try:
+        proc = _run_ssh(['sacctmgr', '-n', '-P', 'show', 'assoc', f'user={login}',
+                         'format=Account'], session)
+    except (subprocess.TimeoutExpired, OSError):
+        return []
     if proc.returncode:
         return []
     found = {line.strip() for line in proc.stdout.splitlines() if line.strip()}
     return sorted(a for a in found if SLURM_ACCOUNT_RE.match(a))
 
 
-def _ssh_target() -> str:
-    return slurm_session.ssh_target()
+def _ssh_target(session: SlurmSession | None = None) -> str:
+    _, cluster_user, _ = _unpack_session(session)
+    return slurm_session.ssh_target(cluster_user)
 
 
-def _ssh_base() -> list[str]:
-    return ['ssh', *slurm_session.ssh_opts(), _ssh_target()]
+def _call_ssh_target(session: SlurmSession | None = None) -> str:
+    if session is not None and 'session' in inspect.signature(_ssh_target).parameters:
+        return _ssh_target(session)
+    return _ssh_target()
+
+
+def _ssh_base(session: SlurmSession | None = None) -> list[str]:
+    owner, cluster_user, key_path = _unpack_session(session)
+    return ['ssh', *slurm_session.ssh_opts(owner, cluster_user, key_path), _call_ssh_target(session)]
 
 
 # One remote command's budget. The connect itself gives up far sooner (slurm_session's
@@ -727,11 +767,19 @@ SECOND_FACTOR_NEEDED = ('the cluster asked for its second factor - connect to it
                         'the training dialog')
 
 
-def _ssh(remote_cmd: list[str]) -> subprocess.CompletedProcess:
+def _ssh(remote_cmd: list[str], session: SlurmSession | None = None) -> subprocess.CompletedProcess:
     """Decoded leniently: what comes back is a training log, and a tail of tqdm bars is
     cut mid-character as often as not. A strict decode raised out of the poll instead."""
-    return subprocess.run(_ssh_base() + [shlex.join(remote_cmd)], capture_output=True,
+    base = _ssh_base(session) if 'session' in inspect.signature(_ssh_base).parameters else _ssh_base()
+    return subprocess.run(base + [shlex.join(remote_cmd)], capture_output=True,
                           text=True, errors='replace', timeout=SSH_TIMEOUT)
+
+
+def _run_ssh(remote_cmd: list[str], session: SlurmSession | None = None) -> subprocess.CompletedProcess:
+    sig = inspect.signature(_ssh)
+    if 'session' in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+        return _ssh(remote_cmd, session=session)
+    return _ssh(remote_cmd)
 
 
 def _last_line(proc: subprocess.CompletedProcess) -> str:
@@ -753,7 +801,8 @@ def _check(proc: subprocess.CompletedProcess, what: str) -> subprocess.Completed
     raise RuntimeError(f'{what} failed ({proc.returncode}): {detail}')
 
 
-def _rsync(src: str, dst: str, on_pid=None, excluded: tuple[str, ...] = ()) -> subprocess.CompletedProcess:
+def _rsync(src: str, dst: str, on_pid=None, excluded: tuple[str, ...] = (),
+           session: SlurmSession | None = None) -> subprocess.CompletedProcess:
     """The snapshot, to the cluster and back. Uncompressed on purpose - it is PNG crops,
     which spend CPU and shrink by nothing - rate limited where the deployment says so, and
     resumable: a transfer that was interrupted picks the partial files up rather than
@@ -762,7 +811,8 @@ def _rsync(src: str, dst: str, on_pid=None, excluded: tuple[str, ...] = ()) -> s
     `on_pid` is handed the running rsync, so a cancel has something to signal: hundreds of
     gigabytes take hours, and a cancel that only marks the row leaves the uplink saturated
     for the rest of them."""
-    ssh_cmd = shlex.join(['ssh', *slurm_session.ssh_opts()])
+    owner, cluster_user, key_path = _unpack_session(session)
+    ssh_cmd = shlex.join(['ssh', *slurm_session.ssh_opts(owner, cluster_user, key_path)])
     flags = ['-a', '--partial', f'--timeout={config.SLURM_RSYNC_STALL}']
     if config.SLURM_RSYNC_BWLIMIT:
         flags.append(f'--bwlimit={config.SLURM_RSYNC_BWLIMIT}')
@@ -779,6 +829,19 @@ def _rsync(src: str, dst: str, on_pid=None, excluded: tuple[str, ...] = ()) -> s
         out, err = proc.communicate()
         raise
     return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
+
+
+def _run_rsync(src: str, dst: str, on_pid=None, excluded: tuple[str, ...] = (),
+               session: SlurmSession | None = None) -> subprocess.CompletedProcess:
+    sig = inspect.signature(_rsync)
+    kwargs = {}
+    if on_pid is not None and ('on_pid' in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())):
+        kwargs['on_pid'] = on_pid
+    if excluded and ('excluded' in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())):
+        kwargs['excluded'] = excluded
+    if 'session' in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+        kwargs['session'] = session
+    return _rsync(src, dst, **kwargs)
 
 
 MEM_UNITS = {'K': 1 / 1024 / 1024, 'M': 1 / 1024, 'G': 1.0, 'T': 1024.0}
@@ -882,6 +945,18 @@ def _backend_sbatch_script(training: dict, image: str, entrypoint: list[str], re
     ]) + '\n'
 
 
+def _call_probe_cluster(session: SlurmSession | None = None) -> str | None:
+    if 'session' in inspect.signature(probe_cluster).parameters:
+        return probe_cluster(session)
+    return probe_cluster()
+
+
+def _call_pending_reason(slurm_job_id: str, session: SlurmSession | None = None) -> str:
+    if 'session' in inspect.signature(_pending_reason).parameters:
+        return _pending_reason(slurm_job_id, session)
+    return _pending_reason(slurm_job_id)
+
+
 def submit_slurm(conn, training_id: int, attempt: int | None = None):
     """Cut, ship and queue one attempt of a run. Every write it makes names the attempt it
     started under, so a submit that is still on its feet when a retry replaces it reports
@@ -890,6 +965,7 @@ def submit_slurm(conn, training_id: int, attempt: int | None = None):
     if training is None:
         return
     attempt = training['attempt'] if attempt is None else attempt
+    session = session_for(conn, training)
 
     def report(**fields) -> bool:
         return set_state_for_attempt(conn, training_id, attempt, **fields)
@@ -897,7 +973,7 @@ def submit_slurm(conn, training_id: int, attempt: int | None = None):
     try:
         # Before the snapshot, not after: cutting one takes minutes and a closed session
         # cannot be recovered from here, so the whole cut would be thrown away.
-        unreachable = probe_cluster()
+        unreachable = _call_probe_cluster(session)
         if unreachable:
             raise RuntimeError(unreachable)
         client = remote_training.training_backend(conn, training)
@@ -922,20 +998,30 @@ def submit_slurm(conn, training_id: int, attempt: int | None = None):
         # Asked again here, not only before the cut: a snapshot takes as long as it takes,
         # and the session can drop while it runs - a backend restart is enough. Without
         # this the transfer fails with rsync's exit code, which names nothing.
-        unreachable = probe_cluster()
+        unreachable = _call_probe_cluster(session)
         if unreachable:
             raise RuntimeError(unreachable)
         remote = f'{config.SLURM_REMOTE_DIR}/{training_id}'
-        _check(_ssh(['mkdir', '-p', remote]), 'ssh to the cluster')
+        _check(_run_ssh(['mkdir', '-p', remote], session), 'ssh to the cluster')
         # The pid goes on the row for as long as the transfer runs, because that is what a
         # cancel signals; hours of uplink are otherwise spent on a run nobody wants.
-        transfer = _rsync(f'{tdir}/', f'{_ssh_target()}:{remote}/',
-                          on_pid=lambda pid: report(pid=pid))
+        transfer = _run_rsync(f'{tdir}/', f'{_call_ssh_target(session)}:{remote}/',
+                              on_pid=lambda pid: report(pid=pid), session=session)
         report(pid=None)
+        if is_cancelled(conn, training_id):
+            report(phase=None)
+            return
         _check(transfer, 'rsync to the cluster')
-        out = _check(_ssh(['bash', '-lc', f'cd {shlex.quote(remote)} && sbatch --parsable train.sbatch']),
+        out = _check(_run_ssh(['bash', '-lc', f'cd {shlex.quote(remote)} && sbatch --parsable train.sbatch'],
+                              session),
                      'sbatch on the cluster')
         slurm_id = out.stdout.strip().splitlines()[-1]
+        # Guard against cancel racing with sbatch: cancel the freshly submitted SLURM job
+        # immediately rather than overwriting status='cancelled' back to 'running'.
+        if is_cancelled(conn, training_id):
+            _run_ssh(['scancel', slurm_id], session)
+            report(phase=None)
+            return
         # error is cleared here, not at submit: a retried run otherwise carries the
         # message from the attempt that failed for the whole of its healthy life.
         report(status='running', phase='slurm:PENDING', slurm_job_id=slurm_id, error=None)
@@ -949,63 +1035,163 @@ def submit_slurm(conn, training_id: int, attempt: int | None = None):
         report(status='error', phase=None, pid=None, error=str(e)[:500])
 
 
-def _pending_reason(slurm_job_id: str) -> str:
-    out = _ssh(['squeue', '-j', slurm_job_id, '-h', '-o', '%R'])
+def _pending_reason(slurm_job_id: str, session: SlurmSession | None = None) -> str:
+    out = _run_ssh(['squeue', '-j', slurm_job_id, '-h', '-o', '%R'], session)
     reason = out.stdout.strip().splitlines()[-1].strip() if out.returncode == 0 and out.stdout.strip() else ''
     return reason if reason and reason != 'None' else ''
 
 
-def _fetch_live_artifacts(training: dict, remote: str):
+def _fetch_live_artifacts(training: dict, remote: str, session: SlurmSession | None = None):
     """Pulled on every poll while the job runs: the tiny progress file and the
     log tail, so the UI can chart and show output without anyone ssh-ing in."""
     tdir = config.training_dir(training['id'])
     (tdir / 'output').mkdir(parents=True, exist_ok=True)
-    _rsync(f'{_ssh_target()}:{remote}/output/{PROGRESS_NAME}', f'{tdir}/output/{PROGRESS_NAME}')
-    tail = _ssh(['tail', '-n', str(LOG_TAIL_LINES), f'{remote}/slurm.out'])
+    _run_rsync(f'{_call_ssh_target(session)}:{remote}/output/{PROGRESS_NAME}',
+               f'{tdir}/output/{PROGRESS_NAME}', session=session)
+    tail = _run_ssh(['tail', '-n', str(LOG_TAIL_LINES), f'{remote}/slurm.out'], session)
     if tail.returncode == 0:
         (tdir / 'slurm.tail').write_text(tail.stdout, encoding='utf-8')
 
 
-def _fetch_results(training: dict, remote: str) -> subprocess.CompletedProcess:
+def _fetch_results(training: dict, remote: str, session: SlurmSession | None = None) -> subprocess.CompletedProcess:
     """What registering a finished run reads: the files at the top of its output and the
     artifacts they list. The trainer's own folders beside them hold its checkpoints, often
     tens of gigabytes that nothing here reads, and stay on the cluster."""
     output = config.training_dir(training['id']) / 'output'
-    fetched = _rsync(f'{_ssh_target()}:{remote}/output/', f'{output}/', excluded=('*/',))
+    fetched = _run_rsync(f'{_call_ssh_target(session)}:{remote}/output/', f'{output}/',
+                         excluded=('*/',), session=session)
     listing = output / 'artifacts.json'
     if fetched.returncode != 0 or not listing.is_file():
         return fetched
     for entry in json.loads(listing.read_text(encoding='utf-8')).get('files', []):
         if '/' in entry['path']:
             (output / entry['path']).parent.mkdir(parents=True, exist_ok=True)
-            fetched = _rsync(f'{_ssh_target()}:{remote}/output/{entry["path"]}', str(output / entry['path']))
+            fetched = _run_rsync(f'{_call_ssh_target(session)}:{remote}/output/{entry["path"]}',
+                                 str(output / entry['path']), session=session)
             if fetched.returncode != 0:
                 return fetched
     return fetched
 
 
-def _fetch_full_log(training: dict, remote: str) -> str:
+def _fetch_full_log(training: dict, remote: str, session: SlurmSession | None = None) -> str:
     tdir = config.training_dir(training['id'])
-    _rsync(f'{_ssh_target()}:{remote}/slurm.out', f'{tdir}/slurm.out')
+    _run_rsync(f'{_call_ssh_target(session)}:{remote}/slurm.out', f'{tdir}/slurm.out', session=session)
     log = tdir / 'slurm.out'
     return log.read_text(encoding='utf-8', errors='replace') if log.is_file() else ''
 
 
 _cluster_reachable = True
+_owner_reachable: dict[str, bool] = {}
+
+ACTIVE_SLURM_STATES = frozenset({
+    'RUNNING', 'COMPLETING', 'CONFIGURING', 'REQUEUED', 'STAGE_OUT', 'RESIZING', 'SUSPENDED',
+})
 
 
-def cluster_reachable() -> bool:
-    """Whether the last poll of a running cluster job got through. A dropped session
-    (backend restart, network blip) lands here: the job keeps running untouched, but
-    its state stops updating, which is indistinguishable from a slow epoch unless it
-    is reported. Driven by a real failed call, so a cluster that needs no unlocking
-    never looks lost."""
+def cluster_reachable(owner: str | None = None) -> bool:
+    """Whether the last poll of a running cluster job got through (for `owner`, or globally)."""
+    if owner is not None and owner in _owner_reachable:
+        return _owner_reachable[owner]
     return _cluster_reachable
 
 
-def _set_reachable(reachable: bool) -> None:
+def _set_reachable(reachable: bool, owner: str | None = None) -> None:
     global _cluster_reachable
     _cluster_reachable = reachable
+    if owner:
+        _owner_reachable[owner] = reachable
+
+
+def waiting_phase(owner: str) -> str:
+    return f'waiting for {owner} to reconnect' if owner else 'waiting to reconnect'
+
+
+def owner_needs_reconnect(conn, username: str) -> bool:
+    """Whether `username` has a running cluster job waiting on their SSH session."""
+    rows = conn.execute(
+        "SELECT phase, cluster_user FROM trainings WHERE target = 'slurm' "
+        "AND status = 'running' AND owner = ?", (username,)).fetchall()
+    if not rows:
+        return False
+    if any((r['phase'] or '').startswith('waiting for ') for r in rows):
+        return True
+    if not slurm_session.enabled():
+        return False
+    _, cluster_user, _ = session_for_user(conn, username, rows[0]['cluster_user'] or None)
+    return bool(cluster_user) and not slurm_session.is_connected(owner=username, cluster_user=cluster_user)
+
+
+def _squeue_state(slurm_job_id: str, session: SlurmSession | None = None) -> str:
+    out = _run_ssh(['squeue', '-j', slurm_job_id, '-h', '-o', '%T'], session)
+    if out.returncode != 0:
+        return ''
+    tokens = out.stdout.strip().split()
+    return tokens[0] if tokens else ''
+
+
+def _poll_one_slurm(conn, training: dict) -> None:
+    remote = f'{config.SLURM_REMOTE_DIR}/{training["id"]}'
+    session = session_for(conn, training)
+    owner = (training.get('owner') or '').strip()
+    try:
+        out = _run_ssh(['sacct', '-j', training['slurm_job_id'], '-n', '-X', '-o', 'State'], session)
+    except (subprocess.TimeoutExpired, OSError):
+        _set_reachable(False, owner=owner or None)
+        set_state(conn, training['id'], phase=waiting_phase(owner))
+        return
+    _set_reachable(out.returncode == 0, owner=owner or None)
+    if out.returncode != 0:
+        # Never an error for the run: the job is on the cluster either way, and
+        # the next poll after a reconnect picks it up where it left off.
+        set_state(conn, training['id'], phase=waiting_phase(owner))
+        return
+    tokens = out.stdout.strip().split()
+    if not tokens:
+        # Right after sbatch, slurmdbd may not have indexed the job yet; fall back to squeue
+        # and keep the run active rather than treating empty output as an error.
+        state = _squeue_state(training['slurm_job_id'], session)
+        if not state:
+            return
+    else:
+        state = tokens[0]
+    if state == 'PENDING':
+        reason = _call_pending_reason(training['slurm_job_id'], session)
+        set_state(conn, training['id'],
+                  phase=f'slurm:PENDING ({reason})' if reason else 'slurm:PENDING')
+        return
+    if state in ACTIVE_SLURM_STATES:
+        if state in ('RUNNING', 'COMPLETING'):
+            _fetch_live_artifacts(training, remote, session)
+        set_state(conn, training['id'], phase=f'slurm:{state}')
+        return
+    if state == 'COMPLETED':
+        tdir = config.training_dir(training['id'])
+        fetch = _fetch_results(training, remote, session)
+        _fetch_full_log(training, remote, session)
+        if fetch.returncode != 0:
+            set_state(conn, training['id'], status='error', phase=None,
+                      error=f'fetching results failed: {fetch.stderr[:300]}')
+            return
+        # Guard against delete/cancel racing with result download: never register an orphan model.
+        current = get_training(conn, training['id'])
+        if current is None or current['status'] != 'running':
+            return
+        try:
+            register_result(conn, training, tdir / 'output')
+            set_state(conn, training['id'], status='done', phase=None)
+        except Exception as e:
+            set_state(conn, training['id'], status='error', phase=None, error=str(e)[:500])
+            return
+        # Everything the model needs is here now; a run that failed keeps its folder to recover from.
+        _run_ssh(['rm', '-rf', remote], session)
+    else:
+        if state == 'TIMEOUT' and _resume_from_checkpoint(conn, training, remote, session):
+            return
+        detail = extract_error(_fetch_full_log(training, remote, session))
+        error = f'slurm state {state}' + (f': {detail}' if detail else '')
+        if state == 'TIMEOUT' and training.get('resumes'):
+            error += f' (resumed {training["resumes"]} times)'
+        set_state(conn, training['id'], status='error', phase=None, error=error[:500])
 
 
 def _poll_slurm_once(conn):
@@ -1013,51 +1199,27 @@ def _poll_slurm_once(conn):
         "SELECT * FROM trainings WHERE target = 'slurm' AND status = 'running' "
         'AND slurm_job_id IS NOT NULL').fetchall()
     for row in rows:
-        training = dict(row)
-        remote = f'{config.SLURM_REMOTE_DIR}/{training["id"]}'
-        out = _ssh(['sacct', '-j', training['slurm_job_id'], '-n', '-X', '-o', 'State'])
-        _set_reachable(out.returncode == 0)
-        if out.returncode != 0:
-            # Never an error for the run: the job is on the cluster either way, and
-            # the next poll after a reconnect picks it up where it left off.
-            continue
-        state = (out.stdout.strip().split() or ['UNKNOWN'])[0]
-        if state == 'PENDING':
-            reason = _pending_reason(training['slurm_job_id'])
-            set_state(conn, training['id'],
-                      phase=f'slurm:PENDING ({reason})' if reason else 'slurm:PENDING')
-            continue
-        if state in ('RUNNING', 'COMPLETING'):
-            _fetch_live_artifacts(training, remote)
-            set_state(conn, training['id'], phase=f'slurm:{state}')
-            continue
-        if state == 'COMPLETED':
-            tdir = config.training_dir(training['id'])
-            fetch = _fetch_results(training, remote)
-            _fetch_full_log(training, remote)
-            if fetch.returncode != 0:
-                set_state(conn, training['id'], status='error', phase=None,
-                          error=f'fetching results failed: {fetch.stderr[:300]}')
-                continue
-            try:
-                register_result(conn, training, tdir / 'output')
-                set_state(conn, training['id'], status='done', phase=None)
-            except Exception as e:
-                set_state(conn, training['id'], status='error', phase=None, error=str(e)[:500])
-                continue
-            # Everything the model needs is here now; a run that failed keeps its folder to recover from.
-            _ssh(['rm', '-rf', remote])
-        else:
-            if state == 'TIMEOUT' and _resume_from_checkpoint(conn, training, remote):
-                continue
-            detail = extract_error(_fetch_full_log(training, remote))
-            error = f'slurm state {state}' + (f': {detail}' if detail else '')
-            if state == 'TIMEOUT' and training.get('resumes'):
-                error += f' (resumed {training["resumes"]} times)'
-            set_state(conn, training['id'], status='error', phase=None, error=error[:500])
+        try:
+            _poll_one_slurm(conn, dict(row))
+        except Exception:
+            conn.rollback()
 
 
-def _resume_from_checkpoint(conn, training: dict, remote: str) -> bool:
+def poll_slurm_now() -> None:
+    """Trigger an immediate catch-up poll after a user unlocks their cluster session."""
+    if not slurm_available():
+        return
+    conn = store.connect(config.DB_PATH)
+    try:
+        _poll_slurm_once(conn)
+    except Exception:
+        conn.rollback()
+    finally:
+        conn.close()
+
+
+def _resume_from_checkpoint(conn, training: dict, remote: str,
+                            session: SlurmSession | None = None) -> bool:
     """Resubmit a run that hit the time limit, in the same remote directory with
     TRAIN_RESUME set, when its backend declares it can resume and the run has resumes
     left (6.9). False leaves it to fail as a timeout."""
@@ -1077,9 +1239,11 @@ def _resume_from_checkpoint(conn, training: dict, remote: str) -> bool:
         _backend_sbatch_script(training, client.backend.cluster_image, train['entrypoint'], resume=True,
                                resources=train.get('resources')),
         encoding='utf-8')
-    if _rsync(f'{tdir}/train.sbatch', f'{_ssh_target()}:{remote}/train.sbatch').returncode != 0:
+    if _run_rsync(f'{tdir}/train.sbatch', f'{_call_ssh_target(session)}:{remote}/train.sbatch',
+                  session=session).returncode != 0:
         return False
-    out = _ssh(['bash', '-lc', f'cd {shlex.quote(remote)} && sbatch --parsable train.sbatch'])
+    out = _run_ssh(['bash', '-lc', f'cd {shlex.quote(remote)} && sbatch --parsable train.sbatch'],
+                   session)
     if out.returncode != 0:
         return False
     set_state(conn, training['id'], slurm_job_id=out.stdout.strip().splitlines()[-1], resumes=resumes + 1,

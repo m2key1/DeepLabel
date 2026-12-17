@@ -148,7 +148,7 @@ export function ModelsPage() {
       .then((r) => {
         setTrainings(r.trainings)
         setTargets(r.targets)
-        setClusterLost(r.cluster?.reachable === false)
+        setClusterLost(Boolean(r.cluster?.needs_reconnect) || r.cluster?.reachable === false)
         setTrainableTasks(r.trainable_tasks ?? ['ocr'])
       })
       .catch(() => {})
@@ -287,14 +287,13 @@ export function ModelsPage() {
           <div data-testid="cluster-lost"
                className="mb-2 flex flex-wrap items-center gap-2 rounded border border-warn/40 bg-warn/10 px-3 py-2 text-xs">
             <span className="font-medium text-warn"
-                  title="Cluster runs are untouched - their state stops updating until the connection is unlocked again">
-              cluster session lost
+                  title="Your cluster run is still running - its status stops updating until you unlock your session again">
+              Your cluster session is disconnected - unlock to resume live status updates.
             </span>
-            {isAdmin && (
-              <Button variant="ghost" size="xs" onClick={() => setReconnecting(reconnecting === 0 ? null : 0)}>
-                Reconnect
-              </Button>
-            )}
+            <Button variant="ghost" size="xs" data-testid="cluster-reconnect"
+                    onClick={() => setReconnecting(reconnecting === 0 ? null : 0)}>
+              Unlock
+            </Button>
             {reconnecting === 0 && (
               <div className="w-full pt-1">
                 <ClusterUnlock
@@ -387,8 +386,8 @@ export function ModelsPage() {
                         {t.name}
                       </Link>
                       <span data-testid="run-meta" className="block truncate text-xs text-ink-subtle">
-                        {[t.task, t.target === 'slurm' ? 'cluster' : 'local', t.owner === user ? 'you' : t.owner,
-                          formatDate(t.created_at)].join(' · ')}
+                        {[t.task, t.target === 'slurm' ? (t.cluster_user ? `cluster (${t.cluster_user})` : 'cluster') : 'local',
+                          t.owner === user ? 'you' : t.owner, formatDate(t.created_at)].join(' · ')}
                       </span>
                     </span>
                   ),
@@ -467,7 +466,7 @@ export function ModelsPage() {
                           testId: 'retry-training',
                           onSelect: () => retryTraining(t.id).then(refresh).catch((e: Error) => setError(e.message)),
                         }] : []),
-                        ...(!isFinished(t.status) && mine(t) ? [{
+                        ...(!isFinished(t.status) && (t.target === 'slurm' ? t.owner === user : mine(t)) ? [{
                           label: 'Cancel', testId: 'cancel-training',
                           onSelect: () => cancelTraining(t.id).then(refresh).catch((e: Error) => setError(e.message)),
                         }] : []),

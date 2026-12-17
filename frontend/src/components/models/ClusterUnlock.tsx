@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { answerClusterSession, getClusterSession, openClusterSession } from '../../api'
+import { Link } from 'react-router-dom'
+import {
+  answerClusterSession, closeClusterSession, getClusterSession, openClusterSession,
+} from '../../api'
 import type { ClusterSession, ClusterUnlock as Unlock } from '../../api'
 import { modalBtn, modalPrimaryBtn } from '../Modal'
 import { useAutoClear } from '../../messages'
@@ -9,8 +12,6 @@ interface ClusterUnlockProps {
   // Begin the login as soon as this renders. The training form does; a reconnect
   // offered next to a running run waits for the click, so a page load never dials out.
   autoStart?: boolean
-  // Whether this caller may open the session at all. Answering the cluster's second
-  // factor needs the admin's own code, so everyone else sees the state and nothing more.
   canUnlock?: boolean
   onStatus?: (status: ClusterSession) => void
 }
@@ -25,8 +26,6 @@ export function ClusterUnlock({ autoStart = false, canUnlock = true, onStatus }:
   const [error, setError] = useState<string | null>(null)
   useAutoClear(error, setError)
 
-  // Callers pass an inline callback, so it is read through a ref: depending on it would
-  // ask the cluster for its state again on every render of the page around this.
   const onStatusRef = useRef(onStatus)
   useEffect(() => {
     onStatusRef.current = onStatus
@@ -42,22 +41,29 @@ export function ClusterUnlock({ autoStart = false, canUnlock = true, onStatus }:
     try {
       const started = await openClusterSession()
       setUnlock(started.connected ? null : started)
-      report({ enabled: true, connected: started.connected })
+      report({ ...(session ?? { enabled: true }), enabled: true, connected: started.connected })
     } catch (e) {
       setError((e as Error).message)
     } finally {
       setBusy(false)
     }
-  }, [report])
+  }, [report, session])
 
   useEffect(() => {
     getClusterSession()
       .then((s) => {
         report(s)
-        if (autoStart && s.enabled && !s.connected) connect()
+        if (autoStart && canUnlock && s.enabled && s.configured !== false && !s.connected) {
+          void openClusterSession()
+            .then((started) => {
+              setUnlock(started.connected ? null : started)
+              report({ ...s, connected: started.connected })
+            })
+            .catch((e: Error) => setError(e.message))
+        }
       })
       .catch((e: Error) => setError(e.message))
-  }, [autoStart, connect, report])
+  }, [autoStart, canUnlock, report])
 
   const verify = async () => {
     if (!unlock?.session_id) return
@@ -65,14 +71,25 @@ export function ClusterUnlock({ autoStart = false, canUnlock = true, onStatus }:
     setError(null)
     try {
       await answerClusterSession(unlock.session_id, code)
-      report({ enabled: true, connected: true })
+      report({ ...(session ?? { enabled: true }), enabled: true, connected: true })
       setUnlock(null)
       setCode('')
     } catch (e) {
-      // The cluster accepts one answer per prompt, so a refused code means starting
-      // over rather than typing into a spent attempt.
       setError((e as Error).message)
       setUnlock(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const disconnect = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await closeClusterSession()
+      report({ ...(session ?? { enabled: true }), enabled: true, connected: false })
+    } catch (e) {
+      setError((e as Error).message)
     } finally {
       setBusy(false)
     }
@@ -84,10 +101,27 @@ export function ClusterUnlock({ autoStart = false, canUnlock = true, onStatus }:
     <div data-testid="cluster-session"
          className="rounded border border-line p-3 text-sm">
       {session.connected ? (
-        <span className="text-ok">Cluster session active</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-ok">
+            Cluster session active{session.cluster_user ? ` (${session.cluster_user})` : ''}
+          </span>
+          <button onClick={() => void disconnect()} disabled={busy}
+                  data-testid="cluster-disconnect"
+                  className="ml-auto text-xs text-ink-muted hover:text-danger">
+            Disconnect
+          </button>
+        </div>
+      ) : session.configured === false ? (
+        <span className="text-warn" data-testid="cluster-not-configured">
+          Set your cluster username and generate an SSH key in{' '}
+          <Link to="/settings?section=cluster" className="underline hover:no-underline">
+            Settings → Cluster
+          </Link>{' '}
+          before connecting.
+        </span>
       ) : !canUnlock ? (
         <span className="text-warn">
-          No cluster session - an admin has to connect before a run can be submitted.
+          No cluster session open.
         </span>
       ) : unlock ? (
         <>
@@ -102,17 +136,17 @@ export function ClusterUnlock({ autoStart = false, canUnlock = true, onStatus }:
               inputMode="numeric"
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && verify()}
+              onKeyDown={(e) => e.key === 'Enter' && void verify()}
               className={inputClass}
             />
-            <button onClick={verify} disabled={busy || !code.trim()}
+            <button onClick={() => void verify()} disabled={busy || !code.trim()}
                     className={`${modalPrimaryBtn} disabled:opacity-40`}>
               {busy ? 'Verifying…' : 'Verify'}
             </button>
           </div>
         </>
       ) : (
-        <button onClick={connect} disabled={busy} className={modalBtn}>
+        <button onClick={() => void connect()} disabled={busy} data-testid="cluster-connect" className={modalBtn}>
           {busy ? 'Connecting…' : 'Connect to cluster'}
         </button>
       )}

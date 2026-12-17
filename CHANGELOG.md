@@ -10,6 +10,14 @@ the version in the app's footer opens.
 
 ### Changed
 
+- Cluster training: each person now trains under their own cluster login using a generated
+  personal ed25519 SSH key and cluster username under Settings -> Cluster (SLURM), unlocks
+  their own second-factor session, and picks their billing account from their own `sacctmgr`
+  associations. Runs store their submitter's cluster login; if the owner's session drops while
+  a job is running, it stays active showing "waiting for <owner> to reconnect" with an unlock
+  banner and catches up automatically on reconnect. Only the owner can cancel a cluster run.
+  Also hardened SLURM polling against empty `sacct` output, transient active states, per-job
+  timeouts, cancel/delete races, and zombie SSH processes (#10).
 - LLM prompts: retired per-model prompts from the active hierarchy (existing ones stay visible
   read-only to copy or clear), added inline image placement and drag-and-drop chips to dataset
   prompts, added reference image captions and reordering, added a Dataset's prompt / Your prompt

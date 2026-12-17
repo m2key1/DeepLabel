@@ -3,8 +3,10 @@ import type { ReactNode } from 'react'
 import {
   HOTKEY_ACTIONS, HOTKEY_SCOPES, PAGE_OVERLAYS, SCOPE_LABEL, comboLabel, commandsFor, eventCombo, evictedBy, scopeOf, useSettings,
 } from '../../settings'
+import { useAuth } from '../../auth'
 import { ApiTokens } from '../ApiTokens'
 import { CharacterKeyboard } from './CharacterKeyboard'
+import { ClusterSettingsPanel } from './ClusterSettingsPanel'
 import { KeyboardMap } from './KeyboardMap'
 import { LlmConnections } from '../llm/LlmConnections'
 import { CheckField } from '../ui/Field'
@@ -18,6 +20,7 @@ export interface SettingsPanel {
 
 /** Your own settings, one panel each, shown as tabs on your profile. */
 export function useSettingsPanels(): SettingsPanel[] {
+  const { can } = useAuth()
   const { hotkeys, pageOverlays, shareActivity, showActivity, save } = useSettings()
   const [capturing, setCapturing] = useState<string | null>(null)
   // A combo runs one command wherever the two could both be on screen, so binding it
@@ -156,5 +159,8 @@ export function useSettingsPanels(): SettingsPanel[] {
     { id: 'llm', label: 'LLM connections', node: (
       <LlmConnections />
     ) },
+    ...(can('train.cluster') ? [{ id: 'cluster', label: 'Cluster (SLURM)', node: (
+      <ClusterSettingsPanel />
+    ) }] : []),
   ]
 }

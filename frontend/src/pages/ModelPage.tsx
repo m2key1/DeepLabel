@@ -12,6 +12,7 @@ import { useAuth } from '../auth'
 import { useSetCrumbs } from '../components/NavBar'
 import { LIKELY_TRANSCRIPTION_ERROR } from '../components/evaluation/lineFilter'
 import { percent } from '../components/evaluation/format'
+import { ClusterUnlock } from '../components/models/ClusterUnlock'
 import { EditModelDialog } from '../components/models/EditModelDialog'
 import { scoreOf } from '../components/evaluation/score'
 import { EvaluateDialog } from '../components/models/EvaluateDialog'
@@ -307,7 +308,7 @@ function ModelView({ model, run, models, trainings, evaluations, error, setError
                 Stop and keep epoch {kept}
               </Button>
             )}
-            {run && !model && !finished && mine && (
+            {run && !model && !finished && (run.target === 'slurm' ? run.owner === user : mine) && (
               <Button size="xs" onClick={() => cancelTraining(run.id).then(refresh).catch((e: Error) => setError(e.message))}>Cancel</Button>
             )}
             {run && !model && run.status === 'error' && mine && (
@@ -323,6 +324,17 @@ function ModelView({ model, run, models, trainings, evaluations, error, setError
           </div>
         </div>
         {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
+        {run && run.target === 'slurm' && run.status === 'running' && run.owner === user
+          && run.phase?.startsWith('waiting for ') && (
+          <div data-testid="run-cluster-reconnect"
+               className="mt-3 space-y-2 rounded border border-warn/40 bg-warn/10 p-3 text-xs">
+            <p className="font-medium text-warn">
+              Your cluster session is disconnected. The job is still running on the cluster -
+              unlock below to catch up.
+            </p>
+            <ClusterUnlock onStatus={(st) => { if (st.connected) refresh() }} />
+          </div>
+        )}
       </header>
 
       <div className="mb-10 space-y-8">

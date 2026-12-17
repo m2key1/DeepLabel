@@ -152,7 +152,7 @@ def test_an_unreachable_cluster_is_reported_without_touching_the_run(tmp_path, m
 
     assert trainer.cluster_reachable() is False
     row = conn.execute('SELECT status, phase, error FROM trainings WHERE id = 5').fetchone()
-    assert (row['status'], row['phase'], row['error']) == ('running', 'slurm:RUNNING', None)
+    assert (row['status'], row['phase'], row['error']) == ('running', 'waiting to reconnect', None)
     conn.close()
 
 
