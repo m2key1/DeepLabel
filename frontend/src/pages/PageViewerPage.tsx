@@ -261,15 +261,15 @@ export function PageViewerPage() {
   // flag are a Manager's. An Annotator corrects and sees what was checked. Read off the
   // page payload as soon as it lands so checking never waits on the full dataset payload.
   const myRole = basePage?.my_role ?? job?.my_role
-  const canWork = reaches(myRole, 'annotator')
+  const canWork = reaches(myRole, 'editor')
   const canManage = reaches(myRole, 'manager')
-  // A keyer of a double-keyed page (#37) types its text and nothing else, and once both keyers
-  // are in, nothing at all: the boxes and lines stay as they are so both keyings describe them.
+  // A keyer of a double-keyed page types its text and nothing else, and once both keyers
+  // are in, nothing at all: a Manager or another Editor settles and signs off the page.
   const keyer = !!user && !!basePage?.keying?.keyers.includes(user)
-  const canEdit = mayEdit && (!keyer || !!basePage?.keying?.open)
+  const canEdit = mayEdit && canWork && (!keyer || !!basePage?.keying?.open)
   const canEditShape = canEdit && !keyer
   const canReread = canEditShape
-  const canCheck = reaches(myRole, 'reviewer') && !keyer
+  const canCheck = reaches(myRole, 'editor') && !keyer
   const queueHooks = useRef<QueueHooks>({ onRefused: () => undefined, onIdle: () => undefined })
   const [edits] = useState(() => new EditQueue<PageDetail>({
     onRefused: (label, error) => queueHooks.current.onRefused(label, error),

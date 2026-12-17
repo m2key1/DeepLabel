@@ -1,21 +1,21 @@
 import { useState } from 'react'
-import { addToWorkspaces, approveUser, rejectUser, type AppUser, type Role } from '../../api'
-import { ROLES, ROLE_DESCRIPTION, ROLE_LABEL } from '../../lib/roles'
+import { addToWorkspaces, approveUser, rejectUser, type AccountRole, type AppUser } from '../../api'
+import { ACCOUNT_ROLES, ROLE_DESCRIPTION, ROLE_LABEL } from '../../lib/roles'
 import { formatDate, formatRelative } from '../../util'
 import { Button } from '../ui/Button'
 import { Select } from '../ui/Field'
 import { Section } from '../ui/Section'
 import { WorkspacePicker } from './WorkspacePicker'
 
-// Lowest first: a new person starts with the least and is given more.
-const LOWEST_FIRST = [...ROLES].reverse()
+// Lowest first: a new person starts as Member unless explicitly made Admin.
+const LOWEST_FIRST = [...ACCOUNT_ROLES].reverse()
 
 function Waiting({ user, onDecided, onError }: {
   user: AppUser
   onDecided: (user: AppUser) => void
   onError: (message: string) => void
 }) {
-  const [role, setRole] = useState<Role>('viewer')
+  const [role, setRole] = useState<AccountRole>('member')
   const [workspaces, setWorkspaces] = useState<number[]>([])
   const [busy, setBusy] = useState(false)
   const decide = async (how: () => Promise<AppUser>) => {
@@ -39,7 +39,7 @@ function Waiting({ user, onDecided, onError }: {
       <label className="flex items-center gap-2 text-sm">
         <span className="text-ink-muted">Role</span>
         <Select size="sm" data-testid="pending-role" value={role} disabled={busy}
-                onChange={(e) => setRole(e.target.value as Role)}>
+                onChange={(e) => setRole(e.target.value as AccountRole)}>
           {LOWEST_FIRST.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
         </Select>
         <span data-testid="pending-role-description" className="text-xs text-ink-muted">{ROLE_DESCRIPTION[role]}</span>

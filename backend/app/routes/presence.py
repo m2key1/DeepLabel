@@ -54,7 +54,7 @@ def heartbeat(body: Heartbeat, conn=Depends(get_db), user: dict = Depends(curren
         targets=tuple((target.kind, target.id) for target in body.targets),
         editing=body.editing,
         unseen=user['role'] == 'admin' and body.job_id is not None
-        and not can_access_job(conn, body.job_id, {**user, 'role': 'manager'}))
+        and not can_access_job(conn, body.job_id, {**user, 'role': 'member'}))
     registry.beat(user['username'], body.tab, location)
     return {'ok': True}
 

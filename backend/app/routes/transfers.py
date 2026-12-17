@@ -26,8 +26,9 @@ def _hand_over(conn, job_id: str, owner: str, to: str, by: str) -> None:
     """The dataset is the recipient's, who opens it as its owner. Whoever reached it only as its
     owner is given it alone, so handing it over never locks its maker out."""
     conn.execute('UPDATE jobs SET owner = ? WHERE id = ?', (to, job_id))
-    if not can_access_job(conn, job_id, {'username': owner, 'role': 'annotator'}):
-        conn.execute('INSERT OR IGNORE INTO job_assignees (job_id, username) VALUES (?, ?)', (job_id, owner))
+    if not can_access_job(conn, job_id, {'username': owner, 'role': 'member'}):
+        conn.execute("INSERT OR IGNORE INTO job_assignees (job_id, username, role) VALUES (?, ?, 'editor')",
+                     (job_id, owner))
     data_use.log(conn, job_id, by, 'transfer', {'from': owner, 'to': to}, commit=False)
 
 
@@ -66,7 +67,9 @@ def transfer_group(group_id: int, body: Handover, conn=Depends(get_db), user: di
         raise HTTPException(403, "Only the workspace's owner or an admin hands it over")
     to = _recipient(body, group['owner'])
     conn.execute('UPDATE groups SET owner = ? WHERE id = ?', (to, group_id))
-    conn.execute('INSERT OR IGNORE INTO group_assignees (group_id, username) VALUES (?, ?)', (group_id, to))
+    conn.execute(
+        "INSERT INTO group_assignees (group_id, username, role) VALUES (?, ?, 'manager') "
+        "ON CONFLICT(group_id, username) DO UPDATE SET role = 'manager'", (group_id, to))
     moved = [row[0] for row in conn.execute('SELECT id FROM jobs WHERE group_id = ? AND owner = ? ORDER BY id',
                                             (group_id, group['owner']))] if body.datasets else []
     for job_id in moved:

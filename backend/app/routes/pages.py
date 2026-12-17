@@ -15,7 +15,7 @@ from app import (blobs, caches, candidates, config, dataset_sync, geometry, keyi
                  store, training)
 from app.deps import (IMMUTABLE_CACHE, WRITERS, current_user, get_db, get_user, require_job_access,
                       require_job_manager, require_job_role, require_page_access, require_role, require_role_on,
-                      require_unchanged, role_on_job)
+                      require_unchanged, role_on_job, role_reaches)
 from app.routes.jobs import Note
 
 router = APIRouter(tags=['pages'])
@@ -36,9 +36,9 @@ def job_page_rows(job_id: str, filter: str = 'all', sort: str = 'idx', desc: boo
     if job is None:
         raise HTTPException(404)
     # A deleted page is for whoever may restore it: the Deleted chip is where one is undone from.
-    if filter == 'deleted' and user['role'] == 'viewer':
+    if filter == 'deleted' and not role_reaches(role_on_job(conn, job_id, user), 'editor'):
         raise HTTPException(403, 'not permitted')
-    seen_by = {'me': user['username'], 'own_pages_only': role_on_job(conn, job_id, user) == 'annotator'}
+    seen_by = {'me': user['username'], 'own_pages_only': False}
     try:
         answer = page_rows.fetch(conn, job_id, task=job['task'], page_filter=filter, sort=sort,
                                  descending=desc, offset=offset, limit=limit, **seen_by)
@@ -76,7 +76,7 @@ def patch_candidate(candidate_id: int, body: CandidatePatch, conn=Depends(get_db
     row = conn.execute('SELECT * FROM candidates WHERE id = ?', (candidate_id,)).fetchone()
     if row is None:
         raise HTTPException(404)
-    require_page_access(conn, row['page_id'], user)
+    require_role_on(conn, 'page', row['page_id'], user, 'editor')
     keying.refuse(conn, 'page', row['page_id'], user)
     if row['dismissed']:
         raise HTTPException(409, 'this reading has been superseded by a newer one')
@@ -95,7 +95,7 @@ def delete_candidate(candidate_id: int, conn=Depends(get_db), user: dict = Depen
     row = conn.execute('SELECT page_id FROM candidates WHERE id = ?', (candidate_id,)).fetchone()
     if row is None:
         raise HTTPException(404)
-    require_page_access(conn, row['page_id'], user)
+    require_role_on(conn, 'page', row['page_id'], user, 'editor')
     keying.refuse(conn, 'page', row['page_id'], user)
     try:
         llm_ocr.remove_candidate(conn, candidate_id)
@@ -313,7 +313,7 @@ class PagePatch(BaseModel):
 @router.put('/api/pages/{page_id}/note')
 def put_page_note(page_id: int, body: Note, conn=Depends(get_db), user: dict = Depends(current_user)):
     """Write the page's shared note; an empty text removes it."""
-    require_page_access(conn, page_id, user)
+    require_role_on(conn, 'page', page_id, user, 'editor')
     page = conn.execute('SELECT job_id FROM pages WHERE id = ?', (page_id,)).fetchone()
     if page is None:
         raise HTTPException(404)
@@ -326,10 +326,8 @@ def put_page_note(page_id: int, body: Note, conn=Depends(get_db), user: dict = D
 def patch_page(page_id: int, body: PagePatch, conn=Depends(get_db), user: str = Depends(get_user),
                auth: dict = Depends(current_user)):
     """Update one page's review flags, rotation or deleted state."""
-    require_page_access(conn, page_id, auth)
+    require_role_on(conn, 'page', page_id, auth, 'editor')
     keying.refuse(conn, 'page', page_id, auth)
-    if body.layout_checked is not None or body.lines_checked is not None:
-        require_role_on(conn, 'page', page_id, auth, 'reviewer')
     row = conn.execute('SELECT job_id, deleted, status FROM pages WHERE id = ?', (page_id,)).fetchone()
     if row is None:
         raise HTTPException(404)
@@ -406,7 +404,7 @@ def turn_page(page_id: int, body: PageTurn, conn=Depends(get_db), user: str = De
               auth: dict = Depends(current_user), _editor=Depends(require_role(*WRITERS))):
     """Turn a scan the right way up, and everything drawn on it with it. The turn is kept
     rather than carried: what comes back is the page as if it had been scanned that way."""
-    require_page_access(conn, page_id, auth)
+    require_role_on(conn, 'page', page_id, auth, 'editor')
     keying.refuse(conn, 'page', page_id, auth)
     try:
         turned = rotation.turn_page(conn, page_id, body.degrees, user)

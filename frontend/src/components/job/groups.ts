@@ -27,10 +27,10 @@ export function inListOrder(groups: Group[], viewer: string): Group[] {
 }
 
 /** Where someone may make or move datasets: their own Sandbox, and the workspaces they
- *  belong to - any, for an admin. Never someone else's Sandbox. */
+ *  manage (Owner, Manager, or global Admin). Never someone else's Sandbox. */
 export function takesNewDatasets(group: Group, viewer: string, isAdmin: boolean): boolean {
   if (group.sandbox_of) return group.sandbox_of === viewer
-  return isAdmin || group.shared_with.includes(viewer)
+  return isAdmin || group.can_manage
 }
 
 /** The wizard link that makes a dataset in this workspace. */

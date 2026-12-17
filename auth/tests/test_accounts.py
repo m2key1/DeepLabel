@@ -17,7 +17,7 @@ def fake(tmp_path, monkeypatch):
     fake.add('alice@example.org', 'alice-password', name='Alice')
     conn = store.connect(config.DB_PATH)
     store.upsert_user(conn, 'root@example.org', 'root@example.org', 'admin', email='root@example.org')
-    store.upsert_user(conn, 'alice@example.org', 'alice@example.org', 'manager', email='alice@example.org')
+    store.upsert_user(conn, 'alice@example.org', 'alice@example.org', 'member', email='alice@example.org')
     conn.close()
     return fake
 
@@ -64,11 +64,11 @@ def message(response) -> str:
 
 
 class TestInvitations:
-    def invite(self, email, role='viewer', name='', as_user='root@example.org'):
+    def invite(self, email, role='member', name='', as_user='root@example.org'):
         return signed_in(as_user).post('/api/users/invitations', json={'email': email, 'name': name, 'role': role})
 
     def test_an_unknown_email_gets_an_account_and_a_deeplabel_link(self, fake):
-        response = self.invite(' Julia@Example.org ', role='manager', name='Julia D')
+        response = self.invite(' Julia@Example.org ', role='member', name='Julia D')
 
         assert response.status_code == 200
         body = response.json()
@@ -86,7 +86,7 @@ class TestInvitations:
         admin = signed_in('root@example.org')
         admin.base_url = 'https://internal-alias.example.org:9443'
 
-        link = admin.post('/api/users/invitations', json={'email': 'julia@example.org', 'role': 'viewer'}).json()['link']
+        link = admin.post('/api/users/invitations', json={'email': 'julia@example.org', 'role': 'member'}).json()['link']
         reset = admin.post(f'/api/users/{account("alice@example.org")["id"]}/password-link').json()['link']
 
         assert link.startswith(PUBLIC_LINK) and reset.startswith(PUBLIC_LINK)
@@ -94,14 +94,14 @@ class TestInvitations:
             'email': 'julia@example.org', 'purpose': 'invite'}
 
     def test_the_invited_person_sets_a_password_and_is_in_with_their_role_without_waiting(self, fake):
-        link = self.invite('julia@example.org', role='manager').json()['link']
+        link = self.invite('julia@example.org', role='member').json()['link']
         client = browser()
 
         response = client.post('/api/set-password', json={'token': token_of(link), 'password': 'julias-password'})
 
         assert response.status_code == 200 and response.json() == {'next': '/'}
         me = client.get('/api/me').json()
-        assert (me['user'], me['role'], me['pending']) == ('julia@example.org', 'manager', False)
+        assert (me['user'], me['role'], me['pending']) == ('julia@example.org', 'member', False)
         assert client.get('/validate').status_code == 200
         assert fake.by(email='julia@example.org')['password'] == 'julias-password'
 
@@ -115,7 +115,7 @@ class TestInvitations:
         assert client.get('/api/me').json()['user'] == body['username']
 
     def test_the_people_pickers_name_whoever_is_invited_until_they_sign_in(self, fake):
-        link = self.invite('julia@example.org', role='annotator').json()['link']
+        link = self.invite('julia@example.org', role='member').json()['link']
         admin = signed_in('root@example.org')
 
         before = admin.get('/api/users/names').json()
@@ -174,11 +174,73 @@ class TestInvitations:
 
         assert (response.status_code, message(response)) == (409, reason)
 
-    def test_only_admins_invite_and_only_well_formed_emails(self, fake):
-        assert self.invite('julia@example.org', as_user='alice@example.org').status_code == 403
+    def test_only_well_formed_emails_are_invited_and_member_invite_guardrails_hold(self, fake):
         bad = self.invite('julia at example')
         assert (bad.status_code, message(bad)) == (400, 'That is not an email address.')
         assert fake.by(email='julia@example.org') is None
+        # Member cannot invite as admin
+        elev = self.invite('julia@example.org', role='admin', as_user='alice@example.org')
+        assert elev.status_code == 403
+        assert fake.by(email='julia@example.org') is None
+
+    def test_member_invites_brand_new_email_and_can_list_and_revoke(self, fake):
+        resp = self.invite('newbie@example.org', role='member', as_user='alice@example.org')
+        assert resp.status_code == 200
+        body = resp.json()
+        assert (body['created'], body['known'], body['valid_days']) == (True, False, 7)
+        assert body['link'].startswith(PUBLIC_LINK)
+
+        listed = signed_in('alice@example.org').get('/api/users/invitations').json()['invitations']
+        assert [i['email'] for i in listed] == ['newbie@example.org']
+
+        revoked = signed_in('alice@example.org').delete('/api/users/invitations/newbie@example.org')
+        assert revoked.status_code == 200
+        assert browser().get('/api/set-password', params={'token': token_of(body['link'])}).status_code == 410
+        assert signed_in('alice@example.org').get('/api/users/invitations').json()['invitations'] == []
+
+    def test_member_cannot_generate_reset_link_for_known_user(self, fake):
+        resp = self.invite('root@example.org', role='member', as_user='alice@example.org')
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body == {'link': None, 'valid_days': 0, 'created': False, 'known': True,
+                        'username': 'root@example.org'}
+        conn = store.connect(config.DB_PATH)
+        assert conn.execute('SELECT COUNT(*) FROM password_links').fetchone()[0] == 0
+        conn.close()
+
+    def test_member_cannot_reset_uninvited_authentik_account_or_others_invite(self, fake):
+        fake.add('stranger@example.org', 'stranger-pw')
+        refused = self.invite('stranger@example.org', role='member', as_user='alice@example.org')
+        assert refused.status_code == 409
+
+        # Admin invites bob; alice cannot get a new link for bob or revoke admin's invite
+        admin_inv = self.invite('bob@example.org', role='member', as_user='root@example.org')
+        assert admin_inv.status_code == 200
+        alice_try = self.invite('bob@example.org', role='member', as_user='alice@example.org')
+        assert alice_try.status_code == 200
+        assert alice_try.json()['link'] is None and alice_try.json()['known'] is True
+        assert signed_in('alice@example.org').delete('/api/users/invitations/bob@example.org').status_code == 404
+        assert signed_in('root@example.org').delete('/api/users/invitations/bob@example.org').status_code == 200
+
+    def test_member_with_invite_revoked_is_refused(self, fake):
+        alice_id = account('alice@example.org')['id']
+        signed_in('root@example.org').patch(f'/api/users/{alice_id}', json={'permissions': {'invite': False}})
+        resp = self.invite('julia@example.org', role='member', as_user='alice@example.org')
+        assert resp.status_code == 403
+        assert fake.by(email='julia@example.org') is None
+
+    def test_member_invite_cap_is_enforced_and_revoking_frees_a_slot(self, fake, monkeypatch):
+        from app import main as auth_main
+        monkeypatch.setattr(auth_main, 'MEMBER_INVITE_CAP', 2)
+        assert self.invite('u1@example.org', as_user='alice@example.org').status_code == 200
+        assert self.invite('u2@example.org', as_user='alice@example.org').status_code == 200
+        # Re-inviting own pending invitee replaces link without hitting cap
+        assert self.invite('u1@example.org', as_user='alice@example.org').status_code == 200
+        # Third brand-new invite hits 429
+        assert self.invite('u3@example.org', as_user='alice@example.org').status_code == 429
+        # Revoking one frees a slot
+        assert signed_in('alice@example.org').delete('/api/users/invitations/u2@example.org').status_code == 200
+        assert self.invite('u3@example.org', as_user='alice@example.org').status_code == 200
 
     def test_authentik_being_down_is_reported_not_raised(self, fake):
         fake.down = True
@@ -294,15 +356,15 @@ class TestSignUpAndApproval:
         assert admin.get('/api/users/pending').json() == {'count': 1}
         mia = account('mia@example.org')
 
-        approved = admin.post(f"/api/users/{mia['id']}/approve", json={'role': 'manager'})
+        approved = admin.post(f"/api/users/{mia['id']}/approve", json={'role': 'member'})
 
         assert approved.status_code == 200
-        assert (approved.json()['pending'], approved.json()['role']) == (0, 'manager')
+        assert (approved.json()['pending'], approved.json()['role']) == (0, 'member')
         assert admin.get('/api/users/pending').json() == {'count': 0}
         assert client.get('/validate').status_code == 200
         assert client.get('/api/me').json()['pending'] is False
         history = admin.get(f"/api/users/{mia['id']}/audit").json()['entries']
-        assert [(e['field'], e['old_value'], e['new_value']) for e in history] == [('approved', 'pending', 'manager')]
+        assert [(e['field'], e['old_value'], e['new_value']) for e in history] == [('approved', 'pending', 'member')]
 
     def test_a_rejected_sign_up_is_switched_off_here_and_in_authentik(self, open_sign_up):
         client = browser()
@@ -415,7 +477,7 @@ class TestWeakPasswordAtSignIn:
     def weak(self, fake):
         fake.add('olaf@example.org', 'olaf123')
         conn = store.connect(config.DB_PATH)
-        store.upsert_user(conn, 'olaf@example.org', 'olaf@example.org', 'manager', email='olaf@example.org')
+        store.upsert_user(conn, 'olaf@example.org', 'olaf@example.org', 'member', email='olaf@example.org')
         conn.close()
         return fake
 

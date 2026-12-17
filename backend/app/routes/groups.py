@@ -2,8 +2,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app import layout_shapes, page_rows, store
-from app.deps import (REACHABLE_GROUP_IDS, VISIBLE_JOB_IDS, can_access_job, can_reach_group, current_user,
-                      get_db, manages_workspace, require_role)
+from app.deps import (REACHABLE_GROUP_IDS, RESOURCE_ROLES, VISIBLE_JOB_IDS, WRITERS, can_access_job,
+                      can_reach_group, current_user, get_db, manages_workspace, normalize_resource_role,
+                      require_role, role_on_group)
 from app.routes.bulk import each_isolated
 from app.routes.jobs import JobPatch, apply_patch
 
@@ -49,8 +50,10 @@ def list_groups(conn=Depends(get_db), user: dict = Depends(current_user)):
         rows = conn.execute(f'SELECT id, name, owner, sandbox_of FROM groups WHERE id IN ({REACHABLE_GROUP_IDS})',
                             {'me': me}).fetchall()
     members = {}
-    for row in conn.execute('SELECT group_id, username FROM group_assignees ORDER BY username'):
+    member_roles: dict[int, dict[str, str]] = {}
+    for row in conn.execute('SELECT group_id, username, role FROM group_assignees ORDER BY username'):
         members.setdefault(row['group_id'], []).append(row['username'])
+        member_roles.setdefault(row['group_id'], {})[row['username']] = normalize_resource_role(row['role'])
     # How many datasets the caller can see in each, so a list of workspaces is navigable
     # without also fetching every dataset in the deployment.
     counts = {r['group_id']: r['n'] for r in conn.execute(
@@ -65,56 +68,84 @@ def list_groups(conn=Depends(get_db), user: dict = Depends(current_user)):
     for row in conn.execute('SELECT id, group_id, name, parent_id FROM folders'):
         folders.setdefault(row['group_id'], []).append({'id': row['id'], 'name': row['name'],
                                                         'parent_id': row['parent_id']})
-    listed = [{'id': r['id'], 'name': store.workspace_name(r, me), 'owner': r['owner'], 'sandbox_of': r['sandbox_of'],
-               'shared_with': members.get(r['id'], []), 'count': counts.get(r['id'], 0),
-               'can_manage': r['sandbox_of'] is None and manages_workspace(conn, r['id'], user),
-               'last_used': r['id'] == last_used,
-               'folders': sorted(folders.get(r['id'], []), key=lambda f: f['name'].casefold())}
-              for r in rows]
+    listed = []
+    for r in rows:
+        roles_map = dict(member_roles.get(r['id'], {}))
+        if r['owner'] and r['owner'] in roles_map:
+            roles_map[r['owner']] = 'manager'
+        listed.append({
+            'id': r['id'], 'name': store.workspace_name(r, me), 'owner': r['owner'], 'sandbox_of': r['sandbox_of'],
+            'shared_with': members.get(r['id'], []), 'roles': roles_map, 'count': counts.get(r['id'], 0),
+            'my_role': role_on_group(conn, r['id'], user),
+            'can_manage': r['sandbox_of'] is None and manages_workspace(conn, r['id'], user),
+            'can_delete': r['sandbox_of'] is None and (r['owner'] == me or user['role'] == 'admin'),
+            'last_used': r['id'] == last_used,
+            'folders': sorted(folders.get(r['id'], []), key=lambda f: f['name'].casefold()),
+        })
     return sorted(listed, key=lambda g: g['name'].lower())
 
 
 class GroupShare(BaseModel):
     usernames: list[str]
+    roles: dict[str, str] | None = None
 
 
 @router.put('/api/groups/{group_id}/share')
 def share_group(group_id: int, body: GroupShare, conn=Depends(get_db),
                 user: dict = Depends(current_user)):
     """Everyone listed here belongs to the workspace and reaches every dataset in it,
-    including ones moved into it later. Its owner stays: they reach it only as a member."""
+    including ones moved into it later, at their workspace role (manager, editor, or viewer).
+    Its owner stays as Manager."""
     row = _group_or_404(conn, group_id, user)
-    _require_manager(conn, row, user, 'nobody is added to a Sandbox: move a dataset into a workspace to share it')
+    _require_manager(conn, row, user, 'nobody is added to a Sandbox: share individual datasets directly instead')
+    if body.roles is not None and any(r not in RESOURCE_ROLES for r in body.roles.values()):
+        raise HTTPException(400, 'a workspace role must be viewer, editor, or manager')
     names = sorted({n.strip() for n in body.usernames if n.strip()})
     if row['owner'] not in names:
         raise HTTPException(409, f'{row["owner"]} owns "{row["name"]}" and stays in it - '
                                  'transfer it to someone else first')
+    existing = {r['username']: normalize_resource_role(r['role']) for r in conn.execute(
+        'SELECT username, role FROM group_assignees WHERE group_id = ?', (group_id,))}
+    requested = {n.strip(): r for n, r in (body.roles or {}).items() if n.strip()}
+    kept_roles: dict[str, str] = {}
+    for n in names:
+        if n == row['owner']:
+            kept_roles[n] = 'manager'
+        elif n in requested:
+            kept_roles[n] = requested[n]
+        else:
+            kept_roles[n] = existing.get(n, 'editor')
     conn.execute('DELETE FROM group_assignees WHERE group_id = ?', (group_id,))
-    conn.executemany('INSERT INTO group_assignees (group_id, username) VALUES (?, ?)',
-                     [(group_id, n) for n in names])
+    conn.executemany('INSERT INTO group_assignees (group_id, username, role) VALUES (?, ?, ?)',
+                     [(group_id, n, kept_roles[n]) for n in names])
     store.forget_unreached(conn)
     conn.commit()
     page_rows.forget_counts()
-    return {'id': group_id, 'shared_with': names}
+    return {'id': group_id, 'shared_with': names, 'roles': kept_roles}
 
 
 class Workspaces(BaseModel):
     group_ids: list[int]
+    roles: dict[int, str] | None = None
 
 
 @router.post('/api/people/{username}/workspaces')
 def add_to_workspaces(username: str, body: Workspaces, conn=Depends(get_db),
                       _admin: dict = Depends(require_role('admin'))):
-    """An admin puts someone into workspaces at once (#134): an account the invitation has just
+    """An admin puts someone into workspaces at once: an account the invitation has just
     made, before its first sign-in, or one whose sign-up the admin approves. A workspace gone
     meanwhile, or a Sandbox, is skipped and named back."""
+    if body.roles is not None and any(r not in RESOURCE_ROLES for r in body.roles.values()):
+        raise HTTPException(400, 'a workspace role must be viewer, editor, or manager')
     added, missing = [], []
     for group_id in body.group_ids:
         row = conn.execute('SELECT name FROM groups WHERE id = ? AND sandbox_of IS NULL', (group_id,)).fetchone()
         if row is None:
             missing.append(group_id)
             continue
-        conn.execute('INSERT OR IGNORE INTO group_assignees (group_id, username) VALUES (?, ?)', (group_id, username))
+        role = (body.roles or {}).get(group_id, 'editor')
+        conn.execute('INSERT OR IGNORE INTO group_assignees (group_id, username, role) VALUES (?, ?, ?)',
+                     (group_id, username, role))
         added.append(row['name'])
     conn.commit()
     page_rows.forget_counts()
@@ -123,14 +154,15 @@ def add_to_workspaces(username: str, body: Workspaces, conn=Depends(get_db),
 
 @router.post('/api/groups')
 def create_group(body: GroupBody, conn=Depends(get_db),
-                 user: dict = Depends(require_role('admin', 'manager'))):
-    """Create a workspace, which its creator belongs to."""
+                 user: dict = Depends(require_role(*WRITERS))):
+    """Create a workspace, which its creator owns and manages."""
     name = body.name.strip()
     if not name:
         raise HTTPException(400, 'name must not be empty')
     _require_unique_name(conn, name)
     cur = conn.execute('INSERT INTO groups (name, owner) VALUES (?, ?)', (name, user['username']))
-    conn.execute('INSERT INTO group_assignees (group_id, username) VALUES (?, ?)', (cur.lastrowid, user['username']))
+    conn.execute("INSERT INTO group_assignees (group_id, username, role) VALUES (?, ?, 'manager')",
+                 (cur.lastrowid, user['username']))
     conn.commit()
     return {'id': cur.lastrowid, 'name': name, 'owner': user['username']}
 
@@ -152,10 +184,13 @@ def rename_group(group_id: int, body: GroupBody, conn=Depends(get_db),
 
 @router.delete('/api/groups/{group_id}')
 def delete_group(group_id: int, conn=Depends(get_db), user: dict = Depends(current_user)):
-    """Delete an empty workspace. One that holds datasets is refused, so deleting it never
-    takes a dataset with it."""
+    """Delete an empty workspace. Only the workspace's owner or an admin may delete it;
+    one that holds datasets is refused so deleting it never takes a dataset with it."""
     row = _group_or_404(conn, group_id, user)
-    _require_manager(conn, row, user, 'a Sandbox is never deleted')
+    if row['sandbox_of'] is not None:
+        raise HTTPException(409, 'a Sandbox is never deleted')
+    if row['owner'] != user['username'] and user['role'] != 'admin':
+        raise HTTPException(403, "Only the workspace's owner or an admin may delete it")
     held = conn.execute('SELECT COUNT(*) FROM jobs WHERE group_id = ?', (group_id,)).fetchone()[0]
     if held:
         raise HTTPException(409, f"move or delete its {held} dataset{'s' if held != 1 else ''} first")

@@ -1,7 +1,5 @@
-"""Account roles (#131, decisions 317-319): Annotator, Reviewer, Manager, Admin and Viewer
-decide what someone may do with a dataset they can open, and whoever created a dataset
-manages it whatever their role. Deleting, discarding and re-running are the role's, not
-a capability an admin grants."""
+"""Resource roles: Manager, Editor, Viewer on workspaces and datasets, plus Admin globally.
+Whoever owns a dataset manages it; workspace roles cascade and can be overridden per dataset."""
 import pytest
 from fastapi.testclient import TestClient
 
@@ -12,29 +10,31 @@ from app.main import app
 SECRET = 'test-secret'
 
 
-def person(name: str, role: str) -> dict:
+def person(name: str, role: str = 'member') -> dict:
     return {'X-Frontend-Secret': SECRET, 'X-Auth-User': name, 'X-Auth-Role': role, 'X-Auth-Caps': ''}
 
 
 ROOT = person('root', 'admin')
-BOB = person('bob', 'manager')
-MAX = person('max', 'manager')
-RITA = person('rita', 'reviewer')
-ANN = person('ann', 'annotator')
-MIA = person('mia', 'member')
+BOB = person('bob')
+MAX = person('max')
+RITA = person('rita')
+ANN = person('ann')
+VIC = person('vic')
 PNG = b'\x89PNG\r\n\x1a\n'
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    """Bob's group holds his dataset and is shared with Max, Rita, Ann and Mia; Ann also
-    created a dataset of her own."""
+    """Bob's workspace holds his dataset and includes Max (manager), Rita & Ann (editor),
+    and Vic (viewer); Ann also owns a dataset of her own."""
     monkeypatch.setattr('app.config.FRONTEND_SECRET', SECRET)
     monkeypatch.setattr('app.config.JOBS_DIR', tmp_path / 'jobs')
     conn = store.connect(tmp_path / 'app.db')
     conn.executescript("""
         INSERT INTO groups (id, name, owner) VALUES (1, 'Schematismus', 'bob');
-        INSERT INTO group_assignees (group_id, username) VALUES (1, 'max'), (1, 'rita'), (1, 'ann'), (1, 'mia');
+        INSERT INTO group_assignees (group_id, username, role) VALUES
+            (1, 'bob', 'manager'), (1, 'max', 'manager'), (1, 'rita', 'editor'),
+            (1, 'ann', 'editor'), (1, 'vic', 'viewer');
         INSERT INTO jobs (id, name, owner, status, group_id) VALUES ('j-bob', 'Band 1878', 'bob', 'done', 1),
                                                                     ('j-ann', 'Band 1879', 'ann', 'done', NULL);
         INSERT INTO pages (id, job_id, idx, filename, source_file, status, width, height)
@@ -66,51 +66,40 @@ def line(conn, line_id: int) -> dict:
 def test_a_dataset_says_which_role_its_caller_acts_with(client):
     api, _ = client
     assert {name: role_on(api, 'j-bob', headers) for name, headers in
-            [('root', ROOT), ('bob', BOB), ('max', MAX), ('rita', RITA), ('ann', ANN), ('mia', MIA)]} == {
-        'root': 'admin', 'bob': 'manager', 'max': 'manager', 'rita': 'reviewer', 'ann': 'annotator',
-        # An account the auth service has not moved off the old role yet acts as a Manager.
-        'mia': 'manager'}
+            [('root', ROOT), ('bob', BOB), ('max', MAX), ('rita', RITA), ('ann', ANN), ('vic', VIC)]} == {
+        'root': 'admin', 'bob': 'manager', 'max': 'manager', 'rita': 'editor', 'ann': 'editor', 'vic': 'viewer'}
 
 
-def test_whoever_created_a_dataset_manages_it_whatever_their_role(client):
+def test_whoever_created_a_dataset_manages_it(client):
     api, _ = client
     assert role_on(api, 'j-ann', ANN) == 'manager'
 
 
-def test_an_annotator_corrects_a_line_but_cannot_check_it(client):
+def test_an_editor_corrects_and_checks_a_line_while_a_viewer_cannot(client):
     api, conn = client
-    corrected = api.patch('/api/lines/1', json={'corrected_text': 'Pfarrei'}, headers=ANN)
-    assert corrected.status_code == 200, corrected.text
-    assert line(conn, 1) == {'corrected_text': 'Pfarrei', 'checked': 0}
+    assert api.patch('/api/lines/1', json={'corrected_text': 'Nope'}, headers=VIC).status_code == 403
+    assert api.patch('/api/lines/1', json={'checked': True}, headers=VIC).status_code == 403
+    assert line(conn, 1) == {'corrected_text': None, 'checked': 0}
 
-    checked = api.patch('/api/lines/1', json={'checked': True}, headers=ANN)
-    assert checked.status_code == 403
-    assert line(conn, 1) == {'corrected_text': 'Pfarrei', 'checked': 0}
-
-    checked_with_text = api.patch('/api/lines/1', json={'corrected_text': 'Pfarre', 'checked': True}, headers=ANN)
-    assert checked_with_text.status_code == 403
-    assert line(conn, 1) == {'corrected_text': 'Pfarrei', 'checked': 0}
-
-
-def test_a_reviewer_checks_a_line(client):
-    api, conn = client
-    response = api.patch('/api/lines/1', json={'checked': True}, headers=RITA)
+    response = api.patch('/api/lines/1', json={'corrected_text': 'Pfarrei', 'checked': True}, headers=ANN)
     assert response.status_code == 200, response.text
-    assert line(conn, 1) == {'corrected_text': None, 'checked': 1}
+    assert line(conn, 1) == {'corrected_text': 'Pfarrei', 'checked': 1}
 
 
-def test_marking_a_page_reviewed_needs_a_reviewer(client):
+def test_marking_a_page_reviewed_needs_an_editor(client):
     api, conn = client
     lines_checked = lambda: conn.execute('SELECT lines_checked FROM pages WHERE id = 1').fetchone()[0]
-    assert api.patch('/api/pages/1', json={'lines_checked': True}, headers=ANN).status_code == 403
+    assert api.patch('/api/pages/1', json={'lines_checked': True}, headers=VIC).status_code == 403
     assert lines_checked() == 0
     response = api.patch('/api/pages/1', json={'lines_checked': True}, headers=RITA)
     assert response.status_code == 200, response.text
     assert lines_checked() == 1
 
 
-def test_an_annotator_adds_pages_to_a_dataset_of_the_workspace(client):
+def test_an_editor_adds_pages_to_a_dataset_of_the_workspace(client):
     api, conn = client
+    assert api.post('/api/jobs/j-bob/pages/upload', headers=VIC,
+                    files=[('files', ('p3.png', PNG, 'image/png'))]).status_code == 403
     response = api.post('/api/jobs/j-bob/pages/upload', headers=ANN,
                         files=[('files', ('p3.png', PNG, 'image/png'))])
     assert response.status_code == 200, response.text
@@ -118,11 +107,11 @@ def test_an_annotator_adds_pages_to_a_dataset_of_the_workspace(client):
         ['p1.png', 'p3.png']
 
 
-def test_marking_test_pages_is_annotator_and_up(client):
+def test_marking_test_pages_is_editor_and_up(client):
     api, conn = client
     is_test = lambda: conn.execute('SELECT is_test FROM pages WHERE id = 1').fetchone()[0]
     assert api.post('/api/jobs/j-bob/test-pages', json={'page_ids': [1], 'test': True},
-                    headers=person('vic', 'viewer')).status_code == 403
+                    headers=VIC).status_code == 403
     response = api.post('/api/jobs/j-bob/test-pages', json={'page_ids': [1], 'test': True}, headers=ANN)
     assert response.status_code == 200, response.text
     assert is_test() == 1
@@ -140,11 +129,9 @@ def test_data_use_is_set_by_the_owner_or_an_admin(client):
     assert export_allowed('j-ann') == 0
 
 
-def test_export_is_annotator_and_up(client):
-    api, conn = client
-    conn.execute("INSERT INTO group_assignees (group_id, username) VALUES (1, 'vic')")
-    conn.commit()
-    assert api.get('/api/jobs/j-bob/export', headers=person('vic', 'viewer')).status_code == 403
+def test_export_is_editor_and_up(client):
+    api, _ = client
+    assert api.get('/api/jobs/j-bob/export', headers=VIC).status_code == 403
     assert api.get('/api/jobs/j-bob/export', headers=ANN).status_code == 200
     assert api.get('/api/jobs/j-bob/export', headers=RITA).status_code == 200
     assert api.get('/api/jobs/j-bob/export', headers=MAX).status_code == 200
@@ -153,6 +140,7 @@ def test_export_is_annotator_and_up(client):
 def test_deleting_a_dataset_takes_a_manager_and_no_granted_capability(client):
     api, conn = client
     exists = lambda: conn.execute("SELECT COUNT(*) FROM jobs WHERE id = 'j-bob'").fetchone()[0]
+    assert api.delete('/api/jobs/j-bob', headers=VIC).status_code == 403
     assert api.delete('/api/jobs/j-bob', headers=ANN).status_code == 403
     assert api.delete('/api/jobs/j-bob', headers=RITA).status_code == 403
     assert exists() == 1
@@ -161,19 +149,12 @@ def test_deleting_a_dataset_takes_a_manager_and_no_granted_capability(client):
     assert exists() == 0
 
 
-def test_an_annotator_deletes_the_dataset_they_created(client):
+def test_a_box_drawn_by_an_editor_is_checked_and_viewer_is_refused(client):
     api, conn = client
-    response = api.delete('/api/jobs/j-ann', headers=ANN)
-    assert response.status_code == 200, response.text
-    assert conn.execute("SELECT COUNT(*) FROM jobs WHERE id = 'j-ann'").fetchone()[0] == 0
-
-
-def test_a_box_an_annotator_draws_waits_for_a_reviewer(client):
-    api, conn = client
-    drawn = {}
-    for name, headers in [('ann', ANN), ('rita', RITA)]:
-        response = api.post('/api/pages/1/elements', json={'class_name': 'Paragraph', 'bbox': [0.1, 0.1, 0.5, 0.3]},
-                            headers=headers)
-        assert response.status_code == 200, response.text
-        drawn[name] = conn.execute('SELECT checked FROM elements WHERE id = ?', (response.json()['id'],)).fetchone()[0]
-    assert drawn == {'ann': 0, 'rita': 1}
+    assert api.post('/api/pages/1/elements', headers=VIC,
+                    json={'class_name': 'Paragraph', 'bbox': [0.1, 0.6, 0.5, 0.8]}).status_code == 403
+    created = api.post('/api/pages/1/elements', headers=ANN,
+                       json={'class_name': 'Paragraph', 'bbox': [0.1, 0.6, 0.5, 0.8]})
+    assert created.status_code == 200, created.text
+    checked = conn.execute('SELECT checked FROM elements WHERE id = ?', (created.json()['id'],)).fetchone()[0]
+    assert checked == 1

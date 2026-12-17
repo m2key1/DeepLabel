@@ -218,7 +218,7 @@ const RUNS: { key: BulkAction; phase?: string; label: string }[] = [
 ]
 
 export function JobsPage() {
-  const { user, isAdmin, canEdit, role } = useAuth()
+  const { user, isAdmin, canEdit } = useAuth()
   const { onJob } = usePresence()
   const navigate = useNavigate()
   const [jobs, setJobs] = useState<Job[] | null>(null)
@@ -643,7 +643,7 @@ export function JobsPage() {
   // Running models and editing settings is Annotator and up; moving datasets stays Manager-only.
   const canWorkAny = (ids: Iterable<string>) => {
     const wanted = new Set(ids)
-    return (jobs ?? []).some((j) => wanted.has(j.id) && reaches(j.my_role, 'annotator'))
+    return (jobs ?? []).some((j) => wanted.has(j.id) && reaches(j.my_role, 'editor'))
   }
   const managesAny = (ids: Iterable<string>) => {
     const wanted = new Set(ids)
@@ -676,20 +676,14 @@ export function JobsPage() {
              outcome.skipped.map((s) => `${s.name} (${s.reason})`).join(', '))
   }
 
-  // Where datasets may be moved: a group the person belongs to - any, for an admin. Moving
-  // opens a dataset to the group's members; the way back is to its creator's Sandbox.
-  const moveTargets = groups.filter((g) => !g.sandbox_of && (isAdmin || g.shared_with.includes(user)))
+  // Where datasets may be moved: a workspace the person manages (Owner, co-Manager, or Admin).
+  const moveTargets = groups.filter((g) => !g.sandbox_of && (isAdmin || g.can_manage))
 
-  // Adding people is the workspace's Managers'; a Sandbox dataset's Members explains the move
-  // instead. A dataset given to someone alone shows no workspace, so they have nothing to manage.
-  const canManageMembers = (job: Job) => {
-    const group = groups.find((g) => g.id === job.group_id)
-    return !!group && (!!group.sandbox_of || group.can_manage)
-  }
+  // Managing members is for any dataset Manager (Owner, co-Manager, or Admin), including Sandbox datasets.
+  const canManageMembers = (job: Job) => reaches(job.my_role, 'manager')
 
-  // Handing over is the owner's or an admin's (#79), outside a Sandbox, and needs the list of
-  // accounts to pick from, which admins and Managers read.
-  const canPickPeople = isAdmin || role === 'manager'
+  // Handing over is the owner's or an admin's, outside a Sandbox.
+  const canPickPeople = canEdit
   const canTransferJob = (job: Job) => {
     const group = groups.find((g) => g.id === job.group_id)
     return canPickPeople && (isAdmin || job.owner === user) && !!group && !group.sandbox_of
@@ -700,7 +694,7 @@ export function JobsPage() {
    *  the whole request, so they are named before it is sent rather than skipped like a busy one. */
   const notYoursToRun = (ids: string[]): Job[] =>
     ids.map((id) => jobs?.find((j) => j.id === id))
-      .filter((job): job is Job => job !== undefined && !reaches(job.my_role, 'annotator'))
+      .filter((job): job is Job => job !== undefined && !reaches(job.my_role, 'editor'))
   const refusedBy = pending ? notYoursToRun(pending.ids) : []
   const leftAlone = pending?.preview?.blocked.filter((b) => !refusedBy.some((j) => j.id === b.id)) ?? []
 
@@ -724,7 +718,6 @@ export function JobsPage() {
    *  request with one report, so a drop is refused exactly as the menu would be. */
   const moveDatasets = async (ids: string[], groupId: number | null, folderId: number | null = null) => {
     setMovePicker(false)
-    if (!confirmLeavingPeople(ids, groupId)) return
     try {
       reportSkipped(await bulkMove(ids, groupId, folderId), 'moved')
       setSelected((prev) => new Set([...prev].filter((id) => !ids.includes(id))))
@@ -735,20 +728,6 @@ export function JobsPage() {
   }
   const moveSelection = (groupId: number | null, folderId: number | null = null) =>
     moveDatasets([...selected], groupId, folderId)
-
-  /** A Sandbox is private: a dataset moved into one is taken from the people given it on
-   *  its own, so they are named before it happens. */
-  const confirmLeavingPeople = (ids: string[], groupId: number | null): boolean => {
-    const intoSandbox = groupId === null || !!groups.find((g) => g.id === groupId)?.sandbox_of
-    const losing = ids.map((id) => jobs?.find((j) => j.id === id))
-      .filter((j): j is Job => !!j && j.shared_with.length > 0 && reaches(j.my_role, 'manager'))
-    if (!intoSandbox || losing.length === 0) return true
-    return confirm(losing.length === 1
-      ? `"${losing[0].name}" was given to ${losing[0].shared_with.join(', ')}. In a Sandbox it is private, `
-        + 'so they lose it. Move it anyway?'
-      : `${losing.length} of these datasets were given to people on their own. In a Sandbox they are private, `
-        + 'so those people lose them. Move them anyway?')
-  }
   const moveFolder = async (folder: Folder, target: DropTarget) => {
     try {
       await changeFolder(folder.id, { parent_id: target.folderId ?? null })
@@ -775,7 +754,7 @@ export function JobsPage() {
 
   const actionsFor = (job: Job) => ({
     job,
-    canWork: reaches(job.my_role, 'annotator'),
+    canWork: reaches(job.my_role, 'editor'),
     canManage: reaches(job.my_role, 'manager'),
     openInfo: infoJob === job.id,
     openDownload: downloadMenu === job.id,
@@ -835,7 +814,7 @@ export function JobsPage() {
   )
 
   const noteTag = (job: Job) => (
-    <NoteTag note={job.note} title={job.name} canEdit={canEdit} compact onSave={async (text) => {
+    <NoteTag note={job.note} title={job.name} canEdit={reaches(job.my_role, 'editor')} compact onSave={async (text) => {
       const note = await setJobNote(job.id, text)
       setJobs((rows) => rows && rows.map((j) => (j.id === job.id ? { ...j, note } : j)))
       return note
@@ -1011,13 +990,13 @@ export function JobsPage() {
            className={`mb-1 flex items-center gap-2 border-b border-line px-2 py-1 ${ground}`}>
         {/* The group's name travels with the pinned dataset column, so a scrolled-right
             table still says which group these rows belong to. */}
-        <div className={`flex items-center gap-2 ${
+        <div className={`flex min-w-0 items-center gap-2 ${
           overflows ? `sticky left-0 z-10 pr-2 ${zone?.lit ? 'bg-accent-wash' : 'bg-raised'}` : ''}`}>
           <button
             data-testid="section-toggle"
             onClick={() => toggleSection(key)}
             aria-expanded={!collapsed.has(key)}
-            className="flex items-center gap-1.5 font-serif text-sm font-semibold text-ink hover:text-accent-ink"
+            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap font-serif text-sm font-semibold text-ink hover:text-accent-ink"
           >
             <span className={`inline-block transition-transform ${collapsed.has(key) ? '' : 'rotate-90'}`}>▸</span>
             {renamingGroup === group?.id ? null : title}
@@ -1052,7 +1031,7 @@ export function JobsPage() {
             {count} dataset{count === 1 ? '' : 's'}
           </span>
           {zone?.hint && (
-            <span data-testid="drop-hint" className="whitespace-nowrap text-xs font-medium">
+            <span data-testid="drop-hint" className="min-w-0 truncate text-xs font-medium">
               {zone.hint}
             </span>
           )}
@@ -1140,9 +1119,11 @@ export function JobsPage() {
               }}>
                 Rename
               </Button>
-              <Button variant="ghost" size="xs" onClick={() => onDeleteGroup(group)}>
-                Delete
-              </Button>
+              {(group.can_delete ?? (isAdmin || group.owner === user)) && (
+                <Button variant="ghost" size="xs" onClick={() => onDeleteGroup(group)}>
+                  Delete
+                </Button>
+              )}
             </>
           )}
         </span>
@@ -1333,7 +1314,7 @@ export function JobsPage() {
             Cards
           </GroupButton>
         </div>
-        {reaches(role, 'manager') && (creatingGroup ? (
+        {canEdit && (creatingGroup ? (
           <input
             autoFocus
             value={groupDraft}

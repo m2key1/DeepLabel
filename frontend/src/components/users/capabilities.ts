@@ -11,6 +11,7 @@ const LABELS: Record<string, { short: string; hint: string }> = {
     hint: 'Take the answers that throw checked work away: clear checked readings, start pages clean, re-run past a sign-off',
   },
   'dataset.delete': { short: 'Delete', hint: 'Delete a whole dataset' },
+  invite: { short: 'Invite', hint: 'Invite new people by email when sharing a dataset or workspace' },
   'models.manage': { short: 'Models', hint: 'Register, rename, retire and default a model' },
   'train.local': { short: 'Train locally', hint: 'Train on the shared local GPU' },
   'train.cluster': { short: 'Train cluster', hint: 'Submit trainings to the cluster' },

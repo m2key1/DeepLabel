@@ -1030,8 +1030,8 @@ test.describe('Scenario: annotating a map tile', () => {
     await expect.poll(async () => (await tileRegions(jobId, tileId)).length).toBe(1)
 
     const username = `viewer-${Date.now()}`
-    await useSession(page.context(), seedSession('viewer', username))
-    await shareJob(jobId, [username])
+    await useSession(page.context(), seedSession('member', username))
+    await shareJob(jobId, [username], { [username]: 'viewer' })
     await openTileEditor(page, jobId, tileId)
 
     // Previewing is reading: a viewer judging a dataset's line width gets the same picture.

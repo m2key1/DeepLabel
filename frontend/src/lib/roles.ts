@@ -1,25 +1,34 @@
-import type { Role } from '../api'
+import type { AccountRole, EffectiveRole, ResourceRole, Role } from '../api'
 
-/** Highest first, as the admin page lists them. Each role may do everything the ones after it may. */
-export const ROLES: Role[] = ['admin', 'manager', 'reviewer', 'annotator', 'viewer']
+/** Global account roles, highest first, as the admin page lists them. */
+export const ACCOUNT_ROLES: AccountRole[] = ['admin', 'member']
+
+/** Per-workspace and per-dataset roles, highest first. */
+export const RESOURCE_ROLES: ResourceRole[] = ['manager', 'editor', 'viewer']
+
+/** Alias kept for admin views listing global account roles. */
+export const ROLES: AccountRole[] = ACCOUNT_ROLES
+
+const RESOURCE_ORDER: EffectiveRole[] = ['admin', 'manager', 'editor', 'viewer']
 
 export const ROLE_LABEL: Record<Role, string> = {
   admin: 'Admin',
+  member: 'Member',
   manager: 'Manager',
-  reviewer: 'Reviewer',
-  annotator: 'Annotator',
+  editor: 'Editor',
   viewer: 'Viewer',
 }
 
 export const ROLE_DESCRIPTION: Record<Role, string> = {
-  admin: 'Everything, everywhere, including people and settings',
-  manager: 'A Reviewer who also manages workspaces, members, assignments and deletions',
-  reviewer: 'An Annotator who also marks lines and pages checked',
-  annotator: 'Corrects text, lines and regions, runs models, exports and changes dataset settings',
-  viewer: 'Opens pages, text and results, and changes nothing',
+  admin: 'Everything, everywhere, including people and instance settings',
+  member: 'Creates datasets in their Sandbox, creates workspaces, and holds per-resource roles',
+  manager: 'Manages members, roles, page assignments, dataset moves and deletions',
+  editor: 'Edits text, layout, lines and entities, checks lines, signs off pages, runs models and exports',
+  viewer: 'Opens pages, text, entities and results, and changes nothing',
 }
 
-/** Whether someone with `role` may do what `least` may. */
-export function reaches(role: Role | undefined, least: Role): boolean {
-  return role !== undefined && ROLES.indexOf(role) <= ROLES.indexOf(least)
+/** Whether someone with resource/effective `role` may do what `least` may. */
+export function reaches(role: EffectiveRole | Role | undefined, least: EffectiveRole): boolean {
+  if (role === undefined || role === 'member') return false
+  return RESOURCE_ORDER.indexOf(role) <= RESOURCE_ORDER.indexOf(least)
 }

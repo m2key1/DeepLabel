@@ -791,14 +791,14 @@ CREATE TABLE IF NOT EXISTS folders (
     name TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
--- Someone given one dataset alone.
+-- Someone given one dataset alone, with their role on it (viewer, editor, or manager).
 CREATE TABLE IF NOT EXISTS job_assignees (
     job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
     username TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'editor',
     PRIMARY KEY (job_id, username)
 );
--- An Annotator made Reviewer on one dataset, or a Reviewer made Annotator (#132), whether
--- they reach it through its workspace or were given it alone. See forget_unreached.
+-- Per-dataset role override (viewer, editor, or manager) for a workspace member. See forget_unreached.
 CREATE TABLE IF NOT EXISTS job_roles (
     job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
     username TEXT NOT NULL,
@@ -834,6 +834,7 @@ CREATE TABLE IF NOT EXISTS page_reviews (
 CREATE TABLE IF NOT EXISTS group_assignees (
     group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
     username TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'editor',
     PRIMARY KEY (group_id, username)
 );
 -- The datasets a model was made from: trained on (train), chosen for validation (valid) or
@@ -975,6 +976,7 @@ WORKSPACES = 9
 DATASET_ROLES = 10
 SEARCH_INDEX_REFOLDED = 11
 SEARCH_FOLD_STAGED = 12
+RESOURCE_ROLES = 13
 
 # The dataset fields behind each data use a dataset's owner can switch off.
 DATA_USE_COLUMNS = {'training': 'use_training', 'test': 'use_test',
@@ -1609,6 +1611,29 @@ def _prepare_connection(conn: sqlite3.Connection, db_path: Path) -> sqlite3.Conn
         for name in LINE_SEARCH_TRIGGERS:
             conn.execute(f'DROP TRIGGER IF EXISTS {name}')
         conn.execute(f'PRAGMA user_version = {SEARCH_FOLD_STAGED}')
+    if 'role' not in {r[1] for r in conn.execute('PRAGMA table_info(group_assignees)')}:
+        conn.execute("ALTER TABLE group_assignees ADD COLUMN role TEXT NOT NULL DEFAULT 'editor'")
+    if 'role' not in {r[1] for r in conn.execute('PRAGMA table_info(job_assignees)')}:
+        conn.execute("ALTER TABLE job_assignees ADD COLUMN role TEXT NOT NULL DEFAULT 'editor'")
+    if conn.execute('PRAGMA user_version').fetchone()[0] < RESOURCE_ROLES:
+        # Normalize legacy annotator/reviewer roles to editor across all resource role tables.
+        for table in ('job_roles', 'job_assignees', 'group_assignees'):
+            conn.execute(f"UPDATE {table} SET role = 'editor' WHERE role IN ('annotator', 'reviewer')")
+        # Workspace owners always hold the manager role in group_assignees.
+        conn.execute(
+            "UPDATE group_assignees SET role = 'manager' "
+            "WHERE EXISTS (SELECT 1 FROM groups g WHERE g.id = group_assignees.group_id "
+            "AND g.owner = group_assignees.username)")
+        # Copy any direct-assignee role overrides from job_roles into job_assignees.role.
+        conn.execute(
+            "UPDATE job_assignees SET role = ("
+            "  SELECT r.role FROM job_roles r "
+            "  WHERE r.job_id = job_assignees.job_id AND r.username = job_assignees.username"
+            ") WHERE EXISTS ("
+            "  SELECT 1 FROM job_roles r "
+            "  WHERE r.job_id = job_assignees.job_id AND r.username = job_assignees.username"
+            ")")
+        conn.execute(f'PRAGMA user_version = {RESOURCE_ROLES}')
     conn.commit()
     _index_line_text(conn)
     sig = _db_signature(conn, resolved)

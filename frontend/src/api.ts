@@ -99,7 +99,7 @@ export interface Job {
   name: string
   owner: string
   /** The role the caller acts with on this dataset; whoever created it manages it. */
-  my_role: Role
+  my_role: EffectiveRole
   status: JobStatus
   phase: Phase | null
   counters: Counters
@@ -167,8 +167,8 @@ export interface Job {
   /** The folder of its workspace it is filed in; null at the workspace's top. */
   folder_id?: number | null
   shared_with: string[]
-  /** Whoever was made Reviewer on this dataset alone, or Annotator. */
-  roles: Record<string, DatasetRole>
+  /** Per-dataset roles: direct members and per-dataset overrides for workspace members. */
+  roles: Record<string, ResourceRole>
   pages_total?: number
   layout_checked_pages?: number
   /** Pages marked as test data, which no training uses. */
@@ -189,11 +189,17 @@ export interface Group {
   owner: string
   /** Whose private Sandbox it is; null for a workspace. A Sandbox has no members. */
   sandbox_of: string | null
-  /** Whether the caller may rename it, change who belongs to it, or delete it. */
+  /** Whether the caller may rename it or change its members and folders. */
   can_manage: boolean
+  /** Whether the caller may delete it (workspace owner or admin only). */
+  can_delete?: boolean
+  /** The caller's effective role on this workspace. */
+  my_role?: EffectiveRole
   /** Holds the caller's newest dataset: where the New job wizard starts. */
   last_used: boolean
   shared_with: string[]
+  /** Per-member workspace roles (manager, editor, viewer). */
+  roles?: Record<string, ResourceRole>
   /** Datasets in it the caller can see. Absent on an older backend. */
   count?: number
   /** Its folders (#133), sorted by name; a Sandbox has none. Absent on an older backend. */
@@ -470,7 +476,7 @@ export interface PageDetail {
   /** The stretch of a document the corpus cut put on this page, if any. */
   reference?: { document: string; text: string; anchors: number } | null
   /** The role the caller acts with on this page's dataset. */
-  my_role?: Role
+  my_role?: EffectiveRole
 }
 
 export interface ProvenanceModel {
@@ -754,9 +760,12 @@ export interface ModelPicks {
   ocr: number | null
 }
 
-export type Role = 'admin' | 'manager' | 'reviewer' | 'annotator' | 'viewer'
-/** The two roles that can be swapped for each other on a single dataset. */
-export type DatasetRole = 'annotator' | 'reviewer'
+export type AccountRole = 'admin' | 'member'
+export type ResourceRole = 'manager' | 'editor' | 'viewer'
+export type EffectiveRole = 'admin' | ResourceRole
+export type Role = AccountRole | ResourceRole
+/** Resource roles assignable on a dataset or workspace. */
+export type DatasetRole = ResourceRole
 
 export type ModelTask = 'layout' | 'lines' | 'ocr'
 
@@ -1804,14 +1813,15 @@ export function setJobGroup(jobId: string, groupId: number | null, folderId: num
   return request(`/api/jobs/${jobId}`, json('PATCH', { group_id: groupId, folder_id: folderId }))
 }
 
-/** The people given a dataset alone, and the roles set on it for anyone who reaches it. */
-export function shareJob(jobId: string, usernames: string[], roles: Record<string, DatasetRole>):
-  Promise<{ shared_with: string[]; roles: Record<string, DatasetRole> }> {
+/** The people given a dataset directly and per-dataset role overrides for workspace members. */
+export function shareJob(jobId: string, usernames: string[], roles: Record<string, ResourceRole>):
+  Promise<{ shared_with: string[]; roles: Record<string, ResourceRole> }> {
   return request(`/api/jobs/${jobId}/share`, json('PUT', { usernames, roles }))
 }
 
-export function shareGroup(groupId: number, usernames: string[]): Promise<{ shared_with: string[] }> {
-  return request(`/api/groups/${groupId}/share`, json('PUT', { usernames }))
+export function shareGroup(groupId: number, usernames: string[], roles?: Record<string, ResourceRole>):
+  Promise<{ shared_with: string[]; roles: Record<string, ResourceRole> }> {
+  return request(`/api/groups/${groupId}/share`, json('PUT', roles ? { usernames, roles } : { usernames }))
 }
 
 export function listGroups(): Promise<Group[]> {
@@ -3561,7 +3571,7 @@ export function downloadMaskSet(jobId: string, fused = false): Promise<void> {
 export interface Me {
   id: number
   user: string
-  role: Role
+  role: AccountRole
   capabilities: string[]
   /** Signed up and waiting for an admin: such an account sees only the waiting page. */
   pending: boolean
@@ -3571,6 +3581,8 @@ export interface Me {
   password_change: boolean
   /** Signed in with a password below the rules: this session must choose a new one first. */
   password_change_due: boolean
+  /** Whether self-service invitations can create accounts (OIDC + Authentik API enabled). */
+  invitations?: boolean
 }
 
 export function getMe(): Promise<Me> {
@@ -3652,17 +3664,36 @@ export interface PasswordLink {
   valid_days: number
 }
 
-export interface Invitation extends PasswordLink {
+export interface Invitation {
+  link: string | null
+  valid_days: number
   /** True when the account had to be made first. */
   created: boolean
-  /** True when DeepLabel already knows this person: the link then resets their password. */
+  /** True when DeepLabel already knows this person. Admins get a reset link; members get link=null. */
   known: boolean
-  /** The name they sign in as, by which they are added to workspaces at once (#134). */
+  /** The name they sign in as, by which they are added to workspaces or datasets at once. */
   username: string
 }
 
-export function inviteUser(email: string, name: string, role: Role): Promise<Invitation> {
+export interface PendingInvitation {
+  email: string
+  username: string
+  role: AccountRole
+  invited_by: string
+  created_at: string
+  expires_at: string
+}
+
+export function inviteUser(email: string, name: string, role: AccountRole = 'member'): Promise<Invitation> {
   return request('/api/users/invitations', json('POST', { email, name, role }))
+}
+
+export function listPendingInvitations(): Promise<{ invitations: PendingInvitation[] }> {
+  return request('/api/users/invitations')
+}
+
+export function revokeInvitation(email: string): Promise<{ ok: boolean }> {
+  return request(`/api/users/invitations/${encodeURIComponent(email)}`, { method: 'DELETE' })
 }
 
 export function makePasswordLink(userId: number): Promise<PasswordLink> {
@@ -3828,7 +3859,7 @@ export interface TranscriptIndexPage {
 }
 
 export function getTranscript(jobId: string): Promise<{
-  job: { id: string; name: string }
+  job: { id: string; name: string; my_role?: EffectiveRole }
   pages: TranscriptIndexPage[]
 }> {
   return request(`/api/jobs/${jobId}/transcript`)
@@ -3914,7 +3945,7 @@ export interface RunRecord {
 }
 
 export interface RunHistory {
-  job: { id: string; name: string; status: JobStatus; my_role?: Role }
+  job: { id: string; name: string; status: JobStatus; my_role?: EffectiveRole }
   runs: RunRecord[]
 }
 

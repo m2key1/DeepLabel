@@ -43,29 +43,32 @@ under its toolbar and the workspace rail, which stay in place, and ends with the
 - Every dataset sits in one workspace or in its creator's private **Sandbox**, which only
   they see, admins aside. The list and the rail show your Sandbox first, then your
   workspaces; nobody sees a workspace they do not belong to, not even its name.
-- The **+** beside a workspace or your Sandbox, in the rail or on its heading in the list,
-  starts a new dataset there. **New job** asks which workspace the dataset is made in, and
-  starts on the one the list is showing, else on the one your newest dataset is in, else on
+- The **+** beside a workspace (for its Owner or Managers) or your Sandbox, in the rail or on
+  its heading in the list, starts a new dataset there. **New job** asks which workspace the
+  dataset is made in, and starts on the one the list is showing if you manage it, else on
   your Sandbox.
-- Drag a dataset you manage onto a workspace you belong to, in the list or the rail, to move it there and
-  open it to that workspace's people; **Back to Sandbox** returns a selection to its creators'
-  Sandboxes. A dataset moved into a Sandbox is taken from the people given it on its own, and
-  the move says so first.
-- A workspace's people are its members. A Manager among them opens **Members…** on its
-  heading, or clicks its member count, to see each member's role, add someone by typing their
-  name and remove people; each change is saved at once. Its owner stays a member, marked
-  **Owner**, until it is handed to someone else. They also rename it, and delete it once it is
-  empty.
-- A dataset's **Members…** gives it to someone on its own, who then finds it under **Shared
-  with you**, without the workspace's name. It also makes an Annotator a Reviewer on that one
-  dataset, or a Reviewer an Annotator, whether they were given the dataset or belong to the
-  workspace; the role lapses once they no longer reach the dataset. A dataset in a Sandbox is
-  shared by moving it into a workspace: its **Members…** says so and offers the move.
+- Drag a dataset you manage onto a workspace you manage, in the list or the rail, to move it
+  there and open it to that workspace's people; **Back to Sandbox** returns a selection to its
+  creators' Sandboxes. Moving a dataset into a Sandbox clears its workspace membership while
+  keeping anyone shared on it directly.
+- A workspace's people are its members, each with a workspace role (**Manager**, **Editor**, or
+  **Viewer**). Its Owner or a co-Manager opens **Members…** on its heading, or clicks its
+  member count, to see each member's role, add someone by typing their name or email, change
+  roles, and remove people; each change is saved at once. Its owner stays a member, marked
+  **Owner**, until it is handed to someone else. Co-Managers can rename a workspace and manage
+  its members, folders, and datasets; only its Owner or an Admin can delete the workspace or
+  transfer its ownership.
+- A dataset's **Members…** shares it with people directly (including datasets in your private
+  **Sandbox**, without making the Sandbox itself visible), who then find it under **Shared
+  with you**, without the workspace's name. Every person gets a dataset role (**Manager**,
+  **Editor**, or **Viewer**). For datasets inside a workspace, Owners and co-Managers can also
+  override any workspace member's role up or down for that one dataset, or **Reset** them back
+  to their workspace role; the override lapses if they leave the workspace.
 - **Transfer ownership…**, in a dataset's menu or at the foot of a workspace's **Members…**, hands
-  it to another account that is not a Viewer: its owner or an admin may, outside a Sandbox.
-  The new owner manages the dataset, whatever their role; the previous owner keeps the access
-  they had. A workspace's new owner joins it, the datasets its previous owner made there go
-  along unless unticked, and managing the workspace still takes a Manager.
+  it to another active account: its owner or an admin may, outside a Sandbox.
+  The new owner manages the dataset; the previous owner keeps the access they had. A
+  workspace's new owner joins it as Owner, the datasets its previous owner made there go
+  along unless unticked.
 - **Folders** sort a workspace's datasets, nested as deep as needed; a Sandbox has none. They
   only sort: who sees a dataset is the workspace's business, so filing never changes it. A
   workspace's Managers make them with the folder button on its heading or **New folder** in a
@@ -151,7 +154,7 @@ another of your datasets already has stops the Source step, with a link to that 
 - A file identical to one already in the dataset is kept as a *duplicate* and skipped
   everywhere. A file that cannot be read as an image is marked *unreadable* with the
   reason; the rest of the dataset is processed as usual.
-- Anyone who may work on a dataset, an Annotator or above, can add pages to it later from the dataset page.
+- Anyone with **Editor** or **Manager** access on a dataset can add pages to it later from the dataset page.
 - A large volume sent with the Python client arrives in parts; the dataset shows as *uploading* until the last part is in. If the upload broke off, resume it from the client, or start it as it is with **Start processing**.
 
 ## The dataset page
@@ -181,7 +184,7 @@ A dataset opens on a table of its pages with a preview of the selected scan besi
   them and says which steps a run takes on each type's pages (find layout, find lines, read
   text); Cover and Blank start with reading off. Reading reads the lines found, so a type
   without line detection does not read either.
-- Anyone who works on a dataset (Annotator and up) gives a selection of pages a type with **Set type** in
+- Anyone with **Editor** or **Manager** access on a dataset gives a selection of pages a type with **Set type** in
   the page table. A type that switches a step off passes its pages by from the next run on, as
   the dataset's own switch would, and the dataset does not count them as pages that step missed.
   A re-run of that step leaves them as they are, and running it on one such page alone is
@@ -245,7 +248,7 @@ A dataset opens on a table of its pages with a preview of the selected scan besi
 - A page is test data or not. No training uses a test page, nor any page with the same scan;
   a run leaves those out and says how many ("12 pages left out: same scan as test pages in
   Zollbuecher").
-- Anyone who works on a dataset (Annotator and up) marks pages as test data: one page with its **Test**
+- Anyone with **Editor** or **Manager** access on a dataset marks pages as test data: one page with its **Test**
   cell in the page table or **Test page** in the page viewer, a selection with **Mark as test
   pages**, or the whole dataset with **Test data** in the dataset's title.
 - **Test data** shows how much of the dataset is test data. Choosing the whole dataset there
@@ -316,7 +319,7 @@ source and pages. Changes apply to the next run; nothing already recognised is t
   started it (a re-run, a page run, a re-read), who did, the steps it went through and how
   many lines and boxes it changed. **Its pages** opens the page table on the pages it
   changed that nobody has touched since, and **Review its lines** walks those lines in
-  Review. An Annotator can **Revert** a run they started themselves when it does not change
+  Review. An Editor can **Revert** a run they started themselves when it does not change
   checked lines, and a Manager can revert any run: every line and box it wrote goes back to how it
   stood before it, and what it made is taken off the pages. Lines you edited since keep your
   edits, a line you checked keeps the reading you checked, and a box still holding a line you
@@ -640,7 +643,7 @@ local GPU or on a Slurm cluster (marked *highly experimental*).
   base and the new model once the run is trained. Datasets and test sets each have a search, and
   **Select all** takes everything the search shows.
 - Train only on lines a person verified, or include lines settled by language-model
-  agreement. An OCR run can also train only on pages a Reviewer signed off; its test set is
+  agreement. An OCR run can also train only on signed-off pages; its test set is
   then scored on signed-off pages too.
 - Tune epochs, batch size, learning rate, early stopping and every other setting the
   trainer offers; empty fields use the trainer's defaults, which are shown.
@@ -791,22 +794,23 @@ polygons) and *line tracing* (boundary lines, open or closed).
 - **Workspaces and members:** give people a whole workspace or a single dataset, from its
   **Members** dialog.
 - **Assigning pages:** a Manager hands a dataset's pages out from **⋯ > Assign pages…**, by
-  page number or range (`1-40, 52`) to anyone the dataset belongs to, or from a selection in
+  page number or range (`1-40, 52`) to anyone who can edit the dataset, or from a selection in
   the page table with **Assign to…**. The dialog lists who has which pages and which nobody
   has. Once pages are handed out, the page table gains an **Assigned to** column and the
-  filters **Assigned to me**, **Unassigned** and one per person. An Annotator's table lists
+  filters **Assigned to me**, **Unassigned** and one per person. An Editor's table lists
   only the pages handed to them and the ones nobody has; a page of someone else's still opens
   from a link or Search. In the page viewer, Next and Previous keep to the pages handed to
   you, whenever you have any. Someone taken out of the workspace, or off the dataset, gives
   their pages back.
 - **Handing in and signing off:** in the page viewer, the person a page is assigned to presses
-  **Hand in** once it is done, and can take it back until it is reviewed. A Reviewer, Manager
-  or admin presses **Sign off** on any page whose lines are all checked, handed in or not; with
-  lines still unchecked the row above the lines says how many, and Sign off says so instead. **Send back…**
-  returns a handed-in page to its assignee with a note they see on the page; every edit and
-  check made on it stays, and they hand it in again; given to someone else, the page starts
-  afresh. A line that loses its check afterwards - an Annotator's correction, a new unchecked
-  line, a re-read of a checked line - takes the sign-off back, and the page waits for a Reviewer again. Once any page has been handed in, the page table gains a
+  **Hand in** once it is done, and can take it back until it is reviewed. Any Editor, Manager
+  or Admin presses **Sign off** on a normal single-keyed page whose lines are all checked,
+  handed in or not; with lines still unchecked the row above the lines says how many, and Sign
+  off says so instead. **Send back…** returns a handed-in page to its assignee with a note they
+  see on the page; every edit and check made on it stays, and they hand it in again; given to
+  someone else, the page starts afresh. A line that loses its check afterwards - an edit, a new
+  unchecked line, a re-read of a checked line - takes the sign-off back, and the page waits for
+  sign-off again. Once any page has been handed in, the page table gains a
   **Review** column and the filters **Handed in**, **Sent back** and **Signed off**.
 - **Double-keying:** for ground truth that has to be independent, a Manager ticks **Two people
   key each page** in **Assign pages…** and gives each page two keyers. Each keyer types the text
@@ -814,11 +818,13 @@ polygons) and *line tracing* (boundary lines, open or closed).
   and lines are fixed for them. **Keyers start from empty lines** hides the recognised text too;
   otherwise both start from it, which is faster but lets through a misreading both overlook. Once
   both have pressed **Hand in**, the lines they typed alike - spacing and Unicode form aside; case,
-  quotes and dashes count - are checked, and every other line waits for the Reviewer with both
-  versions offered on it, their differences marked. The Reviewer takes one or types the text,
-  checks the line and signs the page off; a double-keyed page is not sent back. Until it is signed off, each keyer sees
+  quotes and dashes count - are checked, and every other line waits for an independent reviewer
+  (a Manager, an Admin, or a third Editor who did not key that page) with both versions offered
+  on it, their differences marked. That reviewer takes one or types the text, checks the line
+  and signs the page off; keyers cannot settle or sign off their own double-keyed page, and a
+  double-keyed page is not sent back. Until it is signed off, each keyer sees
   only their own version, and their Search and the dataset's transcript leave the page out. A line
-  drawn after the first keyer handed the page in waits for the Reviewer. While one keyer is in, the page shows **1 of 2 handed in**, a filter of
+  drawn after the first keyer handed the page in waits for the reviewer. While one keyer is in, the page shows **1 of 2 handed in**, a filter of
   its own, so a page whose second keyer never finishes can be found and given to someone else;
   whoever stays keeps their typing.
 - **Notes:** a dataset and each of its pages can carry one note everyone with access can read,
@@ -870,43 +876,49 @@ in Authentik, which nobody has to see or visit.
   account can sign in at once but only sees a page saying it waits for an admin; it opens
   DeepLabel by itself once approved. So does anyone signing in for the first time who was
   not invited.
-- Each account has one role, as in Label Studio, and each role may do everything the one
-  below it may:
-  - **Viewer:** opens pages, text and results, and changes nothing.
-  - **Annotator:** also corrects text, lines and regions, adds pages and creates datasets, runs
-    and re-runs models (without discarding checked lines), cancels runs, reads with LLMs and
-    ground truth, manages reference documents, changes dataset settings, page types, layout
-    classes and test pages, exports, evaluates, trains (with a training grant) and reverts runs
-    they started themselves when no checked lines change. What an Annotator draws waits for a
-    Reviewer to check it.
-  - **Reviewer:** also marks lines, boxes, tiles and pages checked.
-  - **Manager:** also invites and manages workspace and dataset members, deletes and restores
-    pages, deletes datasets, discards checked lines on a re-run, creates and deletes workspaces
-    and folders, moves datasets, hands out pages and double-keying, transfers ownership, and
-    reverts others' or check-changing runs.
-  - **Admin:** everything, everywhere, including people and settings.
-  Whoever created a dataset manages it, whatever their role. On a single dataset an Annotator
-  can be made a Reviewer, or a Reviewer an Annotator.
-- On top of the role, admins grant or take away per person what uses a shared resource:
-  managing models, training locally or on the cluster, and the recognition API. A Viewer
-  writes nothing, so the one grant a Viewer takes is the recognition API, which writes
-  nothing either: an account that only reads scans through the API.
-  Buttons you cannot use are not shown.
-- The Admin page shows everyone in one table, grouped by role, with a dot per permission.
-  Each role's own line shows what its people get, and an amber dot marks an exception made
-  for one person; click a dot to make or lift one. Click a name for their role, cluster
+- Accounts have two global roles:
+  - **Member:** creates datasets in their own private Sandbox and creates workspaces (becoming
+    Owner). What a Member can do on any shared workspace or dataset is set per resource.
+  - **Admin:** everything, everywhere, including people, global capabilities, models, and
+    instance settings.
+- Each workspace and dataset assigns members one of three resource roles:
+  - **Viewer:** read-only access to scans, text, entities, transcript, history, and search.
+  - **Editor:** also edits text, layout, lines, regions, and entities; marks lines and boxes
+    checked; signs off normal single-keyed pages; adds pages; runs and re-runs models (preserving
+    checked lines); runs LLM and ground-truth readings; manages reference documents, dataset
+    settings, page types, layout classes, and test pages; exports, evaluates, trains (with a
+    training grant), and reverts runs they started themselves when no checked lines change.
+    On double-keyed pages, keyers cannot settle or sign off their own page - a Manager, Admin,
+    or a third Editor who did not key it handles review.
+  - **Manager (and Owner):** also invites and manages workspace/dataset members and roles,
+    overrides roles per dataset inside a workspace, creates and moves datasets in a workspace,
+    manages folders and workspace settings, deletes and restores pages, deletes or moves
+    datasets, assigns pages and double-keying, discards checked lines on a re-run, and reverts
+    any run. Only the **Owner** or an **Admin** can delete a workspace, transfer ownership of a
+    workspace or dataset, or loosen restrictive rights statements and data-use switches.
+- On top of the global role, admins grant or revoke per-account capabilities for shared
+  resources: **Invite people** (on by default for Members), **Models**, **Train locally**,
+  **Train cluster**, and **Recognition API**. Buttons you cannot use are not shown.
+- The Admin page shows everyone in one table, grouped by **Admin** and **Member**, with a dot
+  per capability. Each role's header row shows its default, and an amber dot marks an exception
+  made for one person; click a dot to make or lift one. Click a name for their role, cluster
   account, sessions, what they can reach and edited, and the history of changes to the
   account. API tokens have their own tab.
 - People waiting for approval head the Admin page, and a count beside **Admin** in the top
-  bar says someone is waiting. **Approve** lets them in with the role picked there,
-  **Reject** switches the account off.
-- Admins can invite people by email with a role, and pick **Workspaces** they join at once:
-  the app creates the account, adds it to them, and gives a one-time link on DeepLabel's public
-  address, which the admin sends. Until the person first signs in, **Members…** lists them as
-  invited. Approving a sign-up takes the same workspace pick. Opening it sets a password on DeepLabel's own page
-  and signs the person in, without waiting for approval. **Reset password** in a person's
-  details gives the same kind of link for a forgotten password. Links work once, for 7
-  days, and a new one cancels the last. See [AUTHENTIK.md](../AUTHENTIK.md).
+  bar says someone is waiting. **Approve** lets them in as a Member or Admin, **Reject**
+  switches the account off.
+- **Inviting people by email:** admins can invite people from the Admin page (picking Member or
+  Admin and optional workspaces they join at once). Any Workspace or Dataset Owner/co-Manager
+  with the **Invite people** capability can also invite someone brand-new directly inside
+  **Members…** by entering their email and picking their role (**Manager**, **Editor**, or
+  **Viewer**): the app creates a Member account, adds them to that workspace or dataset, and
+  returns a one-time 7-day set-password link to send them (up to 20 active links per member,
+  with pending invitations listed and revocable in **Members…**). Inviting an existing account
+  never produces a password-reset link. Until the person first signs in, **Members…** lists them
+  as invited. Opening the link sets a password on DeepLabel's own page and signs the person in,
+  without waiting for approval. **Reset password** in a person's details on Admin gives an
+  admin-only link for a forgotten password. Links work once, for 7 days, and a new one cancels
+  the last. See [AUTHENTIK.md](../AUTHENTIK.md).
 - Admins can see and revoke every API token, and change which models a recognition-only one
   may use.
 - The Admin page's **API usage** tab lists what each account read through the recognition

@@ -17,10 +17,11 @@ export function uniqueName(prefix: string): string {
   return `${prefix} ${Date.now()}-${Math.floor(Math.random() * 1000)}`
 }
 
-export function identity(username: string, role: 'admin' | 'manager' | 'reviewer' | 'annotator' | 'viewer'): Record<string, string> {
+export function identity(
+  username: string,
+  role: 'admin' | 'member' | 'manager' | 'reviewer' | 'annotator' | 'viewer' = 'member',
+): Record<string, string> {
   const headers: Record<string, string> = { 'X-Auth-User': username, 'X-Auth-Role': role }
-  // What nginx forwards for a default Manager: training on the local GPU, not the cluster.
-  // Tests that need other grants set the header themselves.
   if (role !== 'viewer') headers['X-Auth-Caps'] = 'train.local'
   return headers
 }
@@ -429,30 +430,26 @@ async function seededWorkspaceId(): Promise<number> {
   return seededWorkspace!
 }
 
-/** A new dataset is made in its creator's Sandbox, and a dataset in a Sandbox is shared by
- *  moving it into a workspace (#131) - so one still there is moved first, as anyone sharing
- *  it would. */
-export async function shareJob(jobId: string, usernames: string[]) {
-  const job = await backendFetch(`/api/jobs/${jobId}?pages=false`)
-  const groups = await backendFetch('/api/groups') as { id: number; sandbox_of: string | null }[]
-  if (groups.find((g) => g.id === job.group_id)?.sandbox_of) {
-    await patchJob(jobId, { group_id: await seededWorkspaceId() })
-  }
+export type E2eResourceRole = 'viewer' | 'editor' | 'manager'
+
+/** Share a dataset directly (including Sandbox datasets) with optional per-user roles. */
+export async function shareJob(jobId: string, usernames: string[], roles?: Record<string, E2eResourceRole>) {
   return backendFetch(`/api/jobs/${jobId}/share`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ usernames }),
+    body: JSON.stringify(roles ? { usernames, roles } : { usernames }),
   })
 }
 
-/** Sets the workspace's members to `usernames`; its owner always stays one (#160). */
-export async function shareGroup(groupId: number, usernames: string[]) {
+/** Sets the workspace's members to `usernames` with optional per-member roles; owner stays Manager. */
+export async function shareGroup(groupId: number, usernames: string[], roles?: Record<string, E2eResourceRole>) {
   const groups: { id: number; owner: string }[] = await backendFetch('/api/groups')
   const owner = groups.find((g) => g.id === groupId)?.owner
+  const all = owner && !usernames.includes(owner) ? [owner, ...usernames] : usernames
   return backendFetch(`/api/groups/${groupId}/share`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ usernames: owner && !usernames.includes(owner) ? [owner, ...usernames] : usernames }),
+    body: JSON.stringify(roles ? { usernames: all, roles } : { usernames: all }),
   })
 }
 

@@ -33,8 +33,9 @@ def client(tmp_path, monkeypatch):
         INSERT INTO groups (id, name, owner, sandbox_of) VALUES
             (1, 'Pfarre Gars', 'anna', NULL), (2, 'Stift', 'mia', NULL), (3, '', 'anna', 'anna'),
             (4, 'Archiv', 'anna', NULL);
-        INSERT INTO group_assignees (group_id, username) VALUES
-            (1, 'anna'), (1, 'lena'), (2, 'anna'), (2, 'mia'), (4, 'anna');
+        INSERT INTO group_assignees (group_id, username, role) VALUES
+            (1, 'anna', 'manager'), (1, 'lena', 'editor'), (2, 'anna', 'manager'), (2, 'mia', 'manager'),
+            (4, 'anna', 'manager');
         INSERT INTO jobs (id, name, owner, status, group_id) VALUES
             ('j1', 'Taufbuch', 'anna', 'done', 1), ('j2', 'Trauungsbuch', 'anna', 'done', 1),
             ('j3', 'Sterbebuch', 'lena', 'done', 1), ('j4', 'Urbar', 'mia', 'done', 2),

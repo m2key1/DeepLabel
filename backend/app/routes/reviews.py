@@ -29,8 +29,8 @@ def _signed_off(conn, page_id: int) -> bool:
 
 @router.post('/api/pages/{page_id}/hand-in')
 def hand_in(page_id: int, conn=Depends(get_db), user: dict = Depends(current_user)):
-    """The page's assignee says it is done, for a Reviewer to sign off or send back (#36)."""
-    require_page_access(conn, page_id, user)
+    """The page's assignee says it is done, for an Editor or Manager to sign off or send back."""
+    require_role_on(conn, 'page', page_id, user, 'editor')
     job_id = _text_page(conn, page_id)
     # Held from here, so that two hand-ins at once cannot both find themselves the second.
     store.write_lock(conn)
@@ -53,7 +53,7 @@ def hand_in(page_id: int, conn=Depends(get_db), user: dict = Depends(current_use
 @router.delete('/api/pages/{page_id}/hand-in')
 def take_hand_in_back(page_id: int, conn=Depends(get_db), user: dict = Depends(current_user)):
     """The assignee takes their hand-in back, to go on working on the page."""
-    require_page_access(conn, page_id, user)
+    require_role_on(conn, 'page', page_id, user, 'editor')
     job_id = _text_page(conn, page_id)
     store.write_lock(conn)
     if _signed_off(conn, page_id):
@@ -81,15 +81,19 @@ class Review(BaseModel):
 
 @router.put('/api/pages/{page_id}/review')
 def review_page(page_id: int, body: Review, conn=Depends(get_db), user: dict = Depends(current_user)):
-    """A Reviewer signs the page off, whoever worked on it and whether or not it was handed in,
-    once every line on it is checked; or sends it back to its assignee with a note, keeping
-    every edit and check made on it."""
+    """An Editor or Manager signs the page off once every line on it is checked, or sends it
+    back to its assignee with a note. On a double-keyed page, a keyer cannot settle or sign off
+    their own page - a Manager or another Editor who did not key it must review it."""
     require_page_access(conn, page_id, user)
     job_id = _text_page(conn, page_id)
-    require_role_on(conn, 'page', page_id, user, 'reviewer')
+    require_role_on(conn, 'page', page_id, user, 'editor')
     # Held from the count to the sign-off, so no line can lose its check in between.
     store.write_lock(conn)
     keyed = keying.state(conn, page_id)
+    if keyed and user['username'] in keyed['keyers'] and user['role'] != 'admin':
+        raise HTTPException(
+            403, 'A keyer cannot settle or sign off their own double-keyed page - '
+                 'a Manager or another Editor must review it')
     note = None
     if body.verdict == 'signed_off':
         if keyed and keyed['open']:
@@ -98,8 +102,8 @@ def review_page(page_id: int, body: Review, conn=Depends(get_db), user: dict = D
             raise HTTPException(400, f'{unchecked} line{"" if unchecked == 1 else "s"} on this page '
                                      f'{"is" if unchecked == 1 else "are"} not checked yet')
     elif keyed:
-        raise HTTPException(400, 'A double-keyed page is not sent back: its Reviewer settles what the keyers '
-                                 'disagree on')
+        raise HTTPException(400, 'A double-keyed page is not sent back: a Manager or another Editor settles '
+                                 'what the keyers disagree on')
     else:
         note = (body.note or '').strip()
         if not note:
@@ -114,11 +118,17 @@ def review_page(page_id: int, body: Review, conn=Depends(get_db), user: dict = D
 
 @router.delete('/api/pages/{page_id}/review')
 def take_review_back(page_id: int, conn=Depends(get_db), user: dict = Depends(current_user)):
-    """A Reviewer takes a sign-off or a send-back back; a page handed in stays handed in."""
+    """An Editor or Manager takes a sign-off or send-back back; on a double-keyed page, a keyer
+    cannot take back the review of their own page."""
     require_page_access(conn, page_id, user)
     job_id = _text_page(conn, page_id)
-    require_role_on(conn, 'page', page_id, user, 'reviewer')
+    require_role_on(conn, 'page', page_id, user, 'editor')
     # Under the lock a sign-off takes, so the two cannot cross.
     store.write_lock(conn)
+    keyed = keying.state(conn, page_id)
+    if keyed and user['username'] in keyed['keyers'] and user['role'] != 'admin':
+        raise HTTPException(
+            403, 'A keyer cannot take back the review of their own double-keyed page - '
+                 'a Manager or another Editor must do it')
     conn.execute('DELETE FROM page_reviews WHERE page_id = ?', (page_id,))
     return _changed(conn, job_id, page_id)

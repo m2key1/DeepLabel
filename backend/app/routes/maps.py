@@ -141,7 +141,7 @@ class RegionCreate(BaseModel):
 def create_region(page_id: int, body: RegionCreate, conn=Depends(get_db), user: str = Depends(get_user),
                   auth: dict = Depends(current_user)):
     """Add a polygon or polyline region to a map tile."""
-    require_page_access(conn, page_id, auth)
+    require_role_on(conn, 'page', page_id, auth, 'editor')
     page = conn.execute('SELECT deleted, job_id FROM pages WHERE id = ?', (page_id,)).fetchone()
     if page is None:
         raise HTTPException(404)
@@ -267,7 +267,7 @@ def detect_regions(page_id: int, body: RegionDetect, conn=Depends(get_db),
     runner's predictions use: machine output stays distinguishable from hand tracing, and
     a re-predict keeps whichever ones a human has since edited.
     """
-    require_page_access(conn, page_id, auth)
+    require_role_on(conn, 'page', page_id, auth, 'editor')
     page = conn.execute(
         'SELECT deleted, job_id, source_file FROM pages WHERE id = ?', (page_id,)).fetchone()
     if page is None:
@@ -337,9 +337,7 @@ class RegionPatch(BaseModel):
 def patch_region(region_id: int, body: RegionPatch, conn=Depends(get_db), user: str = Depends(get_user),
                  auth: dict = Depends(current_user)):
     """Update a region's geometry, class or reviewed flag."""
-    require_region_access(conn, region_id, auth)
-    if body.checked is not None:
-        require_role_on(conn, 'region', region_id, auth, 'reviewer')
+    require_role_on(conn, 'region', region_id, auth, 'editor')
     row = conn.execute(
         'SELECT r.id, r.kind, r.class_id, p.job_id FROM regions r JOIN pages p ON r.page_id = p.id '
         'WHERE r.id = ?', (region_id,)).fetchone()
@@ -383,7 +381,7 @@ def patch_region(region_id: int, body: RegionPatch, conn=Depends(get_db), user: 
 def delete_region(region_id: int, revision: int | None = None, conn=Depends(get_db),
                   user: str = Depends(get_user), auth: dict = Depends(current_user)):
     """Soft-delete a region."""
-    require_region_access(conn, region_id, auth)
+    require_role_on(conn, 'region', region_id, auth, 'editor')
     if conn.execute('SELECT id FROM regions WHERE id = ?', (region_id,)).fetchone() is None:
         raise HTTPException(404)
     store.write_lock(conn)
@@ -431,7 +429,7 @@ def batch_regions(page_id: int, body: RegionBatch, conn=Depends(get_db), user: s
     a merge, an eraser stroke or Reduce all is one step back. A shape a person changed
     since it was loaded refuses the whole batch. New shapes come back under the key the
     client gave them."""
-    require_page_access(conn, page_id, auth)
+    require_role_on(conn, 'page', page_id, auth, 'editor')
     page = conn.execute('SELECT deleted, job_id FROM pages WHERE id = ?', (page_id,)).fetchone()
     if page is None:
         raise HTTPException(404)

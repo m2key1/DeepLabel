@@ -557,7 +557,7 @@ class TestTheReviewStates:
         response = api.put('/api/pages/11/review', headers=RITA, json={'verdict': 'sent_back', 'note': 'Zeile 3'})
 
         assert response.status_code == 400
-        assert response.json()['detail'] == 'A double-keyed page is not sent back: its Reviewer settles what the keyers disagree on'
+        assert response.json()['detail'] == 'A double-keyed page is not sent back: a Manager or another Editor settles what the keyers disagree on'
         assert state_of(conn, 11) == 'handed_in'
 
     def test_once_both_are_in_each_keyer_sees_their_own_version_until_sign_off(self, client):

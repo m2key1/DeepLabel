@@ -38,12 +38,10 @@ class LinePatch(BaseModel):
 def patch_line(line_id: int, body: LinePatch, conn=Depends(get_db), user: str = Depends(get_user),
                auth: dict = Depends(current_user)):
     """Correct a line's text, geometry, orientation or reviewed flag."""
-    require_line_access(conn, line_id, auth)
+    require_role_on(conn, 'line', line_id, auth, 'editor')
     page_id = keying.page_of(conn, 'line', line_id)
     if keying.role(conn, page_id, auth['username']):
         return _key(conn, page_id, line_id, body, auth)
-    if _checks(body.checked, 'corrected_text' in body.model_fields_set):
-        require_role_on(conn, 'line', line_id, auth, 'reviewer')
     row = _line_row(conn, line_id)
     if row is None:
         raise HTTPException(404)
@@ -180,13 +178,13 @@ def _unwritable(conn, item: LineText, row, auth: dict) -> str | None:
         require_line_access(conn, item.id, auth)
     except HTTPException:
         return 'not found'
+    if not role_reaches(role_on_job(conn, job_of(conn, 'line', item.id), auth), 'editor'):
+        return 'not permitted: this takes an Editor'
     keyer = keying.role(conn, row['page_id'], auth['username'])
     if keyer == 'keyed':
         return keying.KEYED
     if keyer and item.checked:
         return keying.KEYING_ONLY
-    if item.checked and not role_reaches(role_on_job(conn, job_of(conn, 'line', item.id), auth), 'reviewer'):
-        return 'checking takes a Reviewer'
     if row['deleted']:
         return 'deleted'
     if item.revision is not None and store.latest_revision(conn, 'line', item.id) != item.revision:
@@ -221,7 +219,7 @@ def delete_line(line_id: int, revision: int | None = None, conn=Depends(get_db),
     """Soft-delete one line. `revision` is the one the client loaded, refused with 409 if
     someone saved since - the same guard as a patch, on the query string since a DELETE
     carries no body."""
-    require_line_access(conn, line_id, auth)
+    require_role_on(conn, 'line', line_id, auth, 'editor')
     keying.refuse(conn, 'line', line_id, auth)
     row = conn.execute('SELECT element_id FROM lines WHERE id = ?', (line_id,)).fetchone()
     if row is None:
@@ -280,7 +278,7 @@ def split_line(line_id: int, body: LineSplit, conn=Depends(get_db), user: str = 
                auth: dict = Depends(current_user)):
     """Split a line in two: along a drawn cut line, or at an axis-aligned position. A quad
     stays two quads; a polygon line is cut wherever the cut crosses it."""
-    require_line_access(conn, line_id, auth)
+    require_role_on(conn, 'line', line_id, auth, 'editor')
     keying.refuse(conn, 'line', line_id, auth)
     row = conn.execute('SELECT * FROM lines WHERE id = ? AND deleted = 0', (line_id,)).fetchone()
     if row is None:
@@ -359,7 +357,7 @@ def merge_lines(body: LineMerge, conn=Depends(get_db), user: str = Depends(get_u
     """Merge adjacent lines into one."""
     ids = list(dict.fromkeys(body.ids))
     for lid in ids:
-        require_line_access(conn, lid, auth)
+        require_role_on(conn, 'line', lid, auth, 'editor')
         keying.refuse(conn, 'line', lid, auth)
     if len(ids) < 2:
         raise HTTPException(400, 'merge needs at least two lines')
@@ -455,7 +453,7 @@ class LineCreate(BaseModel):
 def create_line(page_id: int, body: LineCreate, conn=Depends(get_db), user: str = Depends(get_user),
                 auth: dict = Depends(current_user)):
     """Add a hand-drawn line to a page."""
-    require_page_access(conn, page_id, auth)
+    require_role_on(conn, 'page', page_id, auth, 'editor')
     keying.refuse(conn, 'page', page_id, auth)
     page = conn.execute('SELECT deleted FROM pages WHERE id = ?', (page_id,)).fetchone()
     if page is None:

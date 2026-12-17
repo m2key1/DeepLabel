@@ -12,7 +12,7 @@ def client(tmp_path, monkeypatch):
     conn = store.connect(config.DB_PATH)
     store.upsert_user(conn, 'sub-root', 'root', 'admin')
     store.upsert_user(conn, 'sub-bob', 'bob', 'member', email='bob@example.org', display_name='Bob Berger')
-    store.upsert_user(conn, 'sub-carol', 'carol', 'viewer', email='carol@example.org')
+    store.upsert_user(conn, 'sub-carol', 'carol', 'member', email='carol@example.org')
     conn.execute("UPDATE users SET created_at = '2026-03-04 05:06:07', avatar = 'abc123' WHERE username = 'bob'")
     conn.commit()
     conn.close()
@@ -51,7 +51,7 @@ def test_no_picture_reads_as_an_empty_address(client):
     body = client.get('/api/people/carol', cookies=_session('bob')).json()
 
     assert body['avatar'] == ''
-    assert body['role'] == 'viewer'
+    assert body['role'] == 'member'
     assert 'email' not in body
 
 
@@ -67,4 +67,4 @@ def test_the_people_pickers_carry_each_account_role(client):
     """A Members dialog shows what each person may do (#132): the account role, as a profile has it."""
     listed = client.get('/api/users/names', cookies=_session('root')).json()['users']
 
-    assert {u['username']: u['role'] for u in listed} == {'root': 'admin', 'bob': 'member', 'carol': 'viewer'}
+    assert {u['username']: u['role'] for u in listed} == {'root': 'admin', 'bob': 'member', 'carol': 'member'}

@@ -140,7 +140,7 @@ class TestAudit:
     def test_every_admin_change_is_attributed(self, client):
         alice = _user(client, 'alice')
         root = _session('root')
-        client.patch(f"/api/users/{alice['id']}", json={'role': 'viewer'}, cookies=root)
+        client.patch(f"/api/users/{alice['id']}", json={'role': 'admin'}, cookies=root)
         client.patch(f"/api/users/{alice['id']}", json={'slurm_account': 'proj1'}, cookies=root)
         client.patch(f"/api/users/{alice['id']}", json={'active': False}, cookies=root)
 
@@ -148,7 +148,7 @@ class TestAudit:
         assert entries == [
             ('root', 'active', '1', '0'),
             ('root', 'slurm_account', '', 'proj1'),
-            ('root', 'role', 'member', 'viewer'),
+            ('root', 'role', 'member', 'admin'),
         ]
 
     def test_a_no_op_patch_logs_nothing(self, client):
@@ -167,8 +167,8 @@ class TestAudit:
 
     def test_patch_returns_the_full_summary(self, client):
         alice = _user(client, 'alice')
-        updated = client.patch(f"/api/users/{alice['id']}", json={'role': 'viewer'}, cookies=_session('root')).json()
-        assert updated['role'] == 'viewer'
+        updated = client.patch(f"/api/users/{alice['id']}", json={'role': 'admin'}, cookies=_session('root')).json()
+        assert updated['role'] == 'admin'
         assert updated['email'] == 'alice@example.org'
         assert 'sessions' in updated and 'tokens' in updated
 

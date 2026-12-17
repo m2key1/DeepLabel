@@ -2,15 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { reaches } from './roles'
 
 describe('reaches', () => {
-  it('lets each role do what the ones below it may, and no more', () => {
-    expect(reaches('reviewer', 'annotator')).toBe(true)
-    expect(reaches('reviewer', 'reviewer')).toBe(true)
-    expect(reaches('reviewer', 'manager')).toBe(false)
+  it('follows the resource role hierarchy from admin down to viewer', () => {
+    expect(reaches('editor', 'viewer')).toBe(true)
+    expect(reaches('editor', 'editor')).toBe(true)
+    expect(reaches('editor', 'manager')).toBe(false)
+    expect(reaches('manager', 'editor')).toBe(true)
     expect(reaches('admin', 'manager')).toBe(true)
-    expect(reaches('viewer', 'annotator')).toBe(false)
+    expect(reaches('viewer', 'editor')).toBe(false)
   })
 
-  it('refuses a role it does not know yet', () => {
+  it('refuses an unknown or unresolved role', () => {
     expect(reaches(undefined, 'viewer')).toBe(false)
+    expect(reaches('member', 'viewer')).toBe(false)
   })
 })

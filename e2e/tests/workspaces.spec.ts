@@ -18,9 +18,9 @@ test.describe('Scenario: a dataset starts in its creator\'s Sandbox (#131)', () 
     const lena = `lena-${stamp}`
     const ben = `ben-${stamp}`
     const workspace = await createGroup(uniqueName('Linz'))
-    await shareGroup(workspace.id, [lena, ben])
+    await shareGroup(workspace.id, [lena, ben], { [lena]: 'manager', [ben]: 'editor' })
     const name = uniqueName('Band 1879')
-    const jobId = await createJob(name, 1, undefined, identity(lena, 'annotator'))
+    const jobId = await createJob(name, 1, undefined, identity(lena, 'member'))
     await waitForJobStatus(jobId, 'done')
     expect((await groupOf(jobId)).sandbox_of).toBe(lena)
 
@@ -30,10 +30,10 @@ test.describe('Scenario: a dataset starts in its creator\'s Sandbox (#131)', () 
       .getByTestId('job-card').filter({ hasText: name })).toHaveCount(1)
 
     const benContext = await browser.newContext()
-    await useSession(benContext, seedSession('reviewer', ben))
+    await useSession(benContext, seedSession('member', ben))
     const benPage = await benContext.newPage()
     const lenaContext = await browser.newContext()
-    await useSession(lenaContext, seedSession('annotator', lena))
+    await useSession(lenaContext, seedSession('member', lena))
     const lenaPage = await lenaContext.newPage()
 
     await lenaPage.goto('/')
@@ -43,23 +43,16 @@ test.describe('Scenario: a dataset starts in its creator\'s Sandbox (#131)', () 
     await benPage.goto('/')
     await expect(benPage.getByTestId('job-card').filter({ hasText: name })).toHaveCount(0)
 
-    // Members says why nobody is added to a Sandbox, without asking for the people she may not list.
+    // Sandbox dataset Members dialog allows direct sharing or moving to a workspace.
     await card.getByTestId('job-menu').click()
     await card.getByRole('button', { name: 'Members…' }).click()
-    await expect(lenaPage.getByTestId('share-sandboxed')).toHaveText(
-      'It is in your Sandbox, which only you can see. To share it, move it into a workspace: everyone in that workspace can then open it.')
-    await expect(lenaPage.getByRole('alert')).toHaveCount(0)
-    await lenaPage.getByRole('button', { name: 'Cancel' }).click()
+    await expect(lenaPage.getByRole('dialog', { name: `Members of "${name}"` })).toContainText('Sandbox stays private')
+    await lenaPage.getByRole('button', { name: 'Done' }).click()
 
     await card.getByRole('checkbox').check()
     await lenaPage.getByRole('button', { name: 'Move to workspace…' }).click()
     await lenaPage.getByRole('button', { name: workspace.name, exact: true }).click()
     await expect.poll(async () => (await groupOf(jobId)).id).toBe(workspace.id)
-    // In the workspace, adding people is its Managers', so an Annotator is offered no Members.
-    await lenaPage.reload()
-    await card.getByTestId('job-menu').click()
-    await expect(card.getByRole('button', { name: 'Settings…' })).toBeVisible()
-    await expect(card.getByRole('button', { name: 'Members…' })).toHaveCount(0)
 
     await benPage.reload()
     await expect(benPage.getByTestId('job-card').filter({ hasText: name })).toHaveCount(1)
@@ -111,9 +104,9 @@ test.describe('Scenario: making a dataset in a workspace (#131)', () => {
     const stamp = Date.now()
     const lena = `lena-${stamp}`
     const workspace = await createGroup(uniqueName('Kanzlei'))
-    await shareGroup(workspace.id, [lena])
+    await shareGroup(workspace.id, [lena], { [lena]: 'manager' })
     const context = await browser.newContext()
-    await useSession(context, seedSession('annotator', lena))
+    await useSession(context, seedSession('member', lena))
     const page = await context.newPage()
 
     await page.goto('/')
@@ -178,10 +171,10 @@ test.describe('Scenario: what someone given one dataset sees of its workspace (#
   })
 })
 
-test.describe('Scenario: moving a dataset back into its Sandbox (#131)', () => {
-  test('the Move dialog names who loses it, and they do', async ({ page }) => {
+test.describe('Scenario: moving a dataset back into its Sandbox', () => {
+  test('moving back into Sandbox keeps explicit direct shares while leaving workspace members behind', async ({ page }) => {
     const ben = `ben-${Date.now()}`
-    seedSession('reviewer', ben)
+    seedSession('member', ben)
     const workspace = await createGroup(uniqueName('Briefe'))
     const name = uniqueName('Brief 1802')
     const jobId = await createJob(name, 1)
@@ -189,20 +182,17 @@ test.describe('Scenario: moving a dataset back into its Sandbox (#131)', () => {
     await backendFetch(`/api/jobs/${jobId}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group_id: workspace.id }) })
     await backendFetch(`/api/jobs/${jobId}/share`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ usernames: [ben] }) })
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ usernames: [ben], roles: { [ben]: 'viewer' } }) })
 
     await page.goto('/')
     const card = page.getByTestId('job-card').filter({ hasText: name })
     await card.getByTestId('job-menu').click()
     await card.getByRole('button', { name: 'Move to workspace…' }).click()
-    const warning = page.getByTestId('move-loses-people')
-    await expect(warning).toHaveCount(0)
     await page.getByLabel('Move to').selectOption({ label: SEEDER_SANDBOX })
-    await expect(warning).toHaveText(`${ben} was given this dataset. In e2e-seeder's Sandbox it is private, so they lose it.`)
     await page.getByRole('button', { name: 'Move', exact: true }).click()
 
     await expect.poll(async () => (await groupOf(jobId)).sandbox_of).toBe('e2e-seeder')
-    expect((await backendFetch(`/api/jobs/${jobId}?pages=false`)).shared_with).toEqual([])
+    expect((await backendFetch(`/api/jobs/${jobId}?pages=false`)).shared_with).toEqual([ben])
   })
 })
 

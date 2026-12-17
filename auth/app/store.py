@@ -12,13 +12,13 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT NOT NULL DEFAULT '',
     email TEXT NOT NULL DEFAULT '',
     display_name TEXT NOT NULL DEFAULT '',
-    role TEXT NOT NULL DEFAULT 'manager',
+    role TEXT NOT NULL DEFAULT 'member',
     active INTEGER NOT NULL DEFAULT 1,
     -- Training is granted per person and per target, because the two cost different
     -- things: the local GPU is one card everyone shares, the cluster is someone's
     -- allocation. Independent, so a person can have the cluster without tying up the
     -- local card. Admins always have both.
-    train_local INTEGER NOT NULL DEFAULT 1,
+    train_local INTEGER NOT NULL DEFAULT 0,
     train_cluster INTEGER NOT NULL DEFAULT 0,
     -- SLURM account this person's jobs are charged to, empty to fall back to the
     -- cluster-wide default. Constrained to account-name characters: it ends up in an
@@ -121,16 +121,17 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(user_id);
 """
 
-# One role per account, as in Label Studio: each may do everything the one after it may.
-ROLES = ('admin', 'manager', 'reviewer', 'annotator', 'viewer')
+# Two global account roles: admins manage the instance; members work in their own
+# Sandbox, create workspaces, and hold per-workspace / per-dataset roles.
+ROLES = ('admin', 'member')
 # The roles that write: their training grants are kept in the grant columns below.
-WRITER_ROLES = ('manager', 'reviewer', 'annotator')
+WRITER_ROLES = ('member',)
 
-# What spends a shared resource, or the model registry everyone uses, and so is switched
-# per person on top of their role. What someone may do with a dataset's data - re-running
-# models, discarding checked work, deleting - is their role's. Ordered, because the admin
-# page lays them out in this order.
+# Instance-level capabilities switched per person on top of their account role. Dataset
+# and workspace permissions live on the resource itself (Manager / Editor / Viewer).
+# Ordered, because the admin page lays them out in this order.
 CAPABILITIES = (
+    'invite',            # invite new people by email when sharing a dataset or workspace
     'models.manage',     # register, rename, retire and default a model
     'train.local',
     'train.cluster',
@@ -142,15 +143,11 @@ CAPABILITIES = (
 # set - so a role gaining a capability later reaches everybody who never overrode it.
 ROLE_CAPS = {
     'admin': frozenset(CAPABILITIES),
-    'manager': frozenset({'train.local'}),
-    'reviewer': frozenset(),
-    'annotator': frozenset(),
-    'viewer': frozenset(),
+    'member': frozenset({'invite'}),
 }
 
-# What writes nothing, and so the only exceptions a viewer takes: the backend refuses a
-# viewer every write before it looks at a capability, and recognition is not a write.
-VIEWER_GRANTABLE = frozenset({'recognize'})
+# Retained for payload compatibility; no global viewer role exists anymore.
+VIEWER_GRANTABLE = frozenset()
 
 # The two grants that predate this and have their own columns. They are capabilities like
 # any other now, but for the writing roles these columns are where they are kept: the
@@ -188,12 +185,7 @@ def overrides_of(user) -> dict:
 
 def stored_overrides(user) -> dict:
     """The exceptions kept in the permissions column: only what differs from the role,
-    only names this build still offers, and none that a grant column holds instead. A
-    viewer has only grants of what writes nothing: every write of theirs is refused
-    before a capability is looked at."""
-    if user['role'] == 'viewer':
-        return {cap: True for cap, allowed in _stored_permissions(user).items()
-                if allowed and cap in VIEWER_GRANTABLE}
+    only names this build still offers, and none that a grant column holds instead."""
     role = role_caps(user['role'])
     columns = grant_columns(user['role'])
     return {cap: allowed for cap, allowed in _stored_permissions(user).items()
@@ -201,17 +193,13 @@ def stored_overrides(user) -> dict:
 
 
 def dormant_grants(user) -> dict:
-    """What is kept for this person that their role ignores: the grants stored on a
-    viewer account, and the training columns of an admin or viewer, read as a Manager's."""
+    """What is kept for this person that their role ignores: the training columns of an
+    admin, read as a Member's."""
     if user['role'] in WRITER_ROLES:
         return {}
-    manager = role_caps('manager')
-    dormant = {cap: bool(user[column]) for cap, column in GRANT_COLUMNS.items()
-               if bool(user[column]) is not (cap in manager)}
-    if user['role'] == 'viewer':
-        dormant.update({cap: True for cap, allowed in _stored_permissions(user).items()
-                        if allowed and cap not in GRANT_COLUMNS and cap not in VIEWER_GRANTABLE})
-    return dormant
+    member = role_caps('member')
+    return {cap: bool(user[column]) for cap, column in GRANT_COLUMNS.items()
+            if bool(user[column]) is not (cap in member)}
 
 
 def _stored_permissions(user) -> dict:
@@ -227,6 +215,7 @@ def _stored_permissions(user) -> dict:
 # One-off data moves, numbered in PRAGMA user_version so a connection runs each only once.
 TRAINING_OVERRIDES_MOVED = 1
 ROLES_RENAMED = 2
+GLOBAL_ROLES_SIMPLIFIED = 3
 
 
 def _move_training_overrides_to_columns(conn: sqlite3.Connection) -> None:
@@ -235,8 +224,7 @@ def _move_training_overrides_to_columns(conn: sqlite3.Connection) -> None:
     it won in the capability set, so it wins here too and moves into the column it
     belongs in. Where it matched the default the set ignored it and the column counted,
     so it is dropped and the column stays."""
-    # Written before the roles were renamed; a Manager's training default is a member's.
-    member = role_caps('manager')
+    member = frozenset({'train.local'})
     rows = conn.execute("SELECT id, permissions FROM users WHERE role = 'member' "
                         """AND permissions LIKE '%"train.%'""").fetchall()
     for row in rows:
@@ -310,6 +298,17 @@ def connect(db_path: Path) -> sqlite3.Connection:
         conn.execute("UPDATE users SET role = 'manager' WHERE role = 'member'")
         conn.execute("UPDATE invitations SET role = 'manager' WHERE role = 'member'")
         conn.execute(f'PRAGMA user_version = {ROLES_RENAMED}')
+    if conn.execute('PRAGMA user_version').fetchone()[0] < GLOBAL_ROLES_SIMPLIFIED:
+        viewers = [r['username'] or r['subject'] for r in conn.execute(
+            "SELECT username, subject FROM users WHERE role = 'viewer'").fetchall()]
+        if viewers:
+            print(f"AUTH: migrated legacy viewer accounts to member: {', '.join(viewers)}", flush=True)
+        # Legacy viewers never held active training grants; zero their dormant columns
+        # before switching them to member so they do not inherit local training.
+        conn.execute("UPDATE users SET train_local = 0, train_cluster = 0 WHERE role = 'viewer'")
+        conn.execute("UPDATE users SET role = 'member' WHERE role NOT IN ('admin', 'member')")
+        conn.execute("UPDATE invitations SET role = 'member' WHERE role NOT IN ('admin', 'member')")
+        conn.execute(f'PRAGMA user_version = {GLOBAL_ROLES_SIMPLIFIED}')
     conn.commit()
     return conn
 
@@ -356,7 +355,7 @@ def upsert_user(conn: sqlite3.Connection, subject: str, username: str, role: str
     username is logged because the backend attributes work by that name."""
     row = conn.execute('SELECT * FROM users WHERE subject = ?', (subject,)).fetchone()
     if row is None:
-        role = role or 'manager'
+        role = role or 'member'
         conn.execute('INSERT INTO users (subject, username, email, display_name, role, pending, train_local, '
                      'train_cluster) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                      (subject, username or '', email or '', display_name or '', role, int(pending),
@@ -493,8 +492,8 @@ def set_user_role(conn: sqlite3.Connection, user_id: int, role: str):
 
 def grant_column_defaults(role: str) -> tuple[int, int]:
     """train_local and train_cluster as the role has them: a writing role's own, and a
-    Manager's for an admin or viewer, whose columns mean nothing until a role writes."""
-    defaults = role_caps(role if role in WRITER_ROLES else 'manager')
+    Member's for an admin, whose columns mean nothing until a role writes."""
+    defaults = role_caps(role if role in WRITER_ROLES else 'member')
     return int('train.local' in defaults), int('train.cluster' in defaults)
 
 
@@ -699,6 +698,52 @@ def invite(conn: sqlite3.Connection, email: str, role: str, invited_by: str):
 def invited_emails(conn: sqlite3.Connection) -> list[str]:
     """Whoever has an invitation they have not used yet, by the name they will sign in as."""
     return [row[0] for row in conn.execute('SELECT email FROM invitations ORDER BY email')]
+
+
+def get_invitation(conn: sqlite3.Connection, email: str):
+    return conn.execute('SELECT * FROM invitations WHERE email = ?', (email.lower(),)).fetchone()
+
+
+def count_open_invitations(conn: sqlite3.Connection, created_by: str) -> int:
+    """Active unused invite links created by this account (for the per-member invite cap)."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM password_links "
+        "WHERE purpose = 'invite' AND created_by = ? AND used_at IS NULL AND expires_at > datetime('now')",
+        (created_by,)).fetchone()[0]
+
+
+def list_open_invitations(conn: sqlite3.Connection, created_by: str | None = None):
+    """Unused, unexpired invitation links, optionally scoped to one inviter."""
+    where = "WHERE p.purpose = 'invite' AND p.used_at IS NULL AND p.expires_at > datetime('now')"
+    args: tuple = ()
+    if created_by is not None:
+        where += ' AND p.created_by = ?'
+        args = (created_by,)
+    return conn.execute(
+        'SELECT p.email, p.username, COALESCE(i.role, ?) AS role, p.created_by AS invited_by, '
+        'p.created_at, p.expires_at '
+        'FROM password_links p LEFT JOIN invitations i ON lower(i.email) = lower(p.email) '
+        f'{where} ORDER BY p.created_at DESC',
+        ('member', *args)).fetchall()
+
+
+def revoke_invitation(conn: sqlite3.Connection, email: str, created_by: str | None = None) -> bool:
+    """Cancel an unused invite link and its pending invitation row. When created_by is set,
+    only revokes invitations created by that person."""
+    email = email.lower()
+    if created_by is not None:
+        links = conn.execute(
+            "DELETE FROM password_links WHERE lower(email) = ? AND purpose = 'invite' "
+            "AND used_at IS NULL AND created_by = ?", (email, created_by)).rowcount
+        inv = conn.execute('DELETE FROM invitations WHERE lower(email) = ? AND invited_by = ?',
+                           (email, created_by)).rowcount
+    else:
+        links = conn.execute(
+            "DELETE FROM password_links WHERE lower(email) = ? AND purpose = 'invite' "
+            "AND used_at IS NULL", (email,)).rowcount
+        inv = conn.execute('DELETE FROM invitations WHERE lower(email) = ?', (email,)).rowcount
+    conn.commit()
+    return bool(links or inv)
 
 
 def take_invitation(conn: sqlite3.Connection, email: str) -> str | None:

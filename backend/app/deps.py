@@ -48,24 +48,42 @@ def get_user(user: dict = Depends(current_user)) -> str:
 
 
 def require_role(*roles: str):
+    accepted = set(roles)
+    if 'manager' in accepted or 'reviewer' in accepted or 'annotator' in accepted:
+        accepted.add('member')
+
     def dep(user: dict = Depends(current_user)):
-        if user['role'] not in roles:
+        if user['role'] not in accepted:
             raise HTTPException(403, 'not permitted')
         return user
     return dep
 
 
-# Each role may do everything the one before it may.
-ROLES = ('viewer', 'annotator', 'reviewer', 'manager', 'admin')
-WRITERS = ROLES[1:]
-ROLE_NAMES = {'viewer': 'Viewer', 'annotator': 'Annotator', 'reviewer': 'Reviewer', 'manager': 'Manager',
-              'admin': 'Admin'}
-# An account the auth service has not moved to these roles yet keeps what it could do.
-LEGACY_ROLES = {'member': 'manager'}
+# Global account roles: Admin and Member. Resource roles (Viewer, Editor, Manager) live per
+# workspace and per dataset.
+ACCOUNT_ROLES = ('member', 'admin')
+WRITERS = ('member', 'admin')
+RESOURCE_ROLES = ('viewer', 'editor', 'manager')
+# Ordered resource + admin hierarchy: each may do everything the one before it may.
+ROLES = ('viewer', 'editor', 'manager', 'admin')
+ROLE_NAMES = {'viewer': 'Viewer', 'editor': 'Editor', 'manager': 'Manager', 'admin': 'Admin'}
+# Normalize legacy global X-Auth-Role headers to 'member' (keep 'viewer' read-only in auth_gate).
+LEGACY_ROLES = {'manager': 'member', 'reviewer': 'member', 'annotator': 'member'}
+LEGACY_RESOURCE_ROLES = {'annotator': 'editor', 'reviewer': 'editor'}
 
 
-def role_reaches(role: str, least: str) -> bool:
-    return role in ROLES and ROLES.index(role) >= ROLES.index(least)
+def normalize_resource_role(role: str | None) -> str:
+    if role in RESOURCE_ROLES:
+        return role
+    if role in LEGACY_RESOURCE_ROLES:
+        return LEGACY_RESOURCE_ROLES[role]
+    return 'editor'
+
+
+def role_reaches(role: str | None, least: str) -> bool:
+    norm_role = LEGACY_RESOURCE_ROLES.get(role, role)
+    norm_least = LEGACY_RESOURCE_ROLES.get(least, least)
+    return norm_role in ROLES and norm_least in ROLES and ROLES.index(norm_role) >= ROLES.index(norm_least)
 
 
 def has_capability(user: dict, capability: str) -> bool:
@@ -130,23 +148,42 @@ def can_reach_group(conn, group_id: int, user: dict) -> bool:
                         {'me': user['username'], 'id': group_id}).fetchone() is not None
 
 
+def role_on_group(conn, group_id: int, user: dict) -> str | None:
+    """The role someone holds on a workspace (or their own Sandbox), or None if unreachable."""
+    row = conn.execute('SELECT owner, sandbox_of FROM groups WHERE id = ?', (group_id,)).fetchone()
+    if row is None:
+        return None
+    if user['role'] == 'admin':
+        return 'admin'
+    me = user['username']
+    if row['sandbox_of'] is not None:
+        return 'manager' if row['sandbox_of'] == me else None
+    member = conn.execute('SELECT role FROM group_assignees WHERE group_id = ? AND username = ?',
+                          (group_id, me)).fetchone()
+    if user['role'] == 'viewer':
+        return 'viewer' if (member is not None or row['owner'] == me) else None
+    if row['owner'] == me:
+        return 'manager'
+    if member is None:
+        return None
+    return normalize_resource_role(member['role'])
+
+
 def belongs_to_workspace(conn, group_id: int, user: dict) -> bool:
-    """Whether someone may put a dataset there: a workspace they belong to - any, for an
-    admin - or their own Sandbox. Never anyone else's Sandbox."""
+    """Whether someone may create or move a dataset into this workspace: their own Sandbox,
+    or a workspace where they are Owner, Manager, or global Admin. Never anyone else's Sandbox,
+    and not a workspace where they are only Editor or Viewer."""
     row = conn.execute('SELECT sandbox_of FROM groups WHERE id = ?', (group_id,)).fetchone()
     if row is None:
         return False
     if row['sandbox_of'] is not None:
         return row['sandbox_of'] == user['username']
-    return user['role'] == 'admin' or conn.execute(
-        'SELECT 1 FROM group_assignees WHERE group_id = ? AND username = ?',
-        (group_id, user['username'])).fetchone() is not None
+    return role_reaches(role_on_group(conn, group_id, user), 'manager')
 
 
 def manages_workspace(conn, group_id: int, user: dict) -> bool:
-    """A workspace's Managers are the Managers who belong to it; admins manage every one."""
-    return user['role'] == 'admin' or (role_reaches(user['role'], 'manager')
-                                       and belongs_to_workspace(conn, group_id, user))
+    """A workspace's Managers are its Owner, co-Managers, and global Admins."""
+    return role_reaches(role_on_group(conn, group_id, user), 'manager')
 
 
 def require_job_access(conn, job_id: str, user: dict) -> None:
@@ -164,31 +201,40 @@ def accessible_job(conn, job_id: str, user: dict) -> dict:
     return job
 
 
-# The two roles that may be swapped for each other on a single dataset.
-SWAPPABLE = ('annotator', 'reviewer')
-
-
-def role_given(owner: str, user: dict, swapped: str | None = None) -> str:
-    """The role someone acts with on a dataset they can open: their account's, except that
-    whoever created a dataset manages it, whatever their account role, and an Annotator or
-    Reviewer can be given the other role on it (`swapped`)."""
-    if user['role'] in ('admin', 'viewer'):
-        return user['role']
-    if owner == user['username']:
-        return 'manager'
-    if swapped in SWAPPABLE and user['role'] in SWAPPABLE:
-        return swapped
-    return user['role']
+# Resource roles assignable on a workspace or dataset.
+SWAPPABLE = RESOURCE_ROLES
 
 
 def role_on_job(conn, job_id: str, user: dict) -> str | None:
-    """The role someone acts with on a dataset, or None when they cannot open it."""
+    """The effective role someone acts with on a dataset, or None when they cannot open it.
+
+    Precedence: Admin > Dataset Owner (manager) > per-dataset override (job_roles)
+    > direct dataset share (job_assignees.role) > Workspace role (group_assignees.role)."""
+    if user['role'] == 'admin':
+        return 'admin' if conn.execute('SELECT 1 FROM jobs WHERE id = ?', (job_id,)).fetchone() else None
     if not can_access_job(conn, job_id, user):
         return None
-    owner = conn.execute('SELECT owner FROM jobs WHERE id = ?', (job_id,)).fetchone()['owner']
-    swapped = conn.execute('SELECT role FROM job_roles WHERE job_id = ? AND username = ?',
-                           (job_id, user['username'])).fetchone()
-    return role_given(owner, user, swapped['role'] if swapped else None)
+    if user['role'] == 'viewer':
+        return 'viewer'
+    job = conn.execute('SELECT owner, group_id FROM jobs WHERE id = ?', (job_id,)).fetchone()
+    if job is None:
+        return None
+    me = user['username']
+    if job['owner'] == me:
+        return 'manager'
+    override = conn.execute('SELECT role FROM job_roles WHERE job_id = ? AND username = ?',
+                            (job_id, me)).fetchone()
+    if override is not None:
+        return normalize_resource_role(override['role'])
+    direct = conn.execute('SELECT role FROM job_assignees WHERE job_id = ? AND username = ?',
+                          (job_id, me)).fetchone()
+    if direct is not None:
+        return normalize_resource_role(direct['role'])
+    if job['group_id'] is not None:
+        group_role = role_on_group(conn, job['group_id'], user)
+        if group_role is not None:
+            return group_role
+    return 'editor'
 
 
 def require_job_role(conn, job_id: str, user: dict, least: str) -> None:
@@ -196,8 +242,11 @@ def require_job_role(conn, job_id: str, user: dict, least: str) -> None:
     role = role_on_job(conn, job_id, user)
     if role is None:
         raise HTTPException(404)
-    if not role_reaches(role, least):
-        raise HTTPException(403, f'not permitted: this takes a {ROLE_NAMES[least]}')
+    norm_least = LEGACY_RESOURCE_ROLES.get(least, least)
+    if not role_reaches(role, norm_least):
+        label = ROLE_NAMES[norm_least]
+        article = 'an' if label[0] in 'AEIOU' else 'a'
+        raise HTTPException(403, f'not permitted: this takes {article} {label}')
 
 
 def require_job_manager(conn, job_id: str, user: dict) -> None:
@@ -226,9 +275,8 @@ def require_role_on(conn, kind: str, target_id: int, user: dict, least: str) -> 
 
 
 def draws_checked(conn, page_id: int, user: dict) -> bool:
-    """Whether what this person draws on a page counts as checked: a Reviewer's does,
-    while an Annotator's waits for one to look."""
-    return role_reaches(role_on_job(conn, job_of(conn, 'page', page_id), user), 'reviewer')
+    """Whether what this person draws on a page counts as checked: an Editor's (or above) does."""
+    return role_reaches(role_on_job(conn, job_of(conn, 'page', page_id), user), 'editor')
 
 
 def _require_access_to(conn, kind: str, target_id: int, user: dict) -> None:

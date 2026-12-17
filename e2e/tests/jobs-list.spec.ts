@@ -25,26 +25,14 @@ import { seedMapJob } from '../helpers/map'
 import { seedSession } from '../helpers/session'
 
 test.describe('Scenario: managing datasets from the list', () => {
-  test('an admin shares a dataset from the card menu, moving it out of its Sandbox first', async ({ page }) => {
+  test('an admin shares a Sandbox dataset directly from the card menu', async ({ page }) => {
     const name = uniqueName('Shareable')
     const jobId = await seedCompletedJob(name, 1)
-    const group = await createGroup(uniqueName('Shared from the menu'))
     const username = `colleague-${Date.now()}`
-    seedSession('manager', username)
+    seedSession('member', username)
 
     await page.goto('/')
     const card = page.getByTestId('job-card').filter({ hasText: name })
-    await card.getByTestId('job-menu').click()
-    await card.getByRole('button', { name: 'Members…' }).click()
-    // A Sandbox is private, so Members says why it cannot add anyone and offers the way out (#131).
-    await expect(page.getByTestId('share-sandboxed')).toHaveText(
-      "It is in e2e-seeder's Sandbox, which only e2e-seeder can see. "
-      + 'To share it, move it into a workspace: everyone in that workspace can then open it.')
-    await page.getByRole('button', { name: 'Move to a workspace…' }).click()
-    await page.getByLabel('Move to').selectOption({ label: group.name })
-    await page.getByRole('button', { name: 'Move', exact: true }).click()
-    await expect.poll(async () => (await getJob(jobId)).group_id).toBe(group.id)
-
     await card.getByTestId('job-menu').click()
     await card.getByRole('button', { name: 'Members…' }).click()
     await page.getByRole('combobox', { name: 'Add someone' }).fill(username)

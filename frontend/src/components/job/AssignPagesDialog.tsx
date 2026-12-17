@@ -11,12 +11,12 @@ import { formatRanges, parseRanges } from './PagePicker'
 
 const NOBODY = ''
 
-/** The role someone works with on this dataset: its creator manages it, and an Annotator or
- *  Reviewer may have been made the other role on it alone. */
+/** The role someone works with on this dataset: owner/admin is Manager/Admin, else their
+ *  dataset override/direct role, else Editor. */
 function roleHere(job: JobWithoutPages, account: UserName): Role {
-  if (account.role === 'admin' || account.role === 'viewer') return account.role
+  if (account.role === 'admin') return 'admin'
   if (account.username === job.owner) return 'manager'
-  return job.roles?.[account.username] ?? account.role
+  return job.roles?.[account.username] ?? 'editor'
 }
 
 type Keying = Pick<JobWithoutPages, 'double_keying' | 'keying_from_empty'>
@@ -84,8 +84,8 @@ export function AssignPagesDialog({ job, pages: opened = '', onClose, onChanged,
   return (
     <Modal title={`Assign pages of "${job.name}"`} onClose={onClose}>
       <p className="mb-3 text-sm text-ink-muted">
-        An Annotator&apos;s page table lists only the pages handed to them and the ones nobody has, and
-        Next in the page viewer takes each person on to their own next page.
+        Hand pages to people to organise the workload: Next in the page viewer takes each person on
+        to their own next assigned page.
       </p>
       <fieldset data-testid="double-keying" className="mb-4 rounded-md border border-line px-3 py-2 text-sm">
         <label className="flex cursor-pointer items-center gap-2">
@@ -97,8 +97,8 @@ export function AssignPagesDialog({ job, pages: opened = '', onClose, onChanged,
           <>
             <p className="mt-1 text-xs text-ink-muted">
               Neither sees the other&apos;s text until both have handed the page in. Then the lines they
-              typed alike are checked, and a Reviewer settles the rest. Keyers type text only; the boxes and
-              lines stay as they are.
+              typed alike are checked, and a Manager or another Editor who did not key the page settles
+              the rest. Keyers type text only; the boxes and lines stay as they are.
             </p>
             <label className="mt-2 flex cursor-pointer items-center gap-2">
               <input type="checkbox" className="cursor-pointer accent-accent" checked={keying.keying_from_empty ?? false}

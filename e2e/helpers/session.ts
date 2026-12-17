@@ -2,17 +2,22 @@ import { execSync } from 'node:child_process'
 import type { BrowserContext, Page } from '@playwright/test'
 import { FRONTEND } from './frontend'
 
-export type SeededRole = 'viewer' | 'annotator' | 'reviewer' | 'manager' | 'admin'
+export type SeededRole = 'member' | 'admin' | 'viewer' | 'annotator' | 'reviewer' | 'manager'
+
+function accountRole(role: SeededRole): 'admin' | 'member' {
+  return role === 'admin' ? 'admin' : 'member'
+}
 
 // Creates a user with a live session directly in the auth container's database;
 // the dev bypass can only ever mint admin sessions for the dev user.
 export function seedSession(
   role: SeededRole, username: string, profile: { email?: string; displayName?: string } = {},
 ): string {
+  const globalRole = accountRole(role)
   const script = [
     'from app import auth, config, store',
     'conn = store.connect(config.DB_PATH)',
-    `user = store.upsert_user(conn, 'e2e-${username}', '${username}', '${role}', `
+    `user = store.upsert_user(conn, 'e2e-${username}', '${username}', '${globalRole}', `
       + `'${profile.email ?? ''}', '${profile.displayName ?? ''}')`,
     'token = auth.new_token()',
     "store.create_session(conn, user['id'], token, auth.session_expiry())",
@@ -25,11 +30,12 @@ export function seedSession(
 /** Somebody who was here once and has not been since - what the online dot must not
  *  claim, and what nothing else in the suite produces: a seeded session is a fresh login. */
 export function seedStaleUser(role: SeededRole, username: string, daysAgo = 7): void {
+  const globalRole = accountRole(role)
   const script = [
     'from datetime import datetime, timedelta, timezone',
     'from app import config, store',
     'conn = store.connect(config.DB_PATH)',
-    `user = store.upsert_user(conn, 'e2e-${username}', '${username}', '${role}')`,
+    `user = store.upsert_user(conn, 'e2e-${username}', '${username}', '${globalRole}')`,
     `stamp = (datetime.now(timezone.utc) - timedelta(days=${daysAgo})).strftime('%Y-%m-%d %H:%M:%S')`,
     "conn.execute('UPDATE users SET last_login_at = ?, last_seen_at = ? WHERE id = ?', (stamp, stamp, user['id']))",
     'conn.commit()',

@@ -4,10 +4,11 @@ import {
   createEntity, createEntityClass, deleteEntity, deleteEntityClass, entityExportUrl,
   getTranscript, getTranscriptPage, listJobEntities, listUsableLlmModels, patchEntity,
   pretagPageEntities, renditionUrl,
-  type EntityClass, type EntitySpan, type LlmModel, type TranscriptIndexPage,
+  type EffectiveRole, type EntityClass, type EntitySpan, type LlmModel, type TranscriptIndexPage,
   type TranscriptLine, type TranscriptPage as TranscriptPageData,
 } from '../api'
 import { useAuth } from '../auth'
+import { reaches } from '../lib/roles'
 import { DatasetViews } from '../components/job/DatasetViews'
 import { Modal, modalBtn } from '../components/Modal'
 import { useCrumb } from '../components/NavBar'
@@ -205,8 +206,10 @@ export function EntitiesPage() {
 }
 
 function EntitiesView({ jobId }: { jobId: string }) {
-  const { canEdit } = useAuth()
+  const { canEdit: authCanEdit } = useAuth()
   const [name, setName] = useState('')
+  const [myRole, setMyRole] = useState<EffectiveRole | undefined>(undefined)
+  const canEdit = authCanEdit && (myRole === undefined || reaches(myRole, 'editor'))
   const [pages, setPages] = useState<TranscriptIndexPage[] | null>(null)
   const [pageIdx, setPageIdx] = useState(0)
   const [pageData, setPageData] = useState<TranscriptPageData | null>(null)
@@ -237,6 +240,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
     getTranscript(jobId)
       .then((res) => {
         setName(res.job.name)
+        setMyRole(res.job.my_role)
         setPages(res.pages)
       })
       .catch((e: Error) => setError(e.message))

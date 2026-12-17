@@ -804,7 +804,12 @@ test.describe('Scenario: the model registry', () => {
 
     const username = `local-only-${Date.now()}`
     const context = await browser.newContext()
-    await useSession(context, seedSession('manager', username))
+    await useSession(context, seedSession('member', username))
+    // Grant local training only, leaving cluster off.
+    await page.goto('/admin')
+    const userRow = page.getByTestId('user-row').filter({ hasText: username })
+    await userRow.locator('[data-testid="permission-cell"][data-cap="train.local"]').click()
+    await expect(userRow.locator('[data-testid="permission-cell"][data-cap="train.local"]')).toBeChecked()
     const memberPage = await context.newPage()
     await expect(await openTrainDialog(memberPage)).toHaveCount(0)
     // Local training stays available to them, so an empty dialog cannot pass this.
@@ -908,7 +913,8 @@ test.describe('Scenario: the model registry', () => {
         return p.getByRole('radio', { name: 'Cluster (SLURM)' })
       }
 
-      await expect(await openTrainDialog(memberPage)).toHaveCount(0)
+      await memberPage.goto('/models')
+      await expect(taskSection(memberPage, 'ocr').getByTestId('train-model')).toHaveCount(0)
 
       await page.goto('/admin')
       // The accounts table, not the permissions grid below it - both carry a row per

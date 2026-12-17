@@ -29,7 +29,6 @@ export function MoveToGroupDialog({ job, groups, targets, user, onClose, onMoved
   const workspace = groups.find((g) => String(g.id) === target)
   const folders = workspace?.folders ?? []
   const sandbox = job.owner === user ? 'Your Sandbox' : `${job.owner}'s Sandbox`
-  const losesPeople = target === SANDBOX && current?.sandbox_of !== job.owner && job.shared_with.length > 0
 
   const move = async () => {
     setBusy(true)
@@ -47,7 +46,7 @@ export function MoveToGroupDialog({ job, groups, targets, user, onClose, onMoved
   return (
     <Modal title={`Move "${job.name}"`} onClose={onClose}>
       <p className="mb-3 text-sm text-ink-muted">
-        Everyone in a workspace can open the datasets in it. A Sandbox is private to the person who made its datasets.
+        Everyone in a workspace reaches its datasets at their workspace role. In a Sandbox, only the owner and people explicitly shared on the dataset can open it.
       </p>
       <select
         aria-label="Move to"
@@ -77,12 +76,6 @@ export function MoveToGroupDialog({ job, groups, targets, user, onClose, onMoved
             <option key={f.id} value={f.id}>{folderPath(folders, f.id)}</option>
           ))}
         </select>
-      )}
-      {losesPeople && (
-        <p role="alert" data-testid="move-loses-people" className="-mt-2 mb-4 text-sm text-warn">
-          {job.shared_with.join(', ')} {job.shared_with.length === 1 ? 'was' : 'were'} given this dataset.
-          In {job.owner === user ? 'your' : `${job.owner}'s`} Sandbox it is private, so they lose it.
-        </p>
       )}
       <div className="flex justify-end gap-2">
         <button onClick={onClose} className={modalBtn}>

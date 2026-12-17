@@ -57,9 +57,10 @@ def stack(tmp_path, monkeypatch):
             (1, 'ocr', 'OCR v1', '/models/ocr.pt', 0),
             (2, 'layout', 'Layout v1', '/models/layout.pt', 0);
         INSERT INTO groups (id, name, owner) VALUES (1, 'Workspace A', 'bob'), (2, 'Workspace B', 'bob');
-        INSERT INTO group_assignees (group_id, username) VALUES
-            (1, 'bob'), (1, 'max'), (1, 'rita'), (1, 'ann'), (1, 'vic'),
-            (2, 'bob'), (2, 'max'), (2, 'ann');
+        INSERT INTO group_assignees (group_id, username, role) VALUES
+            (1, 'bob', 'manager'), (1, 'max', 'manager'), (1, 'rita', 'editor'),
+            (1, 'ann', 'editor'), (1, 'vic', 'viewer'),
+            (2, 'bob', 'manager'), (2, 'max', 'manager'), (2, 'ann', 'editor');
         INSERT INTO folders (id, group_id, name, parent_id) VALUES (1, 1, 'Folder 1', NULL);
         INSERT INTO jobs (id, name, owner, status, task, group_id, run_layout, run_lines, run_ocr) VALUES
             ('j-text', 'Volume I', 'bob', 'done', 'text', 1, 1, 1, 1),
@@ -108,7 +109,8 @@ class TestAnnotatorDatasetWork:
 
         assert api.patch('/api/jobs/j-text', json={'group_id': 2}, headers=ANNOTATOR).status_code == 403
         assert api.patch('/api/jobs/j-text', json={'folder_id': 1}, headers=ANNOTATOR).status_code == 403
-        assert api.patch('/api/jobs/j-text', json={'checked': True}, headers=ANNOTATOR).status_code == 403
+        assert api.patch('/api/jobs/j-text', json={'checked': True}, headers=VIEWER).status_code == 403
+        assert api.patch('/api/jobs/j-text', json={'checked': True}, headers=ANNOTATOR).status_code == 200
         assert api.patch('/api/bulk/group', json={'job_ids': ['j-text'], 'group_id': 2},
                          headers=ANNOTATOR).status_code in (400, 403)
         assert conn.execute("SELECT group_id FROM jobs WHERE id = 'j-text'").fetchone()[0] == 1
@@ -165,7 +167,8 @@ class TestAnnotatorDatasetWork:
                            headers=headers).status_code == 403
             assert api.put('/api/jobs/j-text/keying', json={'double_keying': True, 'from_empty': False},
                            headers=headers).status_code == 403
-            assert api.post('/api/groups', json={'name': 'New WS'}, headers=headers).status_code == 403
+            # Every member can create their own new workspace.
+            assert api.delete('/api/groups/1', headers=headers).status_code == 403
 
 
 class TestRerunAndCheckedLineProtection:
@@ -259,14 +262,16 @@ class TestRunAndPageRevertPermissions:
         assert api.post('/api/pages/1/revert', json={'from_revision': start, 'to_revision': end, 'direction': 'undo'},
                         headers=MANAGER).status_code == 200
 
-        # Checked-state change via page revert: if an annotator somehow holds a span that
-        # changes checked (e.g. role was lowered from reviewer to annotator), revert refuses.
+        # Checked-state change via page revert: if someone was demoted to viewer on the dataset,
+        # page revert is refused.
         span = api.patch('/api/lines/2', json={'checked': True}, headers=REVIEWER).json()['span']
-        # Pretend rita was demoted to annotator: she still owns the revision author, but changing checked requires reviewer.
-        demoted = person('rita', 'annotator')
+        conn.execute("INSERT OR REPLACE INTO job_roles (job_id, username, role) VALUES ('j-text', 'rita', 'viewer')")
+        conn.commit()
         assert api.post('/api/pages/1/revert',
                         json={'from_revision': span['from'], 'to_revision': span['to'], 'direction': 'undo'},
-                        headers=demoted).status_code == 403
+                        headers=REVIEWER).status_code == 403
+        conn.execute("DELETE FROM job_roles WHERE job_id = 'j-text' AND username = 'rita'")
+        conn.commit()
         assert api.post('/api/pages/1/revert',
                         json={'from_revision': span['from'], 'to_revision': span['to'], 'direction': 'undo'},
                         headers=REVIEWER).status_code == 200

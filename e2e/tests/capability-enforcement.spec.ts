@@ -8,101 +8,85 @@ import { asSession, seedSession, useSession, userRecord } from '../helpers/sessi
 import { datasetAction } from '../helpers/dataset'
 import { accountControls } from '../helpers/admin'
 
-async function signInAs(context: BrowserContext, role: 'manager' | 'reviewer' | 'admin', username: string) {
+async function signInAs(context: BrowserContext, role: 'member' | 'admin', username: string) {
   const session = seedSession(role, username)
   await useSession(context, session)
   return session
 }
 
 test.describe('Scenario: a capability the admin page offers is one the backend enforces', () => {
-  test('taking "Train locally" away in the matrix stops that person training locally',
+  test('granting and revoking "Train locally" in the matrix toggles local training for that person',
     async ({ page }) => {
       const username = `trainer-${Date.now()}`
-      const memberSession = seedSession('manager', username)
+      const memberSession = seedSession('member', username)
       const targets = async () => (await (await asSession(memberSession, '/api/trainings')).json()).targets
-      await expect.poll(targets).toEqual({ local: true, slurm: false })
+      await expect.poll(targets).toEqual({ local: false, slurm: false })
 
       await page.goto('/admin')
       const matrixRow = page.getByTestId('user-row').filter({ has: page.getByText(username) })
       const cell = matrixRow.locator('[data-testid="permission-cell"][data-cap="train.local"]')
+      await expect(cell).not.toBeChecked()
+      await cell.click()
       await expect(cell).toBeChecked()
+      await expect.poll(async () => (await userRecord(page, username)).capabilities).toEqual(['invite', 'train.local'])
+      await expect.poll(targets).toEqual({ local: true, slurm: false })
+
+      // Taking it away removes the target again.
       await cell.click()
       await expect(cell).not.toBeChecked()
-      await expect.poll(async () => (await userRecord(page, username)).capabilities).toEqual([])
-
-      // The backend is the oracle: what the auth service now says must be what it enforces.
+      await expect.poll(async () => (await userRecord(page, username)).capabilities).toEqual(['invite'])
       await expect.poll(targets).toEqual({ local: false, slurm: false })
 
-      // The Training column on the same person's row says the same as the matrix.
       await page.reload()
       const userRow = page.getByTestId('user-row').filter({ hasText: username })
       await expect(userRow.locator('[data-testid="permission-cell"][data-cap="train.local"]')).not.toBeChecked()
     })
 
-  // A viewer may not write at all, so the grid takes no write for one: those dots are greyed
-  // with a note to give the account a role that writes first, and the auth service refuses
-  // such a grant in as many words.
-  test('a viewer\'s row in the matrix takes no grant until the account is promoted, and the history says what was granted',
+  test('changing role and granting a capability are both recorded in the account history',
     async ({ page }) => {
-      const username = `reader-${Date.now()}`
-      seedSession('viewer', username)
-      await expect.poll(async () => (await userRecord(page, username)).capabilities).toEqual([])
+      const username = `member-${Date.now()}`
+      seedSession('admin', username)
 
       await page.goto('/admin')
       const matrixRow = page.getByTestId('user-row').filter({ has: page.getByText(username) })
+      await (await accountControls(page, username)).getByTestId('role-select').selectOption('member')
+      await expect.poll(async () => (await userRecord(page, username)).role).toBe('member')
+
       const cell = matrixRow.locator('[data-testid="permission-cell"][data-cap="models.manage"]')
-      await expect(matrixRow).toHaveAttribute('data-viewer', 'true')
-      await expect(matrixRow.getByTestId('promote-first'))
-        .toHaveText('give the account a role that writes to grant anything that writes')
-      await expect(cell).toBeDisabled()
-      await expect(cell).toHaveAttribute('title',
-        `${username} is a Viewer and may not write at all - give the account a role that writes first`)
+      await expect(cell).toBeEnabled()
       await expect(cell).not.toBeChecked()
 
-      // The page is not the only gate: the same grant asked of the API is refused, in words.
-      const record = await userRecord(page, username)
-      expect(record.role).toBe('viewer')
-      const refused = await page.request.patch(`/api/users/${record.id}`,
-        { data: { permissions: { 'models.manage': true } } })
-      expect(refused.status()).toBe(409)
-      expect((await refused.json()).detail).toBe(
-        `${username} is a viewer, and a viewer may not write at all - give the account a role that writes before granting it anything that writes`)
-      expect((await userRecord(page, username)).capabilities).toEqual([])
-
-      // Promoted, the same row takes the grant, and the history reads it as a sentence.
-      await (await accountControls(page, username)).getByTestId('role-select').selectOption('manager')
-      await expect.poll(async () => (await userRecord(page, username)).role).toBe('manager')
-      await expect(matrixRow).not.toHaveAttribute('data-viewer')
-      await expect(matrixRow.getByTestId('promote-first')).toHaveCount(0)
-      await expect(cell).toBeEnabled()
       await cell.click()
       await expect(cell).toBeChecked()
       await expect.poll(async () => (await userRecord(page, username)).permissions)
         .toEqual({ 'models.manage': true })
+
       const audit = page.getByTestId('user-detail').getByTestId('user-audit').getByRole('listitem')
       await expect(audit).toHaveCount(2)
       await expect(audit.nth(0)).toHaveText(new RegExp(`^granted "Models" to ${username}by dev`))
-      await expect(audit.nth(1)).toHaveText(/^role: viewer → manager/)
+      await expect(audit.nth(1)).toHaveText(/^role: admin → member/)
     })
 
-  test('a viewer\'s row takes the API permission, which writes nothing, and still no other', async ({ page }) => {
-    const username = `api-reader-${Date.now()}`
-    seedSession('viewer', username)
-    await expect.poll(async () => (await userRecord(page, username)).capabilities).toEqual([])
+  test('revoking "Invite people" on a member stops them from issuing invitations', async ({ page }) => {
+    const username = `inviter-${Date.now()}`
+    const memberSession = seedSession('member', username)
+    await expect.poll(async () => (await userRecord(page, username)).capabilities).toEqual(['invite'])
 
     await page.goto('/admin')
     const matrixRow = page.getByTestId('user-row').filter({ has: page.getByText(username) })
-    const recognize = matrixRow.locator('[data-testid="permission-cell"][data-cap="recognize"]')
-    const remove = matrixRow.locator('[data-testid="permission-cell"][data-cap="models.manage"]')
-    await expect(remove).toBeDisabled()
-    await expect(recognize).toBeEnabled()
-    await recognize.click()
-    await expect(recognize).toBeChecked()
-    await expect.poll(async () => (await userRecord(page, username)).capabilities).toEqual(['recognize'])
+    const inviteCell = matrixRow.locator('[data-testid="permission-cell"][data-cap="invite"]')
+    await expect(inviteCell).toBeChecked()
+    await inviteCell.click()
+    await expect(inviteCell).not.toBeChecked()
+    await expect.poll(async () => (await userRecord(page, username)).capabilities).toEqual([])
     const record = await userRecord(page, username)
-    expect(record.role).toBe('viewer')
-    expect(record.permissions).toEqual({ recognize: true })
-    await expect(remove).toBeDisabled()
+    expect(record.role).toBe('member')
+    expect(record.permissions).toEqual({ invite: false })
+
+    const refused = await asSession(memberSession, '/api/users/invitations', {
+      method: 'POST', body: JSON.stringify({ email: `blocked-${Date.now()}@example.test` }),
+    })
+    expect(refused.status).toBe(403)
   })
 })
 
@@ -110,8 +94,8 @@ test.describe('Scenario: a Manager re-runs a dataset', () => {
   test('the careful re-read of their own dataset re-reads the unchecked lines',
     async ({ page }) => {
       const username = `rerunner-${Date.now()}`
-      await signInAs(page.context(), 'manager', username)
-      const jobId = await createJob(uniqueName('Member re-run'), 1, undefined, identity(username, 'manager'))
+      await signInAs(page.context(), 'member', username)
+      const jobId = await createJob(uniqueName('Member re-run'), 1, undefined, identity(username, 'member'))
       await waitForJobStatus(jobId, 'done')
       // Decoding greedily from here on, so the lines this re-run reads are tellable apart
       // from the ones the original beam run wrote.
@@ -134,17 +118,17 @@ test.describe('Scenario: a Manager re-runs a dataset', () => {
       expect((await getReocrPreview(jobId)).checked).toBe(1)
     })
 
-  test('a Reviewer given a dataset may not re-run it', async ({ page }) => {
+  test('an Editor given a dataset may run models, but discarding checked lines stays Manager-only', async ({ page }) => {
     const username = `given-${Date.now()}`
     const name = uniqueName('Given re-run')
     const jobId = await seedCompletedJob(name, 1)
-    await shareJob(jobId, [username])
+    await shareJob(jobId, [username], { [username]: 'editor' })
 
     // Its admin creator is offered the Run menu, so the locator below is sound.
     await page.goto(`/jobs/${jobId}`)
     await expect(page.getByTestId('dataset-run')).toBeVisible()
 
-    const session = await signInAs(page.context(), 'reviewer', username)
+    const session = await signInAs(page.context(), 'member', username)
     await page.goto(`/jobs/${jobId}`)
     // The dataset is open to them and running models is offered, but discarding checked lines stays Manager-only.
     await expect(page.getByRole('heading', { name })).toBeVisible()

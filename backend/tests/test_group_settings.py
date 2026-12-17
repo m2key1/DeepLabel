@@ -127,18 +127,17 @@ class TestWhenOneDatasetCannotTakeIt:
         assert jobs(conn, 'run_ocr') == {'j1': 1, 'j2': 0, 'j3': 1, 'j4': 1}
 
     def test_a_refused_dataset_keeps_the_settings_it_had_before_the_refusal(self, client, conn):
-        """ocr_decode comes before checked in the patch; a dataset refusing the second
-        must not be left having taken the first. Alice annotates Bob's dataset and manages
-        her own."""
+        """A dataset where Alice is Viewer refuses settings changes and leaves every field
+        untouched, while her own dataset in the same workspace still updates."""
         conn.execute("UPDATE jobs SET owner = 'bob' WHERE id = 'j1'")
-        conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j1', 'alice')")
+        conn.execute("INSERT INTO job_assignees (job_id, username, role) VALUES ('j1', 'alice', 'viewer')")
         conn.commit()
 
         response = patch(client, {'ocr_decode': 'greedy', 'checked': True},
-                         headers={**ALICE, 'X-Auth-Role': 'annotator'})
+                         headers={**ALICE, 'X-Auth-Role': 'member'})
 
         assert response.json()['skipped'] == [
-            {'id': 'j1', 'name': 'Volume I', 'reason': 'not permitted: this takes a Reviewer'}]
+            {'id': 'j1', 'name': 'Volume I', 'reason': 'not permitted: this takes an Editor'}]
         assert jobs(conn, 'checked')['j1'] == 0
         assert jobs(conn, 'ocr_decode')['j1'] != 'greedy'
         assert jobs(conn, 'checked')['j2'] == 1

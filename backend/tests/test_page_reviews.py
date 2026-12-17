@@ -203,11 +203,13 @@ class TestSigningOff:
         assert response.json()['detail'] == '1 line on this page is not checked yet'
         assert state_of(conn, 11) == 'handed_in'
 
-    def test_an_annotator_does_not_sign_off(self, client):
+    def test_a_viewer_does_not_sign_off(self, client):
         api, conn = client
         hand_in(api, LENA, 12)
+        conn.execute("INSERT OR REPLACE INTO job_roles (job_id, username, role) VALUES ('j1', 'vera', 'viewer')")
+        conn.commit()
 
-        response = sign_off(api, LENA, 12)
+        response = sign_off(api, {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'vera', 'X-Auth-Role': 'member', 'X-Auth-Caps': ''}, 12)
 
         assert response.status_code == 403
         assert state_of(conn, 12) == 'handed_in'
@@ -287,11 +289,13 @@ class TestSendingBack:
 
         assert state_of(conn, 12) is None
 
-    def test_an_annotator_does_not_send_back(self, client):
+    def test_a_viewer_does_not_send_back(self, client):
         api, conn = client
         hand_in(api, LENA, 12)
+        conn.execute("INSERT OR REPLACE INTO job_roles (job_id, username, role) VALUES ('j1', 'vera', 'viewer')")
+        conn.commit()
 
-        assert send_back(api, BEN, 12, 'Bitte nochmals lesen').status_code == 403
+        assert send_back(api, {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'vera', 'X-Auth-Role': 'member', 'X-Auth-Caps': ''}, 12, 'Bitte nochmals lesen').status_code == 403
 
         assert state_of(conn, 12) == 'handed_in'
 

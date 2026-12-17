@@ -16,7 +16,7 @@ def client(tmp_path, monkeypatch):
     from app.main import app
     conn = store.connect(config.DB_PATH)
     store.upsert_user(conn, ADMIN_SUBJECT, 'root', 'admin')
-    store.upsert_user(conn, MEMBER_SUBJECT, 'alice', 'manager')
+    store.upsert_user(conn, MEMBER_SUBJECT, 'alice', 'member')
     conn.close()
     yield TestClient(app)
 
@@ -43,9 +43,9 @@ def _headers(client, username: str) -> dict:
     return response.headers
 
 
-def test_a_member_may_train_locally_but_not_on_the_cluster_by_default(client):
+def test_a_new_member_starts_without_training_grants_by_default(client):
     headers = _headers(client, 'alice')
-    assert headers['X-Auth-Train-Local'] == '1'
+    assert 'X-Auth-Train-Local' not in headers
     assert 'X-Auth-Train-Cluster' not in headers
 
 
@@ -64,9 +64,10 @@ def test_the_two_targets_are_granted_independently(client):
     assert 'X-Auth-Train-Local' not in headers
     assert headers['X-Auth-Train-Cluster'] == '1'
 
-    client.patch(f'/api/users/{alice}', json={'train_cluster': False}, cookies=_session('root'))
+    client.patch(f'/api/users/{alice}', json={'train_local': True, 'train_cluster': False},
+                 cookies=_session('root'))
     headers = _headers(client, 'alice')
-    assert 'X-Auth-Train-Local' not in headers
+    assert headers['X-Auth-Train-Local'] == '1'
     assert 'X-Auth-Train-Cluster' not in headers
 
 
@@ -80,7 +81,7 @@ def test_a_member_cannot_grant_themselves_either_target(client):
 def test_the_grants_are_listed_for_admins(client):
     users = client.get('/api/users', cookies=_session('root')).json()['users']
     assert {u['username']: (u['train_local'], u['train_cluster']) for u in users} == {
-        'root': (1, 0), 'alice': (1, 0)}
+        'root': (0, 0), 'alice': (0, 0)}
 
 
 def test_the_slurm_account_is_set_per_user_and_reaches_the_backend(client):

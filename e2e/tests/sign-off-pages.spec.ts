@@ -57,7 +57,8 @@ test.describe('Scenario: an assignee hands a page in and a Reviewer signs it off
     await expect.poll(() => reviewOf(jobId, ids[0])).toEqual({ state: 'handed_in', by: lena, note: null })
     await expect(lenaReview.getByTestId('page-review-label')).toHaveText('Handed in')
     await expect(lenaReview.getByRole('button', { name: 'Take back' })).toBeVisible()
-    await expect(lenaReview.getByRole('button', { name: 'Sign off' })).toHaveCount(0)
+    // Editors can sign off normal single-keyed pages once every line is checked.
+    await expect(lenaReview.getByRole('button', { name: 'Sign off' })).toBeVisible()
 
     // Rita's sign-off waits for the six lines nobody checked yet, so she sends the page back.
     const ritaContext = await browser.newContext()

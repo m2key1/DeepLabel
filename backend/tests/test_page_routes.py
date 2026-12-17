@@ -80,15 +80,16 @@ class TestLoadingOne:
         assert 'job_revision' in client.get('/api/jobs/j1/pages/1', headers=ALICE).json()
 
     def test_it_carries_the_callers_role_on_the_dataset(self, client, conn):
-        conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j1', 'carol'), ('j1', 'dave')")
+        conn.execute(
+            "INSERT INTO job_assignees (job_id, username, role) VALUES ('j1', 'carol', 'viewer'), ('j1', 'dave', 'editor')")
         conn.commit()
-        carol = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'carol', 'X-Auth-Role': 'annotator'}
-        dave = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'dave', 'X-Auth-Role': 'reviewer'}
+        carol = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'carol', 'X-Auth-Role': 'member'}
+        dave = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'dave', 'X-Auth-Role': 'member'}
 
         assert client.get('/api/jobs/j1/pages/1', headers=ALICE).json()['my_role'] == 'manager'
         assert client.get('/api/jobs/j1/pages/1', headers=ADMIN).json()['my_role'] == 'admin'
-        assert client.get('/api/jobs/j1/pages/1', headers=carol).json()['my_role'] == 'annotator'
-        assert client.get('/api/jobs/j1/pages/1', headers=dave).json()['my_role'] == 'reviewer'
+        assert client.get('/api/jobs/j1/pages/1', headers=carol).json()['my_role'] == 'viewer'
+        assert client.get('/api/jobs/j1/pages/1', headers=dave).json()['my_role'] == 'editor'
 
     def test_loading_a_dataset_scopes_line_checks_to_that_dataset(self, client, conn):
         conn.executescript(f"""

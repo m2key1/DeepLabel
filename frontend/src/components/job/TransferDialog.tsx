@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getUserNames, transferGroup, transferJob } from '../../api'
 import type { UserName } from '../../api'
-import { reaches } from '../../lib/roles'
 import { Modal, modalBtn, modalPrimaryBtn } from '../Modal'
 import { Select } from '../ui/Field'
 
@@ -26,7 +25,7 @@ export function TransferDialog({ target, onClose, onDone }: {
   useEffect(() => {
     getUserNames()
       .then(({ users }) => setPeople(users
-        .filter((u) => u.role !== 'viewer' && u.username !== target.owner)
+        .filter((u) => u.username !== target.owner)
         .sort((a, b) => (a.display_name || a.username).localeCompare(b.display_name || b.username))))
       .catch((e: Error) => setError(e.message))
   }, [target.owner])
@@ -73,11 +72,6 @@ export function TransferDialog({ target, onClose, onDone }: {
                  onChange={(e) => setWithDatasets(e.target.checked)} />
           Also transfer the {target.owned} dataset{target.owned === 1 ? '' : 's'} {target.owner} made in it
         </label>
-      )}
-      {chosen && workspace && !reaches(chosen.role, 'manager') && (
-        <p data-testid="transfer-note" className="mb-3 text-sm text-warn">
-          Managing a workspace takes a Manager: they will own it, but an admin has to make them a Manager first.
-        </p>
       )}
       {chosen && (
         <p data-testid="transfer-summary" className="mb-3 text-sm text-ink">

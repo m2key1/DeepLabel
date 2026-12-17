@@ -276,7 +276,7 @@ export function JobDetailPage() {
 }
 
 function JobDetailView({ jobId }: { jobId: string }) {
-  const { user, isAdmin, canEdit } = useAuth()
+  const { user, isAdmin } = useAuth()
   const navigate = useNavigate()
   const [job, setJob] = useState<JobWithoutPages | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -454,11 +454,11 @@ function JobDetailView({ jobId }: { jobId: string }) {
   const active = job !== null && isBusy(job.status)
   // Sent in parts by the client: it waits until the last part is in, then is started.
   const uploading = job?.status === 'uploading'
-  // Dataset work (running models, LLMs, settings, export, test pages, classes) belongs to
-  // Annotators and up; Managers keep members, deletions, assignments and discarding checked lines.
-  const canWork = reaches(job?.my_role, 'annotator')
+  // Dataset work (editing, checking, sign-off, running models, LLMs, settings, export, test pages)
+  // belongs to Editors and up; Managers keep members, deletions, assignments and discarding checked lines.
+  const canWork = reaches(job?.my_role, 'editor')
   const canManage = reaches(job?.my_role, 'manager')
-  const canCheck = reaches(job?.my_role, 'reviewer')
+  const canCheck = reaches(job?.my_role, 'editor')
   // Both tile tasks share the job page, tile grid, review flags and mask export; only
   // the geometry inside a tile differs, which lives in the editor.
   const isMap = !!job && isTileTask(job.task)
@@ -642,8 +642,8 @@ function JobDetailView({ jobId }: { jobId: string }) {
     [chipCounts])
   const filters = useMemo(
     () => pageFilters(isMap, noLayout, documents.length > 0, pageTypes, assignees)
-      .filter((f) => canEdit || !f.editorsOnly),
-    [isMap, noLayout, canEdit, documents.length, pageTypes, assignees])
+      .filter((f) => canWork || !f.editorsOnly),
+    [isMap, noLayout, canWork, documents.length, pageTypes, assignees])
   // A run's pages come from its history rather than from a chip of their own.
   const runFilter: PageFilterDef | null = /^run:\d+$/.test(searchParams.get('filter') ?? '')
     ? { key: searchParams.get('filter') as PageFilter, label: 'Last changed by a run' } : null
@@ -727,7 +727,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
   const pages = rows
 
   const actionClass = buttonClass({ variant: 'outline', size: 'xs' })
-  const canAppend = reaches(job?.my_role, 'annotator') && !active
+  const canAppend = reaches(job?.my_role, 'editor') && !active
 
   // Map jobs have no transcriptions, so a .txt only rides along for text datasets.
   const acceptRe = isMap ? /\.(jpe?g|png|tiff?|bmp|webp)$/i : /\.(jpe?g|png|tiff?|bmp|webp|pdf|txt)$/i
@@ -1006,7 +1006,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
                   className={`truncate hover:underline ${page.deleted ? 'line-through' : ''}`}>
               {page.filename}
             </Link>
-            <NoteTag note={page.note} title={page.filename} canEdit={canEdit} compact onSave={async (text) => {
+            <NoteTag note={page.note} title={page.filename} canEdit={canWork} compact onSave={async (text) => {
               const note = await setPageNote(page.id, text)
               refetch()
               return note
@@ -1156,8 +1156,8 @@ function JobDetailView({ jobId }: { jobId: string }) {
                   transcriptions {job.counters.gt_matched ?? 0}/{job.counters.gt_total}
                 </span>
               </>)}
-              {(job.note || canEdit) && <MetaDot />}
-              <NoteTag note={job.note} title={job.name} canEdit={canEdit} addable inline onSave={async (text) => {
+              {(job.note || canWork) && <MetaDot />}
+              <NoteTag note={job.note} title={job.name} canEdit={canWork} addable inline onSave={async (text) => {
                 const note = await setJobNote(jobId, text)
                 setJob((p) => (p ? { ...p, note } : p))
                 return note
@@ -1421,7 +1421,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
           <PhaseStrip job={job} />
           <ReviewProgress done={job.pages_checked ?? 0} total={(isMap ? job.tiles_total : job.pages_live) ?? 0}
                           unit={isMap ? 'tiles reviewed' : 'pages with every line checked'} />
-          <RightsChip jobId={jobId} status={job.rights_status ?? null} canEdit={canEdit}
+          <RightsChip jobId={jobId} status={job.rights_status ?? null} canEdit={canWork}
                       isOwner={job.owner === user} fromIiif={!!job.iiif_source}
                       onChanged={(status) => setJob((p) => (p ? { ...p, rights_status: status } : p))} />
           {!isMap && (
@@ -1546,7 +1546,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
         <LayoutClassesDialog jobId={jobId} canEdit={canWork} onClose={() => setClassesOpen(false)} onChanged={refetch} />
       )}
       {rightsOf && (
-        <PageRightsDialog jobId={jobId} pageIds={rightsOf} selection canEdit={canEdit} onClose={() => setRightsOf(null)}
+        <PageRightsDialog jobId={jobId} pageIds={rightsOf} selection canEdit={canWork} onClose={() => setRightsOf(null)}
                           onSaved={() => setRightsOf(null)} />
       )}
       {assigning !== null && job && (
@@ -1640,7 +1640,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
               {allTest ? 'Unmark test pages' : 'Mark as test pages'}
             </button>
           )}
-          {canEdit && !isMap && selectedLive > 0 && (
+          {canWork && !isMap && selectedLive > 0 && (
             <button data-testid="bulk-rights" className={actionClass}
                     onClick={() => setRightsOf(selectedPages.filter((p) => !p.deleted).map((p) => p.id))}>
               Rights…

@@ -144,14 +144,14 @@ export function TileEditorPage() {
   const { id: jobId, pageId: pageIdParam } = useParams()
   const pageId = Number(pageIdParam)
   const navigate = useNavigate()
-  const { isAdmin, role } = useAuth()
-  const readOnly = role === 'viewer'
+  const { isAdmin, canEdit: globalCanEdit } = useAuth()
   const { hotkeys } = useSettings()
 
   const [job, setJob] = useState<JobDetail | null>(null)
   const [page, setPage] = useState<PageDetail | null>(null)
-  // Marking a tile reviewed is a Reviewer's; an Annotator's regions wait for one.
-  const canCheck = reaches(page?.my_role ?? job?.my_role, 'reviewer')
+  const myRole = page?.my_role ?? job?.my_role
+  const readOnly = !globalCanEdit || (myRole !== undefined && !reaches(myRole, 'editor'))
+  const canCheck = reaches(myRole, 'editor')
   const [classes, setClasses] = useState<MapClass[]>([])
   // What the server last sent; what is shown is this with every edit not yet in it on top,
   // so an edit shows the moment it is made (#72).

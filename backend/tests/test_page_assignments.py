@@ -211,26 +211,25 @@ class TestThePageTable:
             [(4, 'ben'), (1, 'lena'), (2, None), (3, None), (5, None)]
 
 
-class TestWhatAnAnnotatorSees:
-    def test_their_own_pages_and_the_unassigned_ones(self, client):
+class TestWhatAnEditorSees:
+    def test_editors_see_all_pages_and_can_filter_by_mine_and_unassigned(self, client):
         api, _ = client
         assign(api, ANNA, 'lena', numbers=[1, 2, 4])
         assign(api, ANNA, 'ben', numbers=[3])
-        # Counted for the manager first: what she was told must not be what Ben is told.
         assert counts(api, ANNA)['all'] == 5
 
-        assert (table(api, BEN), table(api, BEN, 'mine'), table(api, BEN, 'unassigned')) == ([3, 5], [3], [5])
-        assert {k: counts(api, BEN)[k] for k in ('all', 'mine', 'unassigned')} == {'all': 2, 'mine': 1, 'unassigned': 1}
-        assert 'assigned:lena' not in counts(api, BEN)
+        assert (table(api, BEN), table(api, BEN, 'mine'), table(api, BEN, 'unassigned')) == ([1, 2, 3, 4, 5], [3], [5])
+        assert {k: counts(api, BEN)[k] for k in ('all', 'mine', 'unassigned')} == {'all': 5, 'mine': 1, 'unassigned': 1}
         assert counts(api, ANNA)['all'] == 5
 
-    def test_the_dataset_lists_them_alone_with_their_assignees(self, client):
+    def test_the_dataset_lists_all_pages_with_their_assignees(self, client):
         api, _ = client
         assign(api, ANNA, 'lena', numbers=[1, 2, 4])
 
         pages = api.get('/api/jobs/j1', headers=BEN).json()['pages']
 
-        assert [(p['idx'] + 1, p['assignee']) for p in pages] == [(3, None), (5, None)]
+        assert [(p['idx'] + 1, p['assignee']) for p in pages] == \
+            [(1, 'lena'), (2, 'lena'), (3, None), (4, 'lena'), (5, None)]
         assert [(p['idx'] + 1, p['assignee']) for p in api.get('/api/jobs/j1', headers=LENA).json()['pages']] == \
             [(1, 'lena'), (2, 'lena'), (3, None), (4, 'lena'), (5, None)]
 
@@ -242,8 +241,8 @@ class TestWhatAnAnnotatorSees:
 
         assert (response.status_code, response.json()['id']) == (200, 11)
 
-    @pytest.mark.parametrize('who', [ANNA, RITA], ids=['manager', 'reviewer'])
-    def test_a_manager_and_a_reviewer_see_every_page(self, client, who):
+    @pytest.mark.parametrize('who', [ANNA, RITA], ids=['manager', 'editor'])
+    def test_managers_and_editors_see_every_page(self, client, who):
         api, _ = client
         assign(api, ANNA, 'lena', numbers=[1, 2, 4])
         assign(api, ANNA, 'ben', numbers=[3])
@@ -251,16 +250,7 @@ class TestWhatAnAnnotatorSees:
         assert table(api, who) == [1, 2, 3, 4, 5]
         assert len(api.get('/api/jobs/j1', headers=who).json()['pages']) == 5
 
-    def test_an_annotator_made_reviewer_on_the_dataset_sees_every_page(self, client):
-        api, conn = client
-        assign(api, ANNA, 'lena', numbers=[1, 2, 4])
-        conn.execute("INSERT INTO job_roles (job_id, username, role) VALUES ('j1', 'ben', 'reviewer')")
-        conn.commit()
-
-        assert table(api, BEN) == [1, 2, 3, 4, 5]
-
-
-    def test_the_lines_to_review_keep_to_their_pages_and_the_unassigned(self, client):
+    def test_the_lines_to_review_cover_all_pages(self, client):
         api, conn = client
         for page_id in (11, 13, 15):
             conn.execute("INSERT INTO elements (id, page_id, order_idx, class_name, bbox) "
@@ -277,7 +267,7 @@ class TestWhatAnAnnotatorSees:
             assert response.status_code == 200, response.text
             return [line['page_idx'] + 1 for line in response.json()['lines']]
 
-        assert (pages_to_review(BEN), pages_to_review(ANNA)) == ([3, 5], [1, 3, 5])
+        assert (pages_to_review(BEN), pages_to_review(ANNA)) == ([1, 3, 5], [1, 3, 5])
 
 
 class TestAssignmentsLapse:

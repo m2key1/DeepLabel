@@ -7,7 +7,7 @@ import { seedSession, useSession } from '../helpers/session'
 import { LANDSCAPE, openViewer } from '../helpers/viewer'
 
 test.describe('Scenario: role-based access', () => {
-  test('a viewer gets a read-only interface and the backend refuses writes', async ({ page }) => {
+  test('a dataset Viewer gets a read-only interface and the backend refuses writes', async ({ page }) => {
     const name = uniqueName('Readonly')
     const jobId = await seedCompletedJob(name, 1, LANDSCAPE)
     const username = `viewer-${Date.now()}`
@@ -19,27 +19,27 @@ test.describe('Scenario: role-based access', () => {
     await page.goto(`/jobs/${jobId}`)
     await expect(page.getByTestId('dataset-more')).toBeVisible()
     await expect(page.getByTestId('dataset-run')).toBeVisible()
-    await useSession(page.context(), seedSession('viewer', username))
-    await shareJob(jobId, [username])
+    await useSession(page.context(), seedSession('member', username))
+    await shareJob(jobId, [username], { [username]: 'viewer' })
 
     await page.goto('/')
     await page.getByTestId('user-menu').click()
     await expect(page.getByTestId('profile-name')).toHaveText(username)
-    await expect(page.getByTestId('profile-role')).toHaveText('Viewer')
+    await expect(page.getByTestId('profile-role')).toHaveText('Member')
     await page.goto('/')
-    await expect(page.getByRole('link', { name: 'New job' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'New job' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Admin' })).toHaveCount(0)
     // The dataset's name is the link to it; the card carries no second one.
     const card = page.getByTestId('job-card').filter({ hasText: name })
     await expect(card.getByRole('link', { name })).toBeVisible()
 
-    // A viewer can open it, but exporting is a Manager's, and there is no management menu.
+    // A dataset Viewer can open it, but exporting is an Editor's, and there is no management menu.
     await expect(card.getByRole('button', { name: 'Download' })).toHaveCount(0)
     await expect(card.getByTestId('job-menu')).toHaveCount(0)
 
     await page.goto(`/jobs/${jobId}`)
     await expect(page.locator('tbody tr')).toHaveCount(1)
-    // Nothing in the Run or More menus is a viewer's to use, so there are no menus.
+    // Nothing in the Run or More menus is a Viewer's to use, so there are no menus.
     await expect(page.getByTestId('dataset-more')).toHaveCount(0)
     await expect(page.getByTestId('dataset-run')).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Add pages' })).toHaveCount(0)
@@ -47,21 +47,21 @@ test.describe('Scenario: role-based access', () => {
     // The backend enforces the role itself, independent of the UI.
     const res = await fetch(`${BACKEND}/api/jobs/${jobId}/cancel`, {
       method: 'POST',
-      headers: { 'X-Frontend-Secret': 'e2e-secret', 'X-Auth-User': username, 'X-Auth-Role': 'viewer' },
+      headers: { 'X-Frontend-Secret': 'e2e-secret', 'X-Auth-User': username, 'X-Auth-Role': 'member' },
     })
     expect(res.status).toBe(403)
   })
 
-  test("an Annotator can annotate, export and open settings, but not move or delete someone else's dataset", async ({ page }) => {
-    const name = uniqueName('Annotator work')
+  test("an Editor can annotate, export and open settings, but not move or delete someone else's dataset", async ({ page }) => {
+    const name = uniqueName('Editor work')
     const jobId = await seedCompletedJob(name, 1, LANDSCAPE)
     const [pageId] = await jobPageIds(jobId)
-    const username = `annotator-${Date.now()}`
-    await useSession(page.context(), seedSession('annotator', username))
-    await shareJob(jobId, [username])
+    const username = `editor-${Date.now()}`
+    await useSession(page.context(), seedSession('member', username))
+    await shareJob(jobId, [username], { [username]: 'editor' })
 
     await page.goto('/')
-    // Annotators create their own datasets - the entry point is visible for them.
+    // Members create their own datasets - the entry point is visible for them.
     await expect(page.getByRole('link', { name: 'New job' })).toBeVisible()
     // On a shared dataset they can open Settings and Download, but not Move or Delete.
     const card = page.getByTestId('job-card').filter({ hasText: name })
@@ -74,7 +74,7 @@ test.describe('Scenario: role-based access', () => {
     // The backend enforces the role itself: deleting someone else's dataset is refused.
     const res = await fetch(`${BACKEND}/api/jobs/${jobId}`, {
       method: 'DELETE',
-      headers: { 'X-Frontend-Secret': 'e2e-secret', 'X-Auth-User': username, 'X-Auth-Role': 'annotator' },
+      headers: { 'X-Frontend-Secret': 'e2e-secret', 'X-Auth-User': username, 'X-Auth-Role': 'member' },
     })
     expect(res.status).toBe(403)
 
@@ -82,18 +82,18 @@ test.describe('Scenario: role-based access', () => {
     await expect(page.getByRole('button', { name: /^Edit/ })).toBeVisible()
   })
 
-  test('a Manager deletes and restores pages, a viewer can do neither', async ({ page }) => {
+  test('a Manager deletes and restores pages, a dataset Viewer can do neither', async ({ page }) => {
     const jobId = await seedCompletedJob(uniqueName('Member pages'), 2, LANDSCAPE)
     const [firstPageId] = await jobPageIds(jobId)
     await setPagesDeleted(jobId, [firstPageId])
     const stamp = Date.now()
     const viewer = `viewer-${stamp}`
     const member = `member-${stamp}`
-    await shareJob(jobId, [viewer, member])
+    await shareJob(jobId, [viewer, member], { [viewer]: 'viewer', [member]: 'manager' })
     const row = (filename: string) => page.getByRole('row').filter({ hasText: filename })
     const deleteButton = page.getByRole('button', { name: 'Delete', exact: true })
 
-    await useSession(page.context(), seedSession('viewer', viewer))
+    await useSession(page.context(), seedSession('member', viewer))
     await page.goto(`/jobs/${jobId}`)
     await expect(row('scan_2.png')).toHaveCount(1)
     await expect(row('scan_1.png')).toHaveCount(0)
@@ -107,7 +107,7 @@ test.describe('Scenario: role-based access', () => {
     await expect(row('scan_2.png')).toHaveCount(1)
     await expect(row('scan_1.png')).toHaveCount(0)
 
-    await useSession(page.context(), seedSession('manager', member))
+    await useSession(page.context(), seedSession('member', member))
     await page.goto(`/jobs/${jobId}`)
     await expect(page.getByTestId('page-filter-deleted')).toHaveText('Deleted · 1')
     await page.getByTestId('page-filter-deleted').click()
@@ -157,8 +157,8 @@ test.describe('Scenario: role-based access', () => {
     const outsideId = await seedCompletedJob(outsideName, 1, LANDSCAPE)
     await moveJobToGroup(insideId, group.id)
     const username = `reader-${Date.now()}`
-    await useSession(page.context(), seedSession('reviewer', username))
-    await shareGroup(group.id, [username])
+    await useSession(page.context(), seedSession('member', username))
+    await shareGroup(group.id, [username], { [username]: 'editor' })
 
     await page.goto('/')
     await expect(page.getByTestId('job-card').filter({ hasText: insideName })).toBeVisible()
@@ -171,12 +171,12 @@ test.describe('Scenario: role-based access', () => {
 
     // The backend agrees: in-group readable, out-of-group invisible.
     const headers = {
-      'X-Frontend-Secret': 'e2e-secret', 'X-Auth-User': username, 'X-Auth-Role': 'reviewer',
+      'X-Frontend-Secret': 'e2e-secret', 'X-Auth-User': username, 'X-Auth-Role': 'member',
     }
     expect((await fetch(`${BACKEND}/api/jobs/${laterId}`, { headers })).status).toBe(200)
     expect((await fetch(`${BACKEND}/api/jobs/${outsideId}`, { headers })).status).toBe(404)
 
-    // Sharing a group with a Reviewer hands out no Manager's powers.
+    // Sharing a workspace as Editor hands out no Manager's powers.
     const del = await fetch(`${BACKEND}/api/jobs/${insideId}`, { method: 'DELETE', headers })
     expect(del.status).toBe(403)
     expect((await getJob(insideId)).name).toBe(insideName)

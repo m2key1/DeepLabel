@@ -6,8 +6,8 @@ const group = (id: number, name: string, extra: Partial<Group> = {}): Group => (
   id, name, owner: 'anna', sandbox_of: null, can_manage: false, last_used: false, shared_with: [], ...extra,
 })
 const mine = group(1, 'Sandbox', { sandbox_of: 'anna' })
-const linz = group(2, 'Linz', { shared_with: ['anna', 'ben'] })
-const kanzlei = group(3, 'Kanzlei', { shared_with: ['ben'] })
+const linz = group(2, 'Linz', { shared_with: ['anna', 'ben'], can_manage: true })
+const kanzlei = group(3, 'Kanzlei', { shared_with: ['anna', 'ben'], can_manage: false })
 const lenas = group(4, "lena's Sandbox", { sandbox_of: 'lena' })
 
 describe('inListOrder', () => {
@@ -17,7 +17,7 @@ describe('inListOrder', () => {
 })
 
 describe('takesNewDatasets', () => {
-  it('is your own Sandbox and the workspaces you belong to', () => {
+  it('is your own Sandbox and the workspaces you manage', () => {
     expect([mine, linz, kanzlei, lenas].map((g) => takesNewDatasets(g, 'anna', false)))
       .toEqual([true, true, false, false])
   })

@@ -185,13 +185,13 @@ test.describe('Scenario: filing datasets by dragging them onto a group', () => {
     const name = uniqueName('Drag viewed')
     const jobId = await seedCompletedJob(name, 1)
     const username = `drag-viewer-${Date.now()}`
-    await shareJob(jobId, [username])
+    await shareJob(jobId, [username], { [username]: 'viewer' })
 
     await page.goto('/?sort=newest')
     await expect(rowOf(page, name)).toHaveAttribute('draggable', 'true')
 
     const context = await browser.newContext()
-    await useSession(context, seedSession('viewer', username))
+    await useSession(context, seedSession('member', username))
     const viewerPage = await context.newPage()
     await viewerPage.goto('/')
     await expect(rowOf(viewerPage, name)).toHaveCount(1)

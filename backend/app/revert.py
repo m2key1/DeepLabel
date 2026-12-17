@@ -67,9 +67,9 @@ def revert_span(conn, page_id: int, job_id: str, from_rev: int, to_rev: int,
     goals = [(kind, target_id, _page_goal(conn, target_id, from_rev, to_rev, direction) if kind == 'page'
               else _goal(conn, kind, target_id, from_rev, to_rev, direction))
              for kind, target_id in targets]
-    if not role_reaches(role, 'reviewer') and _goals_change_checked(conn, goals):
+    if not role_reaches(role, 'editor') and _goals_change_checked(conn, goals):
         conn.rollback()
-        raise Forbidden('only a Reviewer or above may change checked state')
+        raise Forbidden('only an Editor or above may change checked state')
     _refuse_missing_classes(conn, job_id, goals)
 
     touched = _apply(conn, goals, user)

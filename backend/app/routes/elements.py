@@ -62,10 +62,8 @@ def patch_element(element_id: int, body: ElementPatch, conn=Depends(get_db),
                   auth: dict = Depends(current_user),
                   user: str = Depends(get_user)):
     """Update one element's class, geometry, reading order or reviewed flag."""
-    require_element_access(conn, element_id, auth)
+    require_role_on(conn, 'element', element_id, auth, 'editor')
     keying.refuse(conn, 'element', element_id, auth)
-    if body.checked is not None:
-        require_role_on(conn, 'element', element_id, auth, 'reviewer')
     if conn.execute('SELECT id FROM elements WHERE id = ?', (element_id,)).fetchone() is None:
         raise HTTPException(404)
     store.write_lock(conn)
@@ -135,7 +133,7 @@ def create_element(page_id: int, body: ElementCreate, conn=Depends(get_db),
                    auth: dict = Depends(current_user),
                    user: str = Depends(get_user)):
     """Add a hand-drawn element to a page."""
-    require_page_access(conn, page_id, auth)
+    require_role_on(conn, 'page', page_id, auth, 'editor')
     keying.refuse(conn, 'page', page_id, auth)
     page = conn.execute('SELECT deleted FROM pages WHERE id = ?', (page_id,)).fetchone()
     if page is None:
@@ -172,7 +170,7 @@ def delete_element(element_id: int, revision: int | None = None, conn=Depends(ge
                    user: str = Depends(get_user), auth: dict = Depends(current_user)):
     """Soft-delete an element. Its lines stay, falling to the box around them or to
     Unassigned; only deleting a line throws its transcription away."""
-    require_element_access(conn, element_id, auth)
+    require_role_on(conn, 'element', element_id, auth, 'editor')
     keying.refuse(conn, 'element', element_id, auth)
     row = conn.execute('SELECT page_id FROM elements WHERE id = ?', (element_id,)).fetchone()
     if row is None:
@@ -209,7 +207,7 @@ def delete_set(page_id: int, body: SetDelete, conn=Depends(get_db), user: str = 
     """Soft-delete a gathered set of boxes and lines in one go: one request, one span, so
     one undo brings the whole set back. A row a person changed since it was loaded
     refuses the whole set. Boxes keep their lines, as a single delete does."""
-    require_page_access(conn, page_id, auth)
+    require_role_on(conn, 'page', page_id, auth, 'editor')
     keying.refuse(conn, 'page', page_id, auth)
     element_ids = [r.id for r in body.elements]
     line_ids = [r.id for r in body.lines]
@@ -261,7 +259,7 @@ def split_element(element_id: int, body: ElementSplit, conn=Depends(get_db),
                   auth: dict = Depends(current_user),
                   user: str = Depends(get_user)):
     """Split an element in two along a horizontal or vertical cut."""
-    require_element_access(conn, element_id, auth)
+    require_role_on(conn, 'element', element_id, auth, 'editor')
     keying.refuse(conn, 'element', element_id, auth)
     row = conn.execute('SELECT * FROM elements WHERE id = ? AND deleted = 0', (element_id,)).fetchone()
     if row is None:
@@ -343,7 +341,7 @@ def merge_elements(body: ElementMerge, conn=Depends(get_db), user: str = Depends
     """Merge several elements into one, keeping their lines in reading order."""
     ids = list(dict.fromkeys(body.ids))
     for eid in ids:
-        require_element_access(conn, eid, auth)
+        require_role_on(conn, 'element', eid, auth, 'editor')
         keying.refuse(conn, 'element', eid, auth)
     if len(ids) < 2:
         raise HTTPException(400, 'merge needs at least two elements')

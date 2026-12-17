@@ -33,7 +33,7 @@ def conn(tmp_path, monkeypatch):
         INSERT INTO jobs (id, name, owner, status, task) VALUES
             ('j1', 'Volume I', 'alice', 'done', 'text'),
             ('j2', 'Volume II', 'alice', 'done', 'text');
-        INSERT INTO job_assignees (job_id, username) VALUES ('j1', 'bob'), ('j1', 'max');
+        INSERT INTO job_assignees (job_id, username, role) VALUES ('j1', 'bob', 'editor'), ('j1', 'max', 'manager');
     """)
     connection.commit()
     yield connection

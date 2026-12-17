@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { addToWorkspaces, inviteUser, type Invitation, type Role } from '../../api'
-import { ROLES, ROLE_DESCRIPTION, ROLE_LABEL } from '../../lib/roles'
+import { addToWorkspaces, inviteUser, type AccountRole, type Invitation } from '../../api'
+import { ACCOUNT_ROLES, ROLE_DESCRIPTION, ROLE_LABEL } from '../../lib/roles'
 import { useAutoClear } from '../../messages'
 import { Button } from '../ui/Button'
 import { Input, Select } from '../ui/Field'
@@ -8,8 +8,8 @@ import { Section } from '../ui/Section'
 import { PasswordLinkBox } from './PasswordLinkBox'
 import { WorkspacePicker } from './WorkspacePicker'
 
-// Lowest first: a new person starts with the least and is given more.
-const LOWEST_FIRST = [...ROLES].reverse()
+// Lowest first: a new person starts as Member unless explicitly made Admin.
+const LOWEST_FIRST = [...ACCOUNT_ROLES].reverse()
 
 /** What adding someone to workspaces came to, said in a sentence: where they are now, and the
  *  workspaces deleted meanwhile. */
@@ -22,7 +22,7 @@ function joinedNote(added: string[], missing: number): string {
 export function InvitePerson() {
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
-  const [role, setRole] = useState<Role>('viewer')
+  const [role, setRole] = useState<AccountRole>('member')
   const [workspaces, setWorkspaces] = useState<number[]>([])
   const [busy, setBusy] = useState(false)
   const [invited, setInvited] = useState<(Invitation & { email: string; joined: string; notJoined: string }) | null>(null)
@@ -50,7 +50,7 @@ export function InvitePerson() {
       setInvited({ ...invitation, email: email.trim().toLowerCase(), joined, notJoined })
       setEmail('')
       setName('')
-      setRole('viewer')
+      setRole('member')
       setWorkspaces([])
     } catch (e) {
       setError((e as Error).message)
@@ -90,7 +90,7 @@ export function InvitePerson() {
         />
         <label className="flex items-center gap-2 text-sm">
           <span className="text-ink-muted">Role</span>
-          <Select size="md" data-testid="invite-role" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+          <Select size="md" data-testid="invite-role" value={role} onChange={(e) => setRole(e.target.value as AccountRole)}>
             {LOWEST_FIRST.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
           </Select>
           <span data-testid="invite-role-description" className="text-xs text-ink-muted">{ROLE_DESCRIPTION[role]}</span>
@@ -101,9 +101,9 @@ export function InvitePerson() {
         </Button>
       </div>
 
-      {invited && (
+      {invited && invited.link && (
         <div data-testid="invite-link" className="mb-3">
-          <PasswordLinkBox link={invited} onDismiss={() => setInvited(null)} note={invited.known
+          <PasswordLinkBox link={{ link: invited.link, valid_days: invited.valid_days }} onDismiss={() => setInvited(null)} note={invited.known
             ? `A new password for ${invited.email}, who already has an account.`
             : `${invited.created ? 'Account created' : 'Invitation'} for ${invited.email}.`} />
           {invited.joined && <p data-testid="invite-joined" className="mt-1 text-sm text-ink-muted">{invited.joined}</p>}

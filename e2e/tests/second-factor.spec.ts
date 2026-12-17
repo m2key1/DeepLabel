@@ -87,7 +87,7 @@ test.describe.serial('Scenario: a second factor at sign-in', () => {
     await admin.goto(`${site}/admin`)
     // Her first sign-in made her account, which waits for an admin like any other.
     const waiting = admin.locator(`[data-testid="pending-user"][data-user="${MIA}"]`)
-    await waiting.getByTestId('pending-role').selectOption('annotator')
+    await waiting.getByTestId('pending-role').selectOption('member')
     await waiting.getByTestId('approve').click()
     await expect(waiting).toHaveCount(0)
     await admin.getByRole('button', { name: `Show details for ${MIA}` }).click()

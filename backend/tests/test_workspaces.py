@@ -36,7 +36,8 @@ def client(tmp_path, monkeypatch):
         INSERT INTO groups (id, name, owner, sandbox_of) VALUES (1, 'Schematismus', 'anna', NULL),
                                                                 (2, '', 'anna', 'anna'),
                                                                 (3, '', 'max', 'max');
-        INSERT INTO group_assignees (group_id, username) VALUES (1, 'anna'), (1, 'ben'), (1, 'lena');
+        INSERT INTO group_assignees (group_id, username, role) VALUES
+            (1, 'anna', 'manager'), (1, 'ben', 'editor'), (1, 'lena', 'editor');
         INSERT INTO jobs (id, name, owner, status, group_id) VALUES
             ('j1', 'Band 1878', 'anna', 'done', 1),
             ('j2', 'Band 1879', 'lena', 'done', 1),
@@ -183,9 +184,9 @@ class TestManagingAWorkspace:
         assert response.status_code == 200, response.text
         assert workspaces(api, MAX)['Spanish Letters']['shared_with'] == ['max']
 
-    def test_a_reviewer_creates_none(self, client):
+    def test_any_member_can_create_a_workspace(self, client):
         api, _ = client
-        assert api.post('/api/groups', json={'name': 'Mine'}, headers=BEN).status_code == 403
+        assert api.post('/api/groups', json={'name': 'Mine'}, headers=BEN).status_code == 200
 
     def test_its_managers_rename_it_and_add_people(self, client):
         api, conn = client
@@ -198,7 +199,9 @@ class TestManagingAWorkspace:
     def test_its_owner_is_not_taken_out_of_it(self, client):
         """Its owner reaches it only as a member: taken out, they could not even hand it back."""
         api, conn = client
-        api.put('/api/groups/1/share', json={'usernames': ['anna', 'ben', 'lena', 'max']}, headers=ANNA)
+        api.put('/api/groups/1/share',
+                json={'usernames': ['anna', 'ben', 'lena', 'max'], 'roles': {'max': 'manager'}},
+                headers=ANNA)
 
         response = api.put('/api/groups/1/share', json={'usernames': ['ben', 'lena', 'max']}, headers=MAX)
 
@@ -224,13 +227,13 @@ class TestManagingAWorkspace:
 
 
 class TestTheSandbox:
-    def test_nobody_is_added_to_it_or_to_a_dataset_in_it(self, client):
+    def test_nobody_is_added_to_a_sandbox_itself_but_a_sandbox_dataset_can_be_shared_directly(self, client):
         api, conn = client
         assert api.put('/api/groups/2/share', json={'usernames': ['ben']}, headers=ANNA).status_code == 409
-        refused = api.put('/api/jobs/j-anna/share', json={'usernames': ['ben']}, headers=ANNA)
-        assert refused.status_code == 409
-        assert refused.json()['detail'] == 'a dataset in a Sandbox is shared by moving it into a workspace'
-        assert conn.execute("SELECT COUNT(*) FROM job_assignees WHERE job_id = 'j-anna'").fetchone()[0] == 0
+        shared = api.put('/api/jobs/j-anna/share', json={'usernames': ['ben'], 'roles': {'ben': 'viewer'}}, headers=ANNA)
+        assert shared.status_code == 200, shared.text
+        assert [tuple(r) for r in conn.execute("SELECT username, role FROM job_assignees WHERE job_id = 'j-anna'")] == [
+            ('ben', 'viewer')]
 
     def test_it_is_neither_renamed_nor_deleted(self, client):
         api, _ = client
@@ -244,9 +247,11 @@ class TestTheSandbox:
         assert response.status_code == 200, response.text
         assert group_of(conn, response.json()['job_id']) == sandbox_of(conn, 'lena') is not None
 
-    def test_a_new_dataset_is_made_in_a_workspace_its_creator_belongs_to(self, client):
+    def test_a_new_dataset_is_made_in_a_workspace_its_creator_manages(self, client):
         api, conn = client
-        response = create(api, LENA, group_id='1')
+        # Editors cannot create new datasets directly in a workspace; Managers/Owners can.
+        assert create(api, LENA, group_id='1').status_code == 404
+        response = create(api, ANNA, group_id='1')
         assert response.status_code == 200, response.text
         assert group_of(conn, response.json()['job_id']) == 1
 
@@ -289,13 +294,14 @@ class TestMovingADataset:
             409, "a Sandbox holds only the datasets of the person it belongs to")
         assert group_of(conn, 'j2') == 1
 
-    def test_into_the_sandbox_it_leaves_the_people_it_was_given_to(self, client):
+    def test_into_the_sandbox_it_keeps_direct_shares_and_drops_workspace_members(self, client):
         api, conn = client
         response = api.patch('/api/jobs/j1', json={'group_id': None}, headers=ANNA)
         assert response.status_code == 200, response.text
         assert group_of(conn, 'j1') == sandbox_of(conn, 'anna')
-        assert conn.execute("SELECT COUNT(*) FROM job_assignees WHERE job_id = 'j1'").fetchone()[0] == 0
-        assert dataset_ids(api, RITA) == []
+        assert [r[0] for r in conn.execute("SELECT username FROM job_assignees WHERE job_id = 'j1'")] == ['rita']
+        assert dataset_ids(api, RITA) == ['j1']
+        assert 'j1' not in dataset_ids(api, BEN)
 
     def test_between_workspaces_it_keeps_them(self, client):
         api, conn = client
@@ -312,7 +318,7 @@ class TestMovingADataset:
 
 
 class TestGivingOneDataset:
-    """Adding people, to a whole workspace or to one dataset of it, is its Managers' (decision 320)."""
+    """Dataset Owners and Managers can share a dataset and override roles on it."""
 
     def test_a_manager_of_the_workspace_gives_a_dataset_someone_made_there(self, client):
         api, conn = client
@@ -320,119 +326,113 @@ class TestGivingOneDataset:
         assert response.status_code == 200, response.text
         assert [r[0] for r in conn.execute("SELECT username FROM job_assignees WHERE job_id = 'j2'")] == ['rita']
 
-    def test_the_annotator_who_made_it_does_not(self, client):
+    def test_the_dataset_owner_can_share_their_own_dataset_while_other_editors_cannot(self, client):
         api, conn = client
+        assert api.put('/api/jobs/j2/share', json={'usernames': ['rita']}, headers=BEN).status_code == 403
         response = api.put('/api/jobs/j2/share', json={'usernames': ['rita']}, headers=LENA)
-        assert (response.status_code, response.json()['detail']) == (
-            403, 'not permitted: this takes a Manager of the workspace')
-        assert conn.execute("SELECT COUNT(*) FROM job_assignees WHERE job_id = 'j2'").fetchone()[0] == 0
+        assert response.status_code == 200, response.text
+        assert [r[0] for r in conn.execute("SELECT username FROM job_assignees WHERE job_id = 'j2'")] == ['rita']
 
 
 class TestARoleOnOneDataset:
     def role_on(self, api, job_id, headers) -> str:
         return api.get(f'/api/jobs/{job_id}', params={'pages': 'false'}, headers=headers).json()['my_role']
 
-    def test_an_annotator_is_made_reviewer_on_one_dataset(self, client):
+    def test_a_workspace_editor_can_be_upgraded_to_manager_on_one_dataset(self, client):
         api, _ = client
-        assert self.role_on(api, 'j1', LENA) == 'annotator'
-        response = api.put('/api/jobs/j1/share', json={'usernames': ['rita', 'lena'], 'roles': {'lena': 'reviewer'}},
+        assert self.role_on(api, 'j1', LENA) == 'editor'
+        response = api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'manager'}},
                            headers=ANNA)
         assert response.status_code == 200, response.text
-        assert self.role_on(api, 'j1', LENA) == 'reviewer'
-        assert api.patch('/api/lines/1', json={'checked': True}, headers=LENA).status_code == 200
+        assert self.role_on(api, 'j1', LENA) == 'manager'
 
     def test_the_list_gives_the_same_role_as_the_dataset(self, client):
         api, _ = client
-        api.put('/api/jobs/j1/share', json={'usernames': ['rita', 'lena'], 'roles': {'lena': 'reviewer'}}, headers=ANNA)
+        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'viewer'}}, headers=ANNA)
         listed = {j['id']: j['my_role'] for j in api.get('/api/jobs', headers=LENA).json()}
-        assert listed == {'j1': 'reviewer', 'j2': 'manager'}
+        assert listed == {'j1': 'viewer', 'j2': 'manager'}
 
-    def test_a_reviewer_is_made_annotator_on_one_dataset(self, client):
+    def test_a_direct_member_can_be_set_to_viewer_on_one_dataset(self, client):
         api, conn = client
-        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'rita': 'annotator'}}, headers=ANNA)
-        assert self.role_on(api, 'j1', RITA) == 'annotator'
+        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'rita': 'viewer'}}, headers=ANNA)
+        assert self.role_on(api, 'j1', RITA) == 'viewer'
         assert api.patch('/api/lines/1', json={'checked': True}, headers=RITA).status_code == 403
         assert conn.execute('SELECT checked FROM lines WHERE id = 1').fetchone()[0] == 0
 
-    def test_a_manager_is_lowered_by_nothing(self, client):
+    def test_the_dataset_owner_is_lowered_by_nothing(self, client):
         api, _ = client
-        api.put('/api/jobs/j1/share', json={'usernames': ['max'], 'roles': {'max': 'annotator'}}, headers=ANNA)
-        assert self.role_on(api, 'j1', MAX) == 'manager'
+        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'anna': 'viewer'}}, headers=ROOT)
+        assert self.role_on(api, 'j1', ANNA) == 'manager'
 
-    def test_a_workspace_member_is_made_reviewer_without_being_given_it_alone(self, client):
-        """Most people reach a dataset through its workspace, so that is where the switch is
-        needed - and switching a role gives nobody a dataset they did not reach (#132)."""
+    def test_a_workspace_member_is_overridden_without_being_given_it_alone(self, client):
         api, _ = client
-        response = api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'reviewer'}},
+        response = api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'viewer'}},
                            headers=ANNA)
         assert response.status_code == 200, response.text
-        assert self.role_on(api, 'j1', LENA) == 'reviewer'
+        assert self.role_on(api, 'j1', LENA) == 'viewer'
         assert self.role_on(api, 'j2', LENA) == 'manager'
         job = api.get('/api/jobs/j1', params={'pages': 'false'}, headers=ANNA).json()
-        assert (job['shared_with'], job['roles']) == (['rita'], {'lena': 'reviewer'})
-        assert api.patch('/api/lines/1', json={'checked': True}, headers=LENA).status_code == 200
+        assert (job['shared_with'], job['roles']) == (['rita'], {'lena': 'viewer', 'rita': 'editor'})
+        assert api.patch('/api/lines/1', json={'checked': True}, headers=LENA).status_code == 403
 
     def test_the_list_names_the_roles_set_on_each_dataset(self, client):
         api, _ = client
-        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'reviewer', 'rita': 'annotator'}},
+        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'manager', 'rita': 'viewer'}},
                 headers=ANNA)
         listed = {j['id']: j['roles'] for j in api.get('/api/jobs', headers=ANNA).json()}
-        assert listed == {'j1': {'lena': 'reviewer', 'rita': 'annotator'}, 'j2': {}, 'j-anna': {}}
+        assert listed == {'j1': {'lena': 'manager', 'rita': 'viewer'}, 'j2': {}, 'j-anna': {}}
 
     def test_a_role_lapses_when_its_person_leaves_the_workspace(self, client):
-        """Taken out and let back in, Lena is an Annotator again, not the Reviewer she once was."""
         api, _ = client
-        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'reviewer'}}, headers=ANNA)
+        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'viewer'}}, headers=ANNA)
         assert api.put('/api/groups/1/share', json={'usernames': ['anna', 'ben']}, headers=ANNA).status_code == 200
         assert api.put('/api/groups/1/share', json={'usernames': ['anna', 'ben', 'lena']},
                        headers=ANNA).status_code == 200
-        assert self.role_on(api, 'j1', LENA) == 'annotator'
-        assert api.get('/api/jobs/j1', params={'pages': 'false'}, headers=ANNA).json()['roles'] == {}
+        assert self.role_on(api, 'j1', LENA) == 'editor'
+        assert api.get('/api/jobs/j1', params={'pages': 'false'}, headers=ANNA).json()['roles'] == {'rita': 'editor'}
 
     def test_a_role_lapses_when_the_dataset_moves_where_its_person_is_not(self, client):
         api, conn = client
         conn.execute("INSERT INTO groups (id, name, owner) VALUES (4, 'Matriken', 'anna')")
-        conn.execute("INSERT INTO group_assignees (group_id, username) VALUES (4, 'anna')")
+        conn.execute("INSERT INTO group_assignees (group_id, username, role) VALUES (4, 'anna', 'manager')")
         conn.commit()
-        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'reviewer', 'rita': 'annotator'}},
+        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'viewer', 'rita': 'viewer'}},
                 headers=ANNA)
         assert api.patch('/api/jobs/j1', json={'group_id': 4}, headers=ANNA).status_code == 200
-        # Rita was given the dataset itself and keeps it, role and all; Lena reached it
-        # through the workspace it left.
         assert api.get('/api/jobs/j1', params={'pages': 'false'}, headers=ANNA).json()['roles'] == {
-            'rita': 'annotator'}
+            'rita': 'viewer'}
         assert api.put('/api/groups/4/share', json={'usernames': ['anna', 'lena']}, headers=ANNA).status_code == 200
-        assert self.role_on(api, 'j1', LENA) == 'annotator'
+        assert self.role_on(api, 'j1', LENA) == 'editor'
 
     def test_someone_given_the_dataset_alone_learns_no_workspace_members_role(self, client):
-        """Lena's role there would name her as a member of a workspace Rita does not see (decision 334)."""
         api, _ = client
-        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'reviewer', 'rita': 'annotator'}},
+        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'manager', 'rita': 'viewer'}},
                 headers=ANNA)
 
         listed = {j['id']: j['roles'] for j in api.get('/api/jobs', headers=RITA).json()}
         alone = api.get('/api/jobs/j1', params={'pages': 'false'}, headers=RITA).json()['roles']
 
-        assert (listed, alone) == ({'j1': {'rita': 'annotator'}}, {'rita': 'annotator'})
+        assert (listed, alone) == ({'j1': {'rita': 'viewer'}}, {'rita': 'viewer'})
         assert api.get('/api/jobs/j1', params={'pages': 'false'}, headers=LENA).json()['roles'] == {
-            'lena': 'reviewer', 'rita': 'annotator'}
+            'lena': 'manager', 'rita': 'viewer'}
 
-    def test_giving_the_dataset_without_naming_roles_keeps_them(self, client):
-        """A script that only says who is given the dataset leaves the roles set on it alone."""
+    def test_giving_the_dataset_without_naming_roles_keeps_existing_roles(self, client):
         api, _ = client
-        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'reviewer'}}, headers=ANNA)
+        api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'lena': 'viewer', 'rita': 'viewer'}},
+                headers=ANNA)
 
         response = api.put('/api/jobs/j1/share', json={'usernames': ['rita', 'max']}, headers=ANNA)
 
-        assert (response.status_code, response.json()['roles']) == (200, {'lena': 'reviewer'})
-        assert self.role_on(api, 'j1', LENA) == 'reviewer'
+        assert (response.status_code, response.json()['roles']) == (
+            200, {'lena': 'viewer', 'max': 'editor', 'rita': 'viewer'})
+        assert self.role_on(api, 'j1', LENA) == 'viewer'
 
-    def test_only_annotator_and_reviewer_are_swapped(self, client):
+    def test_only_viewer_editor_and_manager_are_accepted(self, client):
         api, _ = client
-        response = api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'rita': 'manager'}},
+        response = api.put('/api/jobs/j1/share', json={'usernames': ['rita'], 'roles': {'rita': 'admin'}},
                            headers=ANNA)
         assert response.status_code == 400
-        assert response.json()['detail'] == 'on one dataset someone is an Annotator or a Reviewer'
+        assert response.json()['detail'] == 'a dataset role must be viewer, editor, or manager'
 
 
 class TestAdminsLeaveNoTrace:

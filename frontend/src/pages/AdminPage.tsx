@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
-import { getPresence, getSlurmAccounts, getUsers, patchUser, type AppUser, type Role } from '../api'
+import { getPresence, getSlurmAccounts, getUsers, patchUser, type AccountRole, type AppUser } from '../api'
 import { useAuth } from '../auth'
 import { useCrumb } from '../components/NavBar'
 import { usePolling } from '../hooks/usePolling'
@@ -16,7 +16,7 @@ import { EmptyState } from '../components/ui/EmptyState'
 import { controlClass } from '../components/ui/Field'
 import { PageHeader } from '../components/ui/PageHeader'
 import { pageShell } from '../components/ui/page'
-import { ROLES, ROLE_DESCRIPTION, ROLE_LABEL } from '../lib/roles'
+import { ACCOUNT_ROLES, ROLE_DESCRIPTION, ROLE_LABEL } from '../lib/roles'
 import { useAutoClear } from '../messages'
 
 const ACCOUNT_LIST_ID = 'slurm-accounts'
@@ -59,8 +59,8 @@ function AccountControls({ user, self, onPatch }: { user: AppUser; self: boolean
         <span className="text-ink-muted">Role</span>
         <select data-testid="role-select" value={user.role} disabled={self}
                 title={self ? 'You cannot change your own role' : undefined}
-                onChange={(e) => onPatch({ role: e.target.value as Role })} className={controlClass('sm')}>
-          {ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+                onChange={(e) => onPatch({ role: e.target.value as AccountRole })} className={controlClass('sm')}>
+          {ACCOUNT_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
         </select>
         <span data-testid="role-description" className="text-xs text-ink-muted">{ROLE_DESCRIPTION[user.role]}</span>
       </label>

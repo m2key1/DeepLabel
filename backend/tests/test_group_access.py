@@ -30,8 +30,9 @@ def client(tmp_path, monkeypatch):
             (4, 'Holds one shared with her', 'bob'),
             (5, 'None of her business', 'bob');
         -- Whoever made a workspace belongs to it, as creating one and the migration see to.
-        INSERT INTO group_assignees (group_id, username) VALUES (1, 'alice'), (2, 'bob'), (2, 'alice'),
-                                                                (3, 'bob'), (4, 'bob'), (5, 'bob');
+        INSERT INTO group_assignees (group_id, username, role) VALUES
+            (1, 'alice', 'manager'), (2, 'bob', 'manager'), (2, 'alice', 'manager'), (2, 'carol', 'editor'),
+            (3, 'bob', 'manager'), (4, 'bob', 'manager'), (5, 'bob', 'manager');
         INSERT INTO jobs (id, name, owner, status, group_id) VALUES
             ('j-hers',   'Hers',   'alice', 'done', 3),
             ('j-shared', 'Shared', 'bob',   'done', 4),
@@ -177,9 +178,9 @@ class TestRenaming:
         assert client.patch('/api/groups/1', json={'name': 'Shared with her'},
                             headers=ALICE).status_code == 409
 
-    def test_a_reviewer_in_it_may_not_rename_it(self, client):
-        assert client.patch('/api/groups/2', json={'name': 'Mine now'},
-                            headers=ALICE_REVIEWING).status_code == 403
+    def test_an_editor_in_it_may_not_rename_it(self, client):
+        carol = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'carol', 'X-Auth-Role': 'member'}
+        assert client.patch('/api/groups/2', json={'name': 'Mine now'}, headers=carol).status_code == 403
         assert group(client, 2)['name'] == 'Shared with her'
 
     def test_a_project_she_cannot_reach_answers_as_if_it_did_not_exist(self, client):
@@ -228,10 +229,10 @@ class TestSharing:
 
         assert 'j-hers' in [j['id'] for j in listed]
 
-    def test_a_reviewer_in_it_may_not_share_it(self, client):
-        assert client.put('/api/groups/2/share', json={'usernames': ['carol']},
-                          headers=ALICE_REVIEWING).status_code == 403
-        assert group(client, 2)['shared_with'] == ['alice', 'bob']
+    def test_an_editor_in_it_may_not_share_it(self, client):
+        carol = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'carol', 'X-Auth-Role': 'member'}
+        assert client.put('/api/groups/2/share', json={'usernames': ['bob', 'carol']}, headers=carol).status_code == 403
+        assert group(client, 2)['shared_with'] == ['alice', 'bob', 'carol']
 
     def test_a_project_she_cannot_reach_answers_as_if_it_did_not_exist(self, client):
         refused = client.put('/api/groups/5/share', json={'usernames': ['alice']}, headers=ALICE)
@@ -248,9 +249,9 @@ class TestDeleting:
         assert refused.json()['detail'] == 'move or delete its 1 dataset first'
         assert client.get('/api/jobs/j-hers', headers=ADMIN).json()['group_id'] == 3
 
-    def test_a_reviewer_in_it_may_not_delete_it(self, client):
-        assert client.delete('/api/groups/1', headers=ALICE_REVIEWING).status_code == 403
-        assert group(client, 1) is not None
+    def test_a_co_manager_in_it_may_not_delete_it(self, client):
+        assert client.delete('/api/groups/2', headers=ALICE).status_code == 403
+        assert group(client, 2) is not None
 
     def test_a_project_she_cannot_reach_answers_as_if_it_did_not_exist(self, client):
         assert client.delete('/api/groups/5', headers=ALICE).status_code == 404

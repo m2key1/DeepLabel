@@ -17,10 +17,10 @@ from app import (blobs, caches, config, consensus, conventions, corpus, data_use
                  llm, map_classes, metadata, model_registry,
                  page_rows, queue_eta, reading_order, recognize, registry, rights, rights_import, schemas, store,
                  trainer)
-from app.deps import (ROLE_NAMES, SWAPPABLE, VISIBLE_JOB_IDS, WRITERS, belongs_to_workspace, can_access_job,
-                      can_reach_group, manages_workspace, current_user, get_db, get_user, require_job_access,
-                      require_job_manager, require_job_role, reachable_group_ids, require_role, role_given,
-                      role_on_job, role_reaches, shown_group_id)
+from app.deps import (RESOURCE_ROLES, ROLE_NAMES, VISIBLE_JOB_IDS, WRITERS, belongs_to_workspace, can_access_job,
+                      can_reach_group, current_user, get_db, get_user, normalize_resource_role,
+                      reachable_group_ids, require_job_access, require_job_manager, require_job_role,
+                      require_role, role_on_job, role_reaches, shown_group_id)
 from app.routes import rights as rights_routes
 
 
@@ -107,24 +107,33 @@ def _job_payload(conn, row, shared_with: list[str] | None = None, roles: dict[st
     The info endpoint reports it, beside the breakdown that gives it meaning. The list
     passes `shared_with` and `roles` in, read once for every dataset it shows."""
     job = store.job_row_to_dict(row)
-    if shared_with is None:
-        shared_with = [r['username'] for r in conn.execute(
-            'SELECT username FROM job_assignees WHERE job_id = ? ORDER BY username', (job['id'],))]
-    if roles is None:
-        roles = {r['username']: r['role'] for r in conn.execute(
-            'SELECT username, role FROM job_roles WHERE job_id = ? ORDER BY username', (job['id'],))}
+    if shared_with is None or roles is None:
+        direct_rows = conn.execute(
+            'SELECT username, role FROM job_assignees WHERE job_id = ? ORDER BY username', (job['id'],)).fetchall()
+        if shared_with is None:
+            shared_with = [r['username'] for r in direct_rows]
+        if roles is None:
+            direct_roles = {r['username']: normalize_resource_role(r['role']) for r in direct_rows}
+            override_roles = {r['username']: normalize_resource_role(r['role']) for r in conn.execute(
+                'SELECT username, role FROM job_roles WHERE job_id = ? ORDER BY username', (job['id'],))}
+            roles = {**direct_roles, **override_roles}
     job['shared_with'] = shared_with
     job['roles'] = roles
     return job
 
 
-def _seen_by(job: dict, user: dict, reachable) -> dict:
+def _seen_by(job: dict, user: dict, reachable, my_role: str | None = None) -> dict:
     """A dataset as its viewer may know it: someone given it alone, outside its workspace,
-    learns neither the workspace nor the roles its members have on it (decision 334)."""
+    learns neither the workspace nor the roles its workspace members have on it."""
     job['group_id'] = shown_group_id(job['group_id'], reachable)
     if job['group_id'] is None:
         job['folder_id'] = None
-        job['roles'] = {name: role for name, role in job['roles'].items() if name == user['username']}
+        if my_role in ('manager', 'admin'):
+            direct = set(job['shared_with'])
+            job['roles'] = {name: role for name, role in job['roles'].items()
+                            if name == user['username'] or name in direct}
+        else:
+            job['roles'] = {name: role for name, role in job['roles'].items() if name == user['username']}
     return job
 
 
@@ -752,11 +761,20 @@ def list_jobs(conn=Depends(get_db), user: dict = Depends(current_user)):
                             {'me': user['username']}).fetchall()
     progress = caches.job_progress(conn)
     shared: dict[str, list[str]] = {}
-    for r in conn.execute('SELECT job_id, username FROM job_assignees ORDER BY username'):
+    direct_roles: dict[str, dict[str, str]] = {}
+    for r in conn.execute('SELECT job_id, username, role FROM job_assignees ORDER BY username'):
         shared.setdefault(r['job_id'], []).append(r['username'])
-    roles: dict[str, dict[str, str]] = {}
+        direct_roles.setdefault(r['job_id'], {})[r['username']] = normalize_resource_role(r['role'])
+    override_roles: dict[str, dict[str, str]] = {}
     for r in conn.execute('SELECT job_id, username, role FROM job_roles ORDER BY username'):
-        roles.setdefault(r['job_id'], {})[r['username']] = r['role']
+        override_roles.setdefault(r['job_id'], {})[r['username']] = normalize_resource_role(r['role'])
+    my_group_roles: dict[int, str] = {}
+    me = user['username']
+    if user['role'] != 'admin':
+        for r in conn.execute('SELECT group_id, role FROM group_assignees WHERE username = ?', (me,)):
+            my_group_roles[r['group_id']] = normalize_resource_role(r['role'])
+        for r in conn.execute('SELECT id FROM groups WHERE owner = ? OR sandbox_of = ?', (me, me)):
+            my_group_roles[r['id']] = 'manager'
     empty = {'pages_total': 0, 'layout_checked_pages': 0, 'test_pages': 0, 'lines_total': 0, 'lines_done': 0}
     reachable = reachable_group_ids(conn, user)
     page_statuses: dict[str, set[str]] = {}
@@ -765,12 +783,28 @@ def list_jobs(conn=Depends(get_db), user: dict = Depends(current_user)):
         page_statuses.setdefault(r['job_id'], set()).add(r['status'])
     payloads = []
     for row in rows:
-        job = _seen_by(_job_payload(conn, row, shared.get(row['id'], []), roles.get(row['id'], {})), user, reachable)
+        jid = row['id']
+        combined = {**direct_roles.get(jid, {}), **override_roles.get(jid, {})}
+        if user['role'] == 'admin':
+            my_role = 'admin'
+        elif user['role'] == 'viewer':
+            my_role = 'viewer'
+        elif row['owner'] == me:
+            my_role = 'manager'
+        elif me in override_roles.get(jid, {}):
+            my_role = override_roles[jid][me]
+        elif me in direct_roles.get(jid, {}):
+            my_role = direct_roles[jid][me]
+        elif row['group_id'] in my_group_roles:
+            my_role = my_group_roles[row['group_id']]
+        else:
+            my_role = 'editor'
+        job = _seen_by(_job_payload(conn, row, shared.get(jid, []), combined), user, reachable, my_role=my_role)
         job.update(progress.get(job['id'], empty))
         # Every statement its material is under, the dataset's and its pages' own, to filter by.
         job['rights_statuses'] = rights.in_order({job['rights_status'] or rights.NOT_EVALUATED}
                                                  | page_statuses.get(job['id'], set()))
-        job['my_role'] = role_given(row['owner'], user, job['roles'].get(user['username']))
+        job['my_role'] = my_role
         payloads.append(job)
     return payloads
 
@@ -831,8 +865,9 @@ def get_job(job_id: str, pages: bool = True, conn=Depends(get_db),
     row = conn.execute('SELECT * FROM jobs WHERE id = ?', (job_id,)).fetchone()
     if row is None:
         raise HTTPException(404)
-    job = _seen_by(_job_payload(conn, row), user, reachable_group_ids(conn, user))
-    job['my_role'] = role_on_job(conn, job_id, user)
+    my_role = role_on_job(conn, job_id, user)
+    job = _seen_by(_job_payload(conn, row), user, reachable_group_ids(conn, user), my_role=my_role)
+    job['my_role'] = my_role
     job['unreadable'] = [{**dict(r), 'iiif': bool(r['iiif'])} for r in conn.execute(
         "SELECT id, filename, error, iiif FROM pages WHERE job_id = ? AND deleted = 0 AND status = 'unreadable' "
         'ORDER BY idx', (job_id,))]
@@ -886,8 +921,6 @@ def get_job(job_id: str, pages: bool = True, conn=Depends(get_db),
         'SELECT page_id, COUNT(DISTINCT llm_model_id) models FROM candidates '
         "WHERE source = 'llm' AND dismissed = 0 AND llm_model_id IS NOT NULL "
         'AND page_id IN (SELECT id FROM pages WHERE job_id = ?) GROUP BY page_id', (job_id,))}
-    # An annotator is listed the pages handed to them and the ones nobody has (#137).
-    own_pages_only = job['my_role'] == 'annotator'
     job['pages'] = [
         {**{key: p[key] for key in p.keys()},
          'mine': bool(p['mine']),
@@ -906,8 +939,7 @@ def get_job(job_id: str, pages: bool = True, conn=Depends(get_db),
             'SELECT id, idx, filename, width, height, status, layout_checked, lines_checked, deleted, is_test, '
             '(SELECT MIN(a.username) FROM page_assignees a WHERE a.page_id = pages.id) assignee, '
             'EXISTS (SELECT 1 FROM page_assignees a WHERE a.page_id = pages.id AND a.username = ?) mine '
-            'FROM pages WHERE job_id = ? ORDER BY idx', (user['username'], job_id))
-        if not own_pages_only or p['assignee'] is None or p['mine']]
+            'FROM pages WHERE job_id = ? ORDER BY idx', (user['username'], job_id))]
     return job
 
 
@@ -997,11 +1029,7 @@ def review_queue(job_id: str, max_conf: float = 0.85, include_checked: bool = Fa
     require_job_access(conn, job_id, user)
     if conn.execute('SELECT id FROM jobs WHERE id = ?', (job_id,)).fetchone() is None:
         raise HTTPException(404)
-    # An annotator reviews on their own pages and the ones nobody has (#137).
-    own_pages_only = role_on_job(conn, job_id, user) == 'annotator'
-    seen = ('AND (NOT EXISTS (SELECT 1 FROM page_assignees a WHERE a.page_id = p.id) '
-            'OR EXISTS (SELECT 1 FROM page_assignees a WHERE a.page_id = p.id AND a.username = :me)) '
-            if own_pages_only else '')
+    seen = ''
     doubted = 'l.confidence IS NOT NULL AND l.confidence < :max_conf ' + ('' if include_checked else 'AND l.checked = 0 ')
     settled = 'l.corrected_by LIKE :settled AND l.checked = 0'
     # Sent from an evaluation page: queued checked or not, until a person checks it again.
@@ -1178,9 +1206,8 @@ def layout_shape_changes(job_id: str, shape: str, conn=Depends(get_db), user: di
     return layout_shapes.changes(conn, [job_id], shape)
 
 
-# Moving or filing a dataset takes a Manager; marking it checked takes a Reviewer;
-# every other setting belongs to anyone who works on it (Annotator and up).
-FIELD_ROLE = {'checked': 'reviewer', 'group_id': 'manager', 'folder_id': 'manager'}
+# Moving or filing a dataset takes a Manager; every other setting belongs to an Editor and up.
+FIELD_ROLE = {'checked': 'editor', 'group_id': 'manager', 'folder_id': 'manager'}
 
 
 def _require_folder_of_its_workspace(conn, job_id: str, folder_id: int, user: dict) -> None:
@@ -1198,9 +1225,11 @@ def apply_patch(conn, job_id: str, job, body: JobPatch, fields: set, user: dict)
     shown to reach each field asked for."""
     role = role_on_job(conn, job_id, user)
     for field in fields:
-        least = FIELD_ROLE.get(field, 'annotator')
+        least = FIELD_ROLE.get(field, 'editor')
         if not role_reaches(role, least):
-            raise HTTPException(403, f'not permitted: this takes a {ROLE_NAMES[least]}')
+            label = ROLE_NAMES[least]
+            article = 'an' if label[0] in 'AEIOU' else 'a'
+            raise HTTPException(403, f'not permitted: this takes {article} {label}')
     if 'checked' in fields and body.checked is not None:
         conn.execute('UPDATE jobs SET checked = ? WHERE id = ?', (int(body.checked), job_id))
     if 'auto_redetect' in fields and body.auto_redetect is not None:
@@ -1231,10 +1260,7 @@ def apply_patch(conn, job_id: str, job, body: JobPatch, fields: set, user: dict)
         home = store.sandbox_id(conn, job['owner'])
         if body.group_id in (None, home):
             target = home
-            # A Sandbox is private: the people given the dataset on its own lose it there.
-            conn.execute('DELETE FROM job_assignees WHERE job_id = ?', (job_id,))
-            conn.execute('DELETE FROM job_roles WHERE job_id = ?', (job_id,))
-        elif not belongs_to_workspace(conn, body.group_id, user):
+        elif body.group_id != job['group_id'] and not belongs_to_workspace(conn, body.group_id, user):
             raise HTTPException(404, 'workspace not found')
         elif store.is_sandbox(conn, body.group_id):
             raise HTTPException(409, 'a Sandbox holds only the datasets of the person it belongs to')
@@ -1366,35 +1392,40 @@ def patch_job(job_id: str, body: JobPatch, conn=Depends(get_db), user: dict = De
 
 class Share(BaseModel):
     usernames: list[str]
-    # An Annotator made Reviewer on this dataset, or a Reviewer made Annotator, by name:
-    # anyone who reaches it, through its workspace or given it alone. Left out, they stay.
+    # Per-dataset roles ('viewer', 'editor', 'manager') for direct members and workspace
+    # member overrides. Omitting a workspace member lets them follow their workspace role.
     roles: dict[str, str] | None = None
 
 
 @router.put('/api/jobs/{job_id}/share')
 def share_job(job_id: str, body: Share, conn=Depends(get_db), user: dict = Depends(current_user)):
-    """Replace the people given this dataset alone, and the roles set on it."""
+    """Replace the people given this dataset directly (including Sandbox datasets) and any
+    per-dataset role overrides for workspace members."""
     require_job_manager(conn, job_id, user)
-    group_id = conn.execute('SELECT group_id FROM jobs WHERE id = ?', (job_id,)).fetchone()['group_id']
-    if group_id is not None and store.is_sandbox(conn, group_id):
-        raise HTTPException(409, 'a dataset in a Sandbox is shared by moving it into a workspace')
-    if group_id is not None and not manages_workspace(conn, group_id, user):
-        raise HTTPException(403, 'not permitted: this takes a Manager of the workspace')
-    if any(role not in SWAPPABLE for role in (body.roles or {}).values()):
-        raise HTTPException(400, 'on one dataset someone is an Annotator or a Reviewer')
-    names = sorted({n.strip() for n in body.usernames if n.strip()})
+    if any(role not in RESOURCE_ROLES for role in (body.roles or {}).values()):
+        raise HTTPException(400, 'a dataset role must be viewer, editor, or manager')
+    owner = conn.execute('SELECT owner FROM jobs WHERE id = ?', (job_id,)).fetchone()['owner']
+    names = sorted({n.strip() for n in body.usernames if n.strip() and n.strip() != owner})
+    existing_direct = {r['username']: normalize_resource_role(r['role']) for r in conn.execute(
+        'SELECT username, role FROM job_assignees WHERE job_id = ?', (job_id,))}
+    requested = {n.strip(): role for n, role in (body.roles or {}).items() if n.strip() and n.strip() != owner}
     conn.execute('DELETE FROM job_assignees WHERE job_id = ?', (job_id,))
-    conn.executemany('INSERT INTO job_assignees (job_id, username) VALUES (?, ?)', [(job_id, n) for n in names])
+    conn.executemany(
+        'INSERT INTO job_assignees (job_id, username, role) VALUES (?, ?, ?)',
+        [(job_id, n, requested.get(n, existing_direct.get(n, 'editor'))) for n in names])
     if body.roles is not None:
         conn.execute('DELETE FROM job_roles WHERE job_id = ?', (job_id,))
-        conn.executemany('INSERT INTO job_roles (job_id, username, role) VALUES (?, ?, ?)',
-                         [(job_id, n.strip(), role) for n, role in body.roles.items() if n.strip()])
+        conn.executemany(
+            'INSERT INTO job_roles (job_id, username, role) VALUES (?, ?, ?)',
+            [(job_id, n, role) for n, role in requested.items() if n not in names])
     store.forget_unreached(conn)
     conn.commit()
     page_rows.forget_counts(conn, job_id)
-    kept = {r['username']: r['role'] for r in conn.execute(
+    direct = {r['username']: normalize_resource_role(r['role']) for r in conn.execute(
+        'SELECT username, role FROM job_assignees WHERE job_id = ? ORDER BY username', (job_id,))}
+    overrides = {r['username']: normalize_resource_role(r['role']) for r in conn.execute(
         'SELECT username, role FROM job_roles WHERE job_id = ? ORDER BY username', (job_id,))}
-    return {'job_id': job_id, 'shared_with': names, 'roles': kept}
+    return {'job_id': job_id, 'shared_with': names, 'roles': {**direct, **overrides}}
 
 
 def _data_use_payload(conn, job_id: str) -> dict:
@@ -1436,7 +1467,7 @@ class Note(BaseModel):
 @router.put('/api/jobs/{job_id}/note')
 def put_job_note(job_id: str, body: Note, conn=Depends(get_db), user: dict = Depends(current_user)):
     """Write the dataset's shared note; an empty text removes it."""
-    require_job_access(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'editor')
     return store.set_note(conn, 'jobs', job_id, body.text, user['username'])
 
 

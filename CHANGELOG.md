@@ -10,6 +10,19 @@ the version in the app's footer opens.
 
 ### Changed
 
+- Permissions model: simplified global account roles to **Admin** and **Member** (replacing the
+  five global roles) and moved access control to per-workspace and per-dataset roles (**Manager**,
+  **Editor**, **Viewer**). Workspace roles cascade to their datasets and can be overridden up or
+  down per dataset (or reset back to the workspace role). Sandbox datasets can now be shared
+  directly with people without exposing the Sandbox itself. Creating or moving datasets in a
+  workspace requires Workspace Owner or Manager; deleting a workspace, transferring ownership,
+  and loosening restrictive rights or data-use switches stay Owner/Admin-only. On double-keyed
+  pages, keyers cannot settle or sign off their own page (a Manager, Admin, or independent third
+  Editor reviews). Owners and co-Managers with the **Invite people** capability (enabled by
+  default for Members, revocable by Admins) can invite new users by email directly inside the
+  Members dialog with a single-use 7-day set-password link (capped at 20 active links per member
+  and never issuing reset links for existing accounts). New Members now start without local GPU
+  training until granted by an Admin; existing accounts keep their training grants on migration.
 - Cluster training: each person now trains under their own cluster login using a generated
   personal ed25519 SSH key and cluster username under Settings -> Cluster (SLURM), unlocks
   their own second-factor session, and picks their billing account from their own `sacctmgr`

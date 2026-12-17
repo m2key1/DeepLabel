@@ -147,7 +147,7 @@ def _first_role(conn, subject: str, email: str) -> tuple[str, bool]:
     if subject == config.INITIAL_ADMIN_SUBJECT or (config.DEV_AUTH and subject == config.DEV_USER):
         return 'admin', False
     invited = store.take_invitation(conn, email) if email else None
-    return (invited, False) if invited else ('viewer', True)
+    return (invited, False) if invited else ('member', True)
 
 
 def _new_session(subject: str, username: str, email: str = '', display_name: str = '',
@@ -467,7 +467,8 @@ def me(user: dict = Depends(present_user)):
             'role': user['role'], 'capabilities': sorted(store.effective_caps(user)),
             'pending': bool(user['pending']), 'email': user['email'], 'name': user['display_name'],
             'password_change_due': bool(user.get('password_change_due')),
-            'password_change': auth.oidc_enabled() and authentik.enabled()}
+            'password_change': auth.oidc_enabled() and authentik.enabled(),
+            'invitations': auth.oidc_enabled() and authentik.enabled()}
 
 
 class UserPatch(BaseModel):
@@ -592,7 +593,7 @@ def get_person(username: str, user: dict = Depends(current_user)):
     return person
 
 
-@app.get('/api/users/names', dependencies=[Depends(require_role('admin', 'manager'))])
+@app.get('/api/users/names', dependencies=[Depends(current_user)])
 def get_user_names():
     """The people pickers' list: names, pictures and account roles, which a profile shows
     anyone anyway - not whether an account is active, nor its email."""
@@ -613,11 +614,12 @@ def get_user_names():
 class Invitation(BaseModel):
     email: str
     name: str = ''
-    role: str = 'viewer'
+    role: str = 'member'
 
 
 EMAIL_RE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 LINK_VALID_DAYS = 7
+MEMBER_INVITE_CAP = 20
 
 
 def _require_accounts():
@@ -637,35 +639,96 @@ def _password_link(conn, *, purpose: str, account: dict, created_by: str) -> dic
 
 
 @app.post('/api/users/invitations')
-def invite_user(body: Invitation, me: dict = Depends(require_admin_session)):
+def invite_user(body: Invitation, me: dict = Depends(session_user)):
     """A link the person opens to set their password: a new account for an unknown email,
-    a reset for one DeepLabel already knows. The admin sends it themselves, so no mail
-    server is needed. Whoever is invited comes in with this role, without waiting."""
+    or (for an admin) a reset for one DeepLabel already knows. Members with the `invite`
+    capability can invite new `member` accounts up to MEMBER_INVITE_CAP active links, and
+    never receive a password-reset link for an existing account."""
+    is_admin = me['role'] == 'admin'
+    if not is_admin:
+        if 'invite' not in store.effective_caps(me):
+            raise HTTPException(403, {'message': 'Your account does not have permission to invite new users.'})
+        if body.role != 'member':
+            raise HTTPException(403, {'message': 'Only an admin can invite an admin account.'})
     _require_accounts()
     email = body.email.strip().lower()
     if not EMAIL_RE.match(email):
         raise HTTPException(400, {'message': 'That is not an email address.'})
     if body.role not in store.ROLES:
         raise HTTPException(400, {'message': 'No such role.'})
-    try:
-        found = authentik.find_user(email=email)
-        account = authentik.create_user(email, body.name.strip()) if found is None else authentik.owned(found)
-    except (authentik.Refused, authentik.Unavailable) as why:
-        raise _account_problem(why) from None
+    actor = _actor(me)
     conn = store.connect(config.DB_PATH)
     try:
         known = store.get_user_by_email(conn, email)
+        if not is_admin and known is not None:
+            return {'link': None, 'valid_days': 0, 'created': False, 'known': True,
+                    'username': known['username'] or known['subject']}
+        try:
+            found = authentik.find_user(email=email)
+            if not is_admin:
+                existing_inv = store.get_invitation(conn, email)
+                if found is not None:
+                    if existing_inv is not None and existing_inv['invited_by'] == actor:
+                        account = authentik.owned(found)
+                    elif existing_inv is not None:
+                        return {'link': None, 'valid_days': 0, 'created': False, 'known': True,
+                                'username': found['username']}
+                    else:
+                        raise HTTPException(
+                            409, {'message': 'An account with this email already exists in the identity provider. '
+                                             'Ask an admin to invite them.'})
+                else:
+                    if store.count_open_invitations(conn, actor) >= MEMBER_INVITE_CAP:
+                        raise HTTPException(
+                            429, {'message': f'You have reached the limit of {MEMBER_INVITE_CAP} pending '
+                                             'invitations. Revoke an unused invitation or ask an admin.'})
+                    account = authentik.create_user(email, body.name.strip())
+            else:
+                account = authentik.create_user(email, body.name.strip()) if found is None else authentik.owned(found)
+        except (authentik.Refused, authentik.Unavailable) as why:
+            raise _account_problem(why) from None
         if known is None:
-            store.invite(conn, email, body.role, _actor(me))
+            store.invite(conn, email, body.role, actor)
+            print(f'AUTH: invite created for {email} (role={body.role}) by {actor}', flush=True)
         else:
-            store.log_user_change(conn, known['id'], _actor(me), 'password_link', '', 'issued')
+            store.log_user_change(conn, known['id'], actor, 'password_link', '', 'issued')
             conn.commit()
-        link = _password_link(conn, purpose='reset' if known else 'invite', account=account, created_by=_actor(me))
+        link = _password_link(conn, purpose='reset' if known else 'invite', account=account, created_by=actor)
     finally:
         conn.close()
-    # Whom to add to workspaces at once (#134): the name they will sign in as.
+    # Whom to add to workspaces or datasets at once: the name they will sign in as.
     return {**link, 'created': found is None, 'known': known is not None,
             'username': (known['username'] or known['subject']) if known else account['username']}
+
+
+@app.get('/api/users/invitations')
+def list_invitations(me: dict = Depends(session_user)):
+    """Active unused invitations: every one for an admin, or the caller's own for a member."""
+    conn = store.connect(config.DB_PATH)
+    try:
+        created_by = None if me['role'] == 'admin' else _actor(me)
+        rows = store.list_open_invitations(conn, created_by=created_by)
+    finally:
+        conn.close()
+    return {'invitations': [dict(r) for r in rows]}
+
+
+@app.delete('/api/users/invitations/{email:path}')
+def revoke_invitation(email: str, me: dict = Depends(session_user)):
+    """Revoke an unused invitation link. Admins may revoke any; members only their own."""
+    target = email.strip().lower()
+    if not target:
+        raise HTTPException(400, {'message': 'Email is required.'})
+    conn = store.connect(config.DB_PATH)
+    try:
+        created_by = None if me['role'] == 'admin' else _actor(me)
+        revoked = store.revoke_invitation(conn, target, created_by=created_by)
+    finally:
+        conn.close()
+    if not revoked:
+        raise HTTPException(404, {'message': 'No pending invitation found for this email.'})
+    print(f'AUTH: invite revoked for {target} by {_actor(me)}', flush=True)
+    return {'ok': True}
 
 
 @app.post('/api/users/{user_id}/password-link')
@@ -791,7 +854,7 @@ def pending_count(_admin=Depends(require_admin_session)):
 
 
 class Approval(BaseModel):
-    role: str = 'viewer'
+    role: str = 'member'
 
 
 def _pending(conn, user_id: int):
@@ -861,10 +924,6 @@ def patch_user(user_id: int, body: UserPatch, me: dict = Depends(require_admin_s
         if before is None:
             raise HTTPException(404)
         role_name = body.role or before['role']
-        if role_name == 'viewer' and _grants_a_write(body):
-            raise HTTPException(409, f'{_actor(dict(before))} is a viewer, and a viewer may not write '
-                                     'at all - give the account a role that writes before granting it anything '
-                                     'that writes')
         if role_name != before['role']:
             # Exceptions were made against the old role, so the new one starts clean.
             dropped = {'exceptions': store.overrides_of(before), 'dormant_grants': store.dormant_grants(before)}
@@ -910,11 +969,6 @@ def patch_user(user_id: int, body: UserPatch, me: dict = Depends(require_admin_s
         return _user_payload(store.get_user(conn, user_id))
     finally:
         conn.close()
-
-
-def _grants_a_write(body: UserPatch) -> bool:
-    return (any(allowed for cap, allowed in (body.permissions or {}).items() if cap not in store.VIEWER_GRANTABLE)
-            or bool(body.train_local) or bool(body.train_cluster))
 
 
 def _user_payload(row) -> dict:

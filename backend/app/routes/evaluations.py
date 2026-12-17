@@ -10,7 +10,7 @@ from app import config
 from app import decode as decode_modes
 from app import caches, data_use, eval_lines, eval_metrics, evaluator, preflight, registry, store, trainer
 from app.deps import (VISIBLE_JOB_IDS, WRITERS, can_access_job, current_user, get_db, require_job_access,
-                      require_job_role, require_page_access, require_role)
+                      require_job_role, require_page_access, require_role, role_on_job, role_reaches)
 
 router = APIRouter(tags=['evaluations'])
 
@@ -395,8 +395,10 @@ def send_to_review(eval_id: int, body: ReviewFilter, conn=Depends(get_db),
                    user: dict = Depends(require_role(*WRITERS))):
     """Flag every line in the filter for its dataset's review queue."""
     _evaluation_or_404(conn, eval_id)
+    editable = {jid for jid in _visible_jobs(conn, eval_id, user)
+                if role_reaches(role_on_job(conn, jid, user), 'editor')}
     flagged = eval_lines.flag_for_review(
-        conn, eval_id, _visible_jobs(conn, eval_id, user), _line_filter(**body.model_dump()),
+        conn, eval_id, editable, _line_filter(**body.model_dump()),
         user['username'])
     per_job: dict[str, dict] = {}
     for line in flagged:

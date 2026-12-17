@@ -1,17 +1,17 @@
 import { Fragment, type ReactNode } from 'react'
-import type { AppUser, Role } from '../../api'
-import { ROLES, ROLE_DESCRIPTION, ROLE_LABEL } from '../../lib/roles'
+import type { AccountRole, AppUser } from '../../api'
+import { ACCOUNT_ROLES, ROLE_DESCRIPTION, ROLE_LABEL } from '../../lib/roles'
 import { formatDate, formatRelative } from '../../util'
 import { Avatar, AvatarLink } from '../ui/Avatar'
 import { capabilityHint, capabilityLabel } from './capabilities'
 
-const ROLE_TITLE: Record<Role, string> = {
-  admin: 'Admins', manager: 'Managers', reviewer: 'Reviewers', annotator: 'Annotators', viewer: 'Viewers',
+const ROLE_TITLE: Record<AccountRole, string> = {
+  admin: 'Admins', member: 'Members',
 }
 
-// The columns read as a sentence: manage models, train, use the API. What someone may do
-// with a dataset's data is their role's, described on the role's own line.
+// Instance-level capabilities grouped by area; dataset/workspace permissions live on the resource.
 const GROUPS: { title: string; caps: string[] }[] = [
+  { title: 'people', caps: ['invite'] },
   { title: 'models', caps: ['models.manage'] },
   { title: 'train', caps: ['train.local', 'train.cluster'] },
   { title: 'API', caps: ['recognize'] },
@@ -26,11 +26,9 @@ function groupsFor(capabilities: string[]) {
 
 const dot = 'inline-block size-3 rounded-full border align-middle'
 
-function cellTitle(user: AppUser, cap: string, self: boolean, allowed: boolean, overridden: boolean,
-                   grantable: boolean): string {
+function cellTitle(user: AppUser, cap: string, self: boolean, allowed: boolean, overridden: boolean): string {
   const name = user.username || user.subject
   if (user.role === 'admin') return 'Admins may do everything'
-  if (user.role === 'viewer' && !grantable) return `${name} is a Viewer and may not write at all - give the account a role that writes first`
   if (self) return 'You cannot change your own permissions'
   if (overridden) return `${allowed ? 'Granted' : 'Taken away'} for ${name} - the ${ROLE_LABEL[user.role]} role says otherwise. Click to go back to the role.`
   return `${capabilityHint(cap)} - as the ${ROLE_LABEL[user.role]} role allows. Click to make an exception.`
@@ -39,14 +37,13 @@ function cellTitle(user: AppUser, cap: string, self: boolean, allowed: boolean, 
 /** Who may do what, in one table: people under their role, and the role's own line just
  *  above them as the default, so an exception is simply the dot that breaks the line.
  *  The dots are checkboxes; clicking one makes or lifts an exception. */
-export function RightsTable({ users, online, capabilities, roles, viewerGrantable, myId, expanded, onToggle, onPatch, detail }: {
+export function RightsTable({ users, online, capabilities, roles, myId, expanded, onToggle, onPatch, detail }: {
   users: AppUser[]
   /** The usernames with DeepLabel open right now. */
   online: Set<string>
   capabilities: string[]
   roles: Record<string, string[]>
-  /** What a viewer can still be given: the capabilities that write nothing. */
-  viewerGrantable: string[]
+  viewerGrantable?: string[]
   myId: number | null
   expanded: number | null
   onToggle: (id: number) => void
@@ -84,7 +81,7 @@ export function RightsTable({ users, online, capabilities, roles, viewerGrantabl
             <th className="px-2 py-1.5 text-right font-medium">Seen</th>
           </tr>
         </thead>
-        {ROLES.map((role) => {
+        {ACCOUNT_ROLES.map((role) => {
           const people = users.filter((u) => u.role === role)
           const defaults = roles[role] ?? []
           return (
@@ -108,12 +105,11 @@ export function RightsTable({ users, online, capabilities, roles, viewerGrantabl
                 const self = user.id === myId
                 const name = user.username || user.subject
                 const seen = user.last_seen_at ?? user.last_login_at
-                const locked = (cap: string) =>
-                  role === 'admin' || self || (role === 'viewer' && !viewerGrantable.includes(cap))
+                const locked = () => role === 'admin' || self
                 const open = expanded === user.id
                 return (
                   <Fragment key={user.id}>
-                    <tr data-testid="user-row" data-user={name} data-viewer={role === 'viewer' || undefined}
+                    <tr data-testid="user-row" data-user={name}
                         className={`border-b border-line ${user.active ? '' : 'opacity-50'}`}>
                       <td className="py-1.5 pl-6">
                         <span className="flex items-center gap-2">
@@ -127,9 +123,6 @@ export function RightsTable({ users, online, capabilities, roles, viewerGrantabl
                           </button>
                           {self && <span className="text-xs text-ink-subtle">(you)</span>}
                           {!user.active && <span className="text-xs text-danger">Disabled</span>}
-                          {role === 'viewer' && (
-                            <span data-testid="promote-first" className="sr-only">give the account a role that writes to grant anything that writes</span>
-                          )}
                         </span>
                       </td>
                       {caps.map((cap) => {
@@ -144,8 +137,8 @@ export function RightsTable({ users, online, capabilities, roles, viewerGrantabl
                               data-overridden={overridden || undefined}
                               aria-label={`${capabilityLabel(cap)} for ${name}`}
                               checked={allowed}
-                              disabled={locked(cap)}
-                              title={cellTitle(user, cap, self, allowed, overridden, viewerGrantable.includes(cap))}
+                              disabled={locked()}
+                              title={cellTitle(user, cap, self, allowed, overridden)}
                               onChange={(e) => onPatch(user.id, { [cap]: e.target.checked })}
                               className={`${dot} cursor-pointer appearance-none disabled:cursor-default ${
                                 overridden

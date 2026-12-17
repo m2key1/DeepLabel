@@ -69,13 +69,13 @@ test.afterEach(async ({ page }) => {
 test.describe('Scenario: an answer that arrives late does not overwrite a newer one', () => {
   test('a role change is not undone by a list read that left before it', async ({ page }) => {
     const username = `late-read-${Date.now()}`
-    seedSession('viewer', username)
+    seedSession('member', username)
     await page.clock.install()
     await page.goto('/admin')
     const role = (await accountControls(page, username)).getByTestId('role-select')
-    await expect(role).toHaveValue('viewer')
+    await expect(role).toHaveValue('member')
 
-    // The page's own re-read, sent while the person is still viewer and answered late.
+    // The page's own re-read, sent while the person is still member and answered late.
     let stale: { route: Route; body: string } | null = null
     let staleReady: () => void = () => undefined
     const staleHeld = new Promise<void>((resolve) => { staleReady = resolve })
@@ -89,13 +89,13 @@ test.describe('Scenario: an answer that arrives late does not overwrite a newer 
     await staleHeld
     expect(stale!.body).toContain(`"username":"${username}"`)
 
-    await role.selectOption('manager')
-    await expect.poll(async () => (await userRecord(page, username)).role).toBe('manager')
+    await role.selectOption('admin')
+    await expect.poll(async () => (await userRecord(page, username)).role).toBe('admin')
     const delivered = page.waitForResponse((r) => r.request() === stale!.route.request())
     await stale!.route.fulfill({ status: 200, contentType: 'application/json', body: stale!.body })
     await delivered
     await pause(APPLY_MS)
-    await expect(role).toHaveValue('manager')
+    await expect(role).toHaveValue('admin')
   })
 
   test("the transcription dialog's cost is the one for the scope now picked", async ({ page }) => {
@@ -298,7 +298,7 @@ test.describe('Scenario: polling only as much as there is news', () => {
     })
     await page.clock.install()
     await page.goto('/models?tab=runs')
-    await page.getByTestId('cluster-lost').getByRole('button', { name: 'Reconnect' }).click()
+    await page.getByTestId('cluster-lost').getByRole('button', { name: 'Unlock' }).click()
     await expect(page.getByTestId('cluster-session')).toBeVisible()
     await stopClock(page)
     const asked = countRequests(page, 'GET', '/api/slurm/session')

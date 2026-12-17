@@ -67,8 +67,8 @@ def run_revert_preview(job_id: str, run_id: int, conn=Depends(get_db), user: dic
     preview, goals = revert.plan_run_revert(conn, run_id, user['username'])
     role = role_on_job(conn, job_id, user)
     if preview['refused'] is None and not role_reaches(role, 'manager'):
-        if not role_reaches(role, 'annotator'):
-            preview['refused'] = 'only an Annotator or above may revert a run'
+        if not role_reaches(role, 'editor'):
+            preview['refused'] = 'only an Editor or above may revert a run'
         elif run['started_by'] != user['username']:
             preview['refused'] = 'only a Manager may revert a run someone else started'
         elif revert.goals_touch_checked(conn, goals):

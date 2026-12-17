@@ -1724,30 +1724,28 @@ class TestWorkspaces:
         assert [tuple(r) for r in conn.execute('SELECT job_id, username FROM job_assignees ORDER BY job_id')] == [
             ('given-1', 'erin'), ('given-2', 'erin')]
         assert [r[0] for r in conn.execute('SELECT action FROM job_log')] == ['data_use']
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SEARCH_FOLD_STAGED
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.RESOURCE_ROLES
         conn.close()
 
     def test_a_role_set_on_one_dataset_moves_to_a_table_of_its_own(self, tmp_path):
-        """A role on one dataset was kept with the people given it alone; it now stands apart,
-        so a workspace's members can have one too without being given the dataset (#132)."""
+        """A role on one dataset was kept with the people given it alone; legacy annotator/reviewer
+        values normalize to editor while direct roles stay on job_assignees."""
         db = tmp_path / 'app.db'
         conn = store.connect(db)
-        if 'role' not in cols(conn, 'job_assignees'):
-            conn.execute('ALTER TABLE job_assignees ADD COLUMN role TEXT')
         conn.executescript("""
             INSERT INTO jobs (id, name, owner) VALUES ('j1', 'Band 1878', 'alice');
-            INSERT INTO job_assignees (job_id, username, role) VALUES ('j1', 'bob', 'reviewer'), ('j1', 'erin', NULL);
+            INSERT INTO job_assignees (job_id, username, role) VALUES ('j1', 'bob', 'reviewer'), ('j1', 'erin', 'editor');
         """)
         conn.execute('PRAGMA user_version = 9')
         conn.commit()
         conn.close()
 
         conn = store.connect(db)
-        assert [tuple(r) for r in conn.execute('SELECT job_id, username, role FROM job_roles')] == [
-            ('j1', 'bob', 'reviewer')]
-        assert [tuple(r) for r in conn.execute('SELECT job_id, username FROM job_assignees ORDER BY username')] == [
-            ('j1', 'bob'), ('j1', 'erin')]
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SEARCH_FOLD_STAGED
+        assert [tuple(r) for r in conn.execute('SELECT job_id, username, role FROM job_roles ORDER BY username')] == [
+            ('j1', 'bob', 'editor'), ('j1', 'erin', 'editor')]
+        assert [tuple(r) for r in conn.execute('SELECT job_id, username, role FROM job_assignees ORDER BY username')] == [
+            ('j1', 'bob', 'editor'), ('j1', 'erin', 'editor')]
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.RESOURCE_ROLES
         conn.close()
 
     def test_it_runs_once(self, tmp_path):

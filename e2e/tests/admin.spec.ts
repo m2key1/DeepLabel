@@ -53,7 +53,7 @@ test.describe('Scenario: what each person may ask for', () => {
       await expect(cell).toHaveAttribute('data-overridden', 'true')
       // Auth-service oracle: the exception is stored, and only the exception.
       await expect.poll(async () => (await capsOf()).permissions).toEqual({ recognize: true })
-      await expect.poll(async () => (await capsOf()).capabilities).toEqual(['recognize', 'train.local'])
+      await expect.poll(async () => (await capsOf()).capabilities).toEqual(['invite', 'recognize'])
 
       // And the backend lets them through - which only happens if the set travelled there,
       // through nginx and /validate, rather than being a thing the admin page knows.
@@ -82,19 +82,17 @@ test.describe('Scenario: what each person may ask for', () => {
 test.describe('Scenario: managing users', () => {
   test('an admin assigns roles, but not their own', async ({ page }) => {
     const username = `promote-${Date.now()}`
-    seedSession('viewer', username)
+    seedSession('member', username)
 
     await page.goto('/admin')
     // People sit under their role; the role is changed in their details.
-    await expect(page.getByTestId('user-row').filter({ hasText: username })).toHaveAttribute('data-viewer', 'true')
     const role = (await accountControls(page, username)).getByTestId('role-select')
-    await expect(role).toHaveValue('viewer')
-    await role.selectOption('manager')
-    await expect(role).toHaveValue('manager')
+    await expect(role).toHaveValue('member')
+    await role.selectOption('admin')
+    await expect(role).toHaveValue('admin')
 
     await page.reload()
-    await expect((await accountControls(page, username)).getByTestId('role-select')).toHaveValue('manager')
-    await expect(page.getByTestId('user-row').filter({ hasText: username })).not.toHaveAttribute('data-viewer', 'true')
+    await expect((await accountControls(page, username)).getByTestId('role-select')).toHaveValue('admin')
 
     await expect((await accountControls(page, 'dev')).getByTestId('role-select')).toBeDisabled()
   })
@@ -151,13 +149,13 @@ test.describe('Scenario: managing users', () => {
 
   test('role changes are attributed in the account history', async ({ page }) => {
     const username = `history-${Date.now()}`
-    seedSession('viewer', username)
+    seedSession('admin', username)
 
     await page.goto('/admin')
     const row = page.getByTestId('user-row').filter({ hasText: username })
     const role = (await accountControls(page, username)).getByTestId('role-select')
-    await role.selectOption('manager')
-    await expect(role).toHaveValue('manager')
+    await role.selectOption('member')
+    await expect(role).toHaveValue('member')
     // Controlled checkbox: it flips once the PATCH answers, so wait rather than check().
     await row.locator('[data-testid="permission-cell"][data-cap="train.cluster"]').click()
     await expect(row.locator('[data-testid="permission-cell"][data-cap="train.cluster"]')).toBeChecked()
@@ -165,7 +163,7 @@ test.describe('Scenario: managing users', () => {
     const audit = page.getByTestId('user-detail').getByTestId('user-audit')
     await expect(audit.getByRole('listitem')).toHaveCount(2)
     await expect(audit.getByRole('listitem').nth(0)).toHaveText(new RegExp(`^granted "Train cluster" to ${username}`))
-    await expect(audit.getByRole('listitem').nth(1)).toContainText('role: viewer → manager')
+    await expect(audit.getByRole('listitem').nth(1)).toContainText('role: admin → member')
     await expect(audit).toContainText('by dev')
   })
 })
@@ -214,17 +212,19 @@ test.describe('Scenario: what an admin may and may not see', () => {
 
   test('the local GPU and the cluster are granted independently', async ({ page }) => {
     const username = `grants-${Date.now()}`
-    const session = seedSession('manager', username)
+    const session = seedSession('member', username)
     const targets = async () => {
       const res = await fetch(`${FRONTEND}/api/trainings`, { headers: { cookie: `sid=${session}` } })
       return (await res.json()).targets
     }
-    // A new member starts with the local card and nothing else.
-    await expect.poll(targets).toEqual({ local: true, slurm: false })
+    // A new member starts with neither training target until granted by an admin.
+    await expect.poll(targets).toEqual({ local: false, slurm: false })
 
     await page.goto('/admin')
     const row = page.getByTestId('user-row').filter({ hasText: username })
     // Controlled checkboxes: they flip once the PATCH answers, so click and wait.
+    await row.locator('[data-testid="permission-cell"][data-cap="train.local"]').click()
+    await expect.poll(targets).toEqual({ local: true, slurm: false })
     await row.locator('[data-testid="permission-cell"][data-cap="train.local"]').click()
     await expect.poll(targets).toEqual({ local: false, slurm: false })
 
@@ -241,7 +241,7 @@ test.describe('Scenario: what an admin may and may not see', () => {
 
   test('the SLURM account an admin sets is charged to that person\'s runs', async ({ page }) => {
     const username = `account-${Date.now()}`
-    const session = seedSession('manager', username)
+    const session = seedSession('member', username)
     const account = `p_e2e${Date.now()}`
     const adminSession = seedSession('admin', `admin-${Date.now()}`)
     const jobName = uniqueName('Charged')
@@ -251,6 +251,8 @@ test.describe('Scenario: what an admin may and may not see', () => {
 
     await page.goto('/admin')
     const row = page.getByTestId('user-row').filter({ hasText: username })
+    await row.locator('[data-testid="permission-cell"][data-cap="train.local"]').click()
+    await expect(row.locator('[data-testid="permission-cell"][data-cap="train.local"]')).toBeChecked()
     const field = (await accountControls(page, username)).getByTestId('slurm-account')
     await field.fill(account)
     await field.press('Enter')
