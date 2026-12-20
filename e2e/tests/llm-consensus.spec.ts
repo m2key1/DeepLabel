@@ -428,7 +428,7 @@ test.describe('Scenario: removing language model readings', () => {
       await datasetAction(page, 'remove-readings')
       await expect(page.getByTestId('remove-readings-option')).toHaveCount(3)
       await page.locator('[data-testid="remove-readings-option"]').filter({ hasText: SECOND }).getByRole('radio').check()
-      await expect(page.getByTestId('remove-readings-warning')).toContainText('1 reading is deleted for good')
+      await expect(page.getByTestId('remove-readings-warning')).toContainText('The 1 reading is removed from this dataset.')
       await page.getByTestId('remove-readings-confirm').click()
       await expect(page.getByTestId('remove-readings-result')).toHaveText('Removed 1 reading.')
       const left = async () => (await backendFetch(`/api/jobs/${jobId}/llm/readings`)).models
@@ -478,7 +478,7 @@ test.describe("Scenario: removing one page's readings", () => {
       const dialog = page.getByRole('dialog', { name: 'Remove LLM readings - scan_1.png' })
       await expect(dialog.getByTestId('remove-readings-option')).toHaveCount(3)
       await dialog.locator('[data-testid="remove-readings-option"]').filter({ hasText: SECOND }).getByRole('radio').check()
-      await expect(dialog.getByTestId('remove-readings-warning')).toContainText('1 reading is deleted for good')
+      await expect(dialog.getByTestId('remove-readings-warning')).toContainText('The 1 reading is removed from this dataset.')
       await dialog.getByTestId('remove-readings-confirm').click()
       await expect(dialog.getByTestId('remove-readings-result')).toHaveText('Removed 1 reading.')
 

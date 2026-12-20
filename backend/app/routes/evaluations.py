@@ -395,8 +395,9 @@ def send_to_review(eval_id: int, body: ReviewFilter, conn=Depends(get_db),
                    user: dict = Depends(require_role(*WRITERS))):
     """Flag every line in the filter for its dataset's review queue."""
     _evaluation_or_404(conn, eval_id)
-    editable = {jid for jid in _visible_jobs(conn, eval_id, user)
-                if role_reaches(role_on_job(conn, jid, user), 'editor')}
+    visible = _visible_jobs(conn, eval_id, user)
+    editable = None if visible is None else [
+        job_id for job_id in visible if role_reaches(role_on_job(conn, job_id, user), 'editor')]
     flagged = eval_lines.flag_for_review(
         conn, eval_id, editable, _line_filter(**body.model_dump()),
         user['username'])

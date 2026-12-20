@@ -439,6 +439,15 @@ class TestSendToReview:
         assert response.json()['flagged'] == 1
         assert [r['line_id'] for r in imported.execute('SELECT line_id FROM review_flags')] == [4]
 
+    def test_an_admin_sends_the_lines_of_every_dataset(self, client, imported):
+        response = client.post('/api/evaluations/7/review', headers=ADMIN, json={'cer_min': 0.2})
+        assert response.status_code == 200, response.text
+        assert response.json() == {'flagged': 3, 'jobs': [
+            {'job_id': 'j1', 'name': 'Volume', 'lines': 2, 'page_id': 1},
+            {'job_id': 'j2', 'name': 'Private', 'lines': 1, 'page_id': 3}]}
+        assert [r['line_id'] for r in imported.execute(
+            'SELECT line_id FROM review_flags ORDER BY line_id')] == [3, 4, 5]
+
     def test_a_dataset_the_sender_cannot_open_is_not_touched(self, client, imported):
         client.post('/api/evaluations/7/review', headers=ALICE, json={'cer_min': 0.3})
         assert [r['line_id'] for r in imported.execute('SELECT line_id FROM review_flags')] == []

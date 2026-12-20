@@ -101,24 +101,24 @@ test.describe('Scenario: who may start a run', () => {
     await expect(page.getByText('not permitted')).toHaveCount(0)
   })
 
-  test("an Annotator is not offered LLM reading, and a Manager given the dataset sets every agreement setting",
+  test('a Viewer is not offered LLM reading, and an Editor given the dataset sets every agreement setting',
     async ({ page }) => {
       test.setTimeout(90_000)
       const connection = uniqueName('Published settings')
       const seeded = await seedLlmConnection(connection, [PERFECT], DEV)
       await backendFetch(`/api/llm/connections/${seeded.id}`, json('PATCH', { shared: true }))
       const stamp = Date.now()
-      const annotator = `llm-annotator-${stamp}`
-      const manager = `llm-manager-${stamp}`
+      const viewer = `llm-viewer-${stamp}`
+      const editor = `llm-editor-${stamp}`
       const jobId = await seedDistinctPagesJob(uniqueName('Agreement settings'), 1, 220)
-      await shareJob(jobId, [annotator, manager])
+      await shareJob(jobId, [viewer, editor], { [viewer]: 'viewer', [editor]: 'editor' })
 
-      // Backend oracle: the agreement settings are a Manager's, not an Annotator's.
+      // Backend oracle: the agreement settings are an Editor's, not a Viewer's.
       const patchAs = (who: Record<string, string>, body: Record<string, unknown>) =>
         backendFetch(`/api/jobs/${jobId}`, json('PATCH', body, who))
-      await expect(patchAs(identity(annotator, 'annotator'), { llm_autocheck: true })).rejects.toThrow('403')
+      await expect(patchAs(identity(viewer, 'member'), { llm_autocheck: true })).rejects.toThrow('403')
 
-      await useSession(page.context(), seedSession('manager', manager))
+      await useSession(page.context(), seedSession('member', editor))
       await page.goto(`/jobs/${jobId}`)
       await expect(page.getByTestId('dataset-run')).toBeVisible()
       await datasetAction(page, 'llm-read-open')
@@ -132,8 +132,8 @@ test.describe('Scenario: who may start a run', () => {
       await waitForLlmReads(jobId, 1)
       expect((await backendFetch(`/api/jobs/${jobId}`, { headers: DEV })).llm_autocheck).toBe(true)
 
-      // The Annotator gets no Run menu: reading with LLMs is not theirs to start.
-      await useSession(page.context(), seedSession('annotator', annotator))
+      // The Viewer gets no Run menu: reading with LLMs is not theirs to start.
+      await useSession(page.context(), seedSession('member', viewer))
       await page.goto(`/jobs/${jobId}`)
       await expect(page.getByRole('heading', { name: /Agreement settings/ })).toBeVisible()
       await expect(page.getByTestId('dataset-run')).toHaveCount(0)
