@@ -66,7 +66,7 @@ def search(client, q, mode='fuzzy', reviewed=False, headers=ALICE):
 class TestIndex:
     def test_lists_the_live_pages_with_what_the_reader_needs_to_turn_and_filter_them(self, client):
         body = client.get('/api/jobs/j1/transcript', headers=ALICE).json()
-        assert body['job'] == {'id': 'j1', 'name': 'Volume I'}
+        assert body['job'] == {'id': 'j1', 'name': 'Volume I', 'my_role': 'manager'}
         assert body['pages'] == [
             {'id': 1, 'idx': 0, 'filename': 'p1.png', 'width': 800, 'height': 1100, 'rotation': 0,
              'lines': 3, 'checked': 1, 'with_text': 2, 'checked_with_text': 1},
