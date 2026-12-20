@@ -136,7 +136,7 @@ test.describe('Scenario: running a phase on one page', () => {
     // The runner can die on a page the API was happy to queue - a scan that moved, a
     // model that will not load. The dataset carries the reason; showing nothing leaves
     // the user with an emptied page and no idea it even ran.
-    await page.route(`**/api/jobs/${jobId}`, async (route) => {
+    await page.route((url) => url.pathname === `/api/jobs/${jobId}`, async (route) => {
       const job = await (await route.fetch()).json()
       await route.fulfill({ json: { ...job, status: 'error', error: 'the scan is missing' } })
     })
