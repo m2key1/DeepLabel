@@ -18,13 +18,15 @@ type RerunPhase = 'layout' | 'lines' | 'ocr'
 /** The dataset page's Re-run dialog, confirmed the way a person does it, and the dataset
  *  waited for until the runner is through. `keep` picks the second choice the detection
  *  phases ask: re-offer the text on what is found (true) or start the pages clean (false). */
-async function rerunFromDialog(page: Page, jobId: string, phase: RerunPhase, keep?: boolean) {
+async function rerunFromDialog(page: Page, jobId: string, phase: RerunPhase, keep?: boolean,
+  replaceSettled = false) {
   await page.goto(`/jobs/${jobId}`)
   await datasetAction(page, 'rerun-open')
   await page.locator(`[data-testid="rerun-phase"][data-phase="${phase}"]`).check()
   if (keep !== undefined) {
     await page.locator(`[data-testid="rerun-choice"][data-keep="${keep}"]`).check()
   }
+  if (replaceSettled) await page.getByTestId('rerun-replace-settled').check()
   const answer = page.waitForResponse((r) =>
     r.url().endsWith(`/api/jobs/${jobId}/rerun`) && r.request().method() === 'POST')
   await page.getByTestId('rerun-confirm').click()
@@ -96,17 +98,21 @@ test.describe('Scenario: detecting again and starting the pages clean', () => {
       expect(header1.text).toBe('Sample Header line 1')
       await correctLine(header1.id, 'Old correction')
 
-      // Re-offered once, as the careful answer promises: the correction rides the pool
-      // onto the line detected in the same place.
+      // A careful re-run keeps the corrected line itself: it is checked, and detection keeps
+      // a checked line (decision 394).
       await rerunFromDialog(page, jobId, 'lines', true)
       await expect.poll(async () => corrections(jobId, pageId))
         .toEqual([['Sample Header line 1', 'Old correction']])
+      expect((await pageLines(jobId, pageId)).filter((l) => l.corrected_text !== null).map((l) => l.id))
+        .toEqual([header1.id])
 
-      // Then asked to start clean - "corrected and checked are not offered again".
-      await rerunFromDialog(page, jobId, 'lines', false)
+      // Then asked to start clean - "corrected and checked are not offered again" - and to
+      // replace the checked line too, which detection otherwise keeps (decision 394).
+      await rerunFromDialog(page, jobId, 'lines', false, true)
       await expect.poll(async () => (await pageLines(jobId, pageId))
         .map((l) => [l.text, l.corrected_text, l.checked]))
         .toEqual(STUB_LINES.map((text) => [text, null, false]))
+      expect((await pageLines(jobId, pageId)).map((l) => l.id)).not.toContain(header1.id)
 
       const paragraph1 = (await pageLines(jobId, pageId))[3]
       expect(paragraph1.text).toBe('Sample Paragraph line 1')

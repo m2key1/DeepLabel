@@ -820,9 +820,8 @@ polygons) and *line tracing* (boundary lines, open or closed).
   page number or range (`1-40, 52`) to anyone who can edit the dataset, or from a selection in
   the page table with **Assign to…**. The dialog lists who has which pages and which nobody
   has. Once pages are handed out, the page table gains an **Assigned to** column and the
-  filters **Assigned to me**, **Unassigned** and one per person. An Editor's table lists
-  only the pages handed to them and the ones nobody has; a page of someone else's still opens
-  from a link or Search. In the page viewer, Next and Previous keep to the pages handed to
+  filters **Assigned to me**, **Unassigned** and one per person. Everyone's table lists every
+  page and whose it is; **Assigned to me** narrows it to theirs. In the page viewer, Next and Previous keep to the pages handed to
   you, whenever you have any. Someone taken out of the workspace, or off the dataset, gives
   their pages back.
 - **Handing in and signing off:** in the page viewer, the person a page is assigned to presses

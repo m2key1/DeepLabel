@@ -216,6 +216,8 @@ the version in the app's footer opens.
 - The header's "others online" pill keeps to one line beside a long breadcrumb (#197).
 - An admin's **Send to review** on an evaluation flags the lines instead of failing with a
   server error (#198).
+- docs/FEATURES.md says that everyone's page table lists every page and whose it is, as it has
+  since the role redesign, instead of keeping an Editor to their pages (#200).
 - Fixed frontend async races, resource leaks and UI state bugs: workspace settings now send
   derived phase and line-mode values instead of unchecked/disabled options, local file previews
   manage Object URLs safely across StrictMode remounts, Try recognition and profile picture

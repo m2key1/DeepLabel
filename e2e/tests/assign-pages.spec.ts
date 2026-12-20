@@ -15,18 +15,18 @@ async function assignmentsOf(jobId: string): Promise<Record<string, number[]>> {
 }
 
 test.describe('Scenario: a Manager hands out a volume\'s pages (#137)', () => {
-  test('ranges and a selection are handed out, and an Annotator keeps to their pages and the unassigned',
+  test('ranges and a selection are handed out, and an Editor sees every page and filters to theirs',
     async ({ browser }) => {
     const stamp = Date.now()
     const mona = `mona-${stamp}`
     const lena = `lena-${stamp}`
     const ben = `ben-${stamp}`
-    const monaSession = seedSession('manager', mona)
-    const lenaSession = seedSession('annotator', lena)
-    const benSession = seedSession('annotator', ben)
+    const monaSession = seedSession('member', mona)
+    const lenaSession = seedSession('member', lena)
+    const benSession = seedSession('member', ben)
     const workspace = await backendFetch('/api/groups', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...identity(mona, 'manager') },
+      headers: { 'Content-Type': 'application/json', ...identity(mona, 'member') },
       body: JSON.stringify({ name: uniqueName('Pfarre Gars') }),
     }) as { id: number }
     await shareGroup(workspace.id, [mona, lena, ben])
@@ -76,18 +76,21 @@ test.describe('Scenario: a Manager hands out a volume\'s pages (#137)', () => {
     await expect(page.locator(row(5))).toHaveCount(1)
     await monaContext.close()
 
-    // Lena's table holds her pages and the one nobody has, not Ben's.
+    // Lena's table holds every page and whose each is; Assigned to me narrows it to hers.
     const lenaContext = await browser.newContext()
     await useSession(lenaContext, lenaSession)
     const lenaPage = await lenaContext.newPage()
     await lenaPage.goto(`/jobs/${jobId}`)
-    await expect(lenaPage.locator('[data-page-row]')).toHaveCount(4)
-    for (const number of [1, 2, 4, 5]) await expect(lenaPage.locator(row(number))).toHaveCount(1)
-    await expect(lenaPage.locator(row(3))).toHaveCount(0)
-    await expect(lenaPage.getByTestId('page-filter-mine')).toHaveText('Assigned to me · 3')
-    await expect(lenaPage.getByTestId('page-filter-unassigned')).toHaveText('Unassigned · 1')
-    await expect(lenaPage.getByTestId(`page-filter-assigned:${ben}`)).toHaveCount(0)
+    await expect(lenaPage.locator('[data-page-row]')).toHaveCount(5)
     await expect(lenaPage.locator(row(1)).getByTestId('page-assignee')).toHaveText('You')
+    await expect(lenaPage.locator(row(3)).getByTestId('page-assignee')).toHaveText(ben)
+    await expect(lenaPage.getByTestId('page-filter-unassigned')).toHaveText('Unassigned · 1')
+    await expect(lenaPage.getByTestId(`page-filter-assigned:${ben}`)).toHaveText(new RegExp(`^[A-Z]{2}${ben} · 1$`))
+    await expect(lenaPage.getByTestId('page-filter-mine')).toHaveText('Assigned to me · 3')
+    await lenaPage.getByTestId('page-filter-mine').click()
+    await expect(lenaPage.locator('[data-page-row]')).toHaveCount(3)
+    for (const number of [1, 2, 4]) await expect(lenaPage.locator(row(number))).toHaveCount(1)
+    await expect(lenaPage.locator(row(3))).toHaveCount(0)
 
     // Next keeps to her pages: from page 2 past Ben's page 3 to her page 4, and no further.
     await openViewer(lenaPage, jobId, ids[1])
