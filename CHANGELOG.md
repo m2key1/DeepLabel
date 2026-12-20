@@ -211,6 +211,8 @@ the version in the app's footer opens.
   Editor rather than a Reviewer (#193).
 - Rerun is offered only to someone granted hardware to train on, and the training form says
   so and keeps Next disabled for someone without (#196).
+- On a narrow screen a long workspace name is cut short, whole on hover, instead of running
+  over its dataset and member counts and squeezing its actions onto two lines (#194).
 - Fixed frontend async races, resource leaks and UI state bugs: workspace settings now send
   derived phase and line-mode values instead of unchecked/disabled options, local file previews
   manage Object URLs safely across StrictMode remounts, Try recognition and profile picture

@@ -1018,10 +1018,11 @@ export function JobsPage() {
             data-testid="section-toggle"
             onClick={() => toggleSection(key)}
             aria-expanded={!collapsed.has(key)}
-            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap font-serif text-sm font-semibold text-ink hover:text-accent-ink"
+            title={title}
+            className="flex min-w-0 items-center gap-1.5 whitespace-nowrap font-serif text-sm font-semibold text-ink hover:text-accent-ink"
           >
-            <span className={`inline-block transition-transform ${collapsed.has(key) ? '' : 'rotate-90'}`}>▸</span>
-            {renamingGroup === group?.id ? null : title}
+            <span className={`inline-block shrink-0 transition-transform ${collapsed.has(key) ? '' : 'rotate-90'}`}>▸</span>
+            {renamingGroup === group?.id ? null : <span className="truncate">{title}</span>}
           </button>
           {group?.sandbox_of && (
             <span data-testid="sandbox-private" className={chipClass()}
@@ -1032,7 +1033,7 @@ export function JobsPage() {
           )}
           {prefix && (
             <span data-testid="shared-prefix" title={`Every name here starts with ${prefix}`}
-                  className="rounded border border-dashed border-line px-1.5 font-mono text-[10px] text-ink-subtle">
+                  className="shrink-0 rounded border border-dashed border-line px-1.5 font-mono text-[10px] text-ink-subtle">
               {prefix}
             </span>
           )}
@@ -1049,7 +1050,7 @@ export function JobsPage() {
               className="rounded border border-accent bg-ground px-1 py-0.5 text-sm font-semibold focus:outline-none"
             />
           )}
-          <span className="whitespace-nowrap text-xs text-ink-subtle">
+          <span className="shrink-0 whitespace-nowrap text-xs text-ink-subtle">
             {count} dataset{count === 1 ? '' : 's'}
           </span>
           {zone?.hint && (
@@ -1061,16 +1062,16 @@ export function JobsPage() {
         {group && (group.shared_with?.length ?? 0) > 0 && (canManage ? (
           <button data-testid="group-shared" title={`Members: ${group.shared_with.join(', ')}`}
                   onClick={() => setMembersOf({ kind: 'workspace', group })}
-                  className="whitespace-nowrap text-xs text-ink-subtle hover:text-accent-ink hover:underline">
+                  className="shrink-0 whitespace-nowrap text-xs text-ink-subtle hover:text-accent-ink hover:underline">
             {memberCount(group)}
           </button>
         ) : (
           <span data-testid="group-shared" title={`Members: ${group.shared_with.join(', ')}`}
-                className="whitespace-nowrap text-xs text-ink-subtle">
+                className="shrink-0 whitespace-nowrap text-xs text-ink-subtle">
             {memberCount(group)}
           </span>
         ))}
-        <span className="ml-auto flex items-center gap-1">
+        <span className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap">
           {group && canEdit && takesNewDatasets(group, user, isAdmin) && (
             <Link to={newDatasetIn(group)} data-testid="new-dataset-in" title={newDatasetTitle(group, user)}
                   aria-label={newDatasetTitle(group, user)} className={buttonClass({ variant: 'ghost', size: 'xs' })}>

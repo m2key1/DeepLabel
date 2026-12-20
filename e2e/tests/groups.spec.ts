@@ -189,3 +189,34 @@ test.describe('Scenario: one change applied to a whole group', () => {
     await expect(page.getByTestId('group-settings-save')).toBeEnabled()
   })
 })
+
+test.describe('Scenario: a workspace heading on a narrow screen', () => {
+  test('a long workspace name gives way to its counts and actions, which stay whole (#194)', async ({ page }) => {
+    const name = uniqueName('Pfarrbücher der Diözese Linz, Matriken und Schematismen')
+    const group = await createGroup(name)
+    await moveJobToGroup(await seedCompletedJob(uniqueName('Heading set'), 1), group.id)
+    await shareGroup(group.id, ['bob'])
+    await page.setViewportSize({ width: 1024, height: 860 })
+    await page.goto('/')
+
+    const header = page.locator(`[data-testid="list-section"][data-title="${name}"]`).getByTestId('section-header')
+    const datasets = header.getByText('1 dataset', { exact: true })
+    const members = header.getByTestId('group-shared')
+    await expect(datasets).toBeVisible()
+    // Its owner and bob.
+    await expect(members).toHaveText('2 members')
+    const [counted, shared] = [(await datasets.boundingBox())!, (await members.boundingBox())!]
+    expect(counted.x + counted.width).toBeLessThanOrEqual(shared.x)
+    // Each action keeps to one line: "Select all" stands as tall as "Run…".
+    const selectAll = (await header.getByRole('button', { name: 'Select all' }).boundingBox())!
+    const run = (await header.getByTestId('group-run').boundingBox())!
+    expect(selectAll.height).toBe(run.height)
+    // The name is what gives way: cut short, and whole on hover.
+    const toggle = header.getByTestId('section-toggle')
+    await expect(toggle).toHaveAttribute('title', name)
+    expect(await toggle.evaluate((button) => {
+      const shown = button.lastElementChild as HTMLElement
+      return shown.scrollWidth > shown.clientWidth
+    })).toBe(true)
+  })
+})
