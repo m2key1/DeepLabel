@@ -190,6 +190,13 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- Line detection no longer replaces a line a person drew, reshaped or checked: re-detection
+  after a box is edited, a page's **Line detection** run and a dataset re-run from line
+  detection keep those lines and only add what they find elsewhere. The page Run menu and the
+  Re-run dialog offer **Replace drawn and checked lines too** for the old behaviour (#186).
+- A re-run, page run, re-read or line re-detection is refused with the model backend's error
+  when a backend it needs does not answer, instead of emptying the pages and failing in the
+  runner (#187).
 - Fixed frontend async races, resource leaks and UI state bugs: workspace settings now send
   derived phase and line-mode values instead of unchecked/disabled options, local file previews
   manage Object URLs safely across StrictMode remounts, Try recognition and profile picture

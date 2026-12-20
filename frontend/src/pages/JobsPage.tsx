@@ -192,7 +192,8 @@ const PREVIEW_LABEL: Record<string, string> = {
   elements_edited: 'Hand-edited boxes',
   elements: 'Boxes to re-detect in',
   pages: 'Pages',
-  hand_edited: 'Hand-drawn lines replaced',
+  hand_edited: 'Hand-edited lines replaced',
+  settled: 'Drawn or checked lines, kept',
 }
 
 /** Which datasets a run leaves alone and why, once per reason: "job is already queued or

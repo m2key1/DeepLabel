@@ -124,7 +124,8 @@ class TestOffer:
         assert (found['layout']['from']['name'], found['layout']['to']['name']) == ('YOLO-L 4', 'YOLO-L 5')
         assert (found['layout']['boxes'], found['layout']['lines'], found['layout']['layout_checked']) == (2, 4, 1)
         assert (found['lines']['from']['name'], found['lines']['to']['name']) == ('LineNet 1', 'LineNet 2')
-        assert (found['lines']['lines'], found['lines']['corrected']) == (4, 1)
+        # Line detection keeps the checked line 4 (decision 394), so it replaces the other three.
+        assert (found['lines']['lines'], found['lines']['corrected'], found['lines']['settled']) == (3, 1, 1)
 
     def test_a_step_the_dataset_does_not_run_is_not_offered(self, client):
         api, conn = client

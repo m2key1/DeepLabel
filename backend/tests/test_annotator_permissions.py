@@ -187,7 +187,7 @@ class TestRerunAndCheckedLineProtection:
         conn.commit()
         assert api.post('/api/pages/2/run', json={'phase': 'lines'}, headers=ANNOTATOR).status_code == 200
 
-    def test_annotator_cannot_discard_checked_lines_on_rerun_page_run_redetect_or_line_reocr(self, stack):
+    def test_annotator_cannot_discard_checked_lines_on_rerun_page_run_or_line_reocr(self, stack):
         api, conn = stack
         conn.execute('UPDATE lines SET checked = 1 WHERE id = 1')
         conn.execute('UPDATE elements SET lines_bbox = NULL WHERE id = 1')
@@ -195,20 +195,40 @@ class TestRerunAndCheckedLineProtection:
 
         assert api.post('/api/jobs/j-text/rerun', json={'from_phase': 'ocr', 'keep_checked': False},
                         headers=ANNOTATOR).status_code == 403
-        assert api.post('/api/jobs/j-text/rerun', json={'from_phase': 'lines'},
+        assert api.post('/api/jobs/j-text/rerun', json={'from_phase': 'lines', 'keep_checked': False},
                         headers=ANNOTATOR).status_code == 403
         assert api.post('/api/jobs/j-text/rerun', json={'from_phase': 'layout'},
                         headers=ANNOTATOR).status_code == 403
-        assert api.post('/api/jobs/j-text/redetect', headers=ANNOTATOR).status_code == 403
         assert api.post('/api/pages/1/run', json={'phase': 'layout'}, headers=ANNOTATOR).status_code == 403
-        assert api.post('/api/pages/1/run', json={'phase': 'lines'}, headers=ANNOTATOR).status_code == 403
-        assert api.post('/api/jobs/j-text/pages/run', json={'phase': 'lines', 'page_ids': [1]},
+        assert api.post('/api/pages/1/run', json={'phase': 'lines', 'keep_checked': False},
+                        headers=ANNOTATOR).status_code == 403
+        assert api.post('/api/jobs/j-text/pages/run', json={'phase': 'lines', 'page_ids': [1], 'keep_checked': False},
                         headers=ANNOTATOR).status_code == 403
         # Single-line re-OCR stays Annotator and up (and unchecks an uncorrected checked line).
         assert api.post('/api/lines/2/reocr', headers=ANNOTATOR).status_code == 200
         # Manager can still discard checked lines.
         assert api.post('/api/jobs/j-text/rerun', json={'from_phase': 'ocr', 'keep_checked': False},
                         headers=MANAGER).status_code == 200
+
+
+    @pytest.mark.parametrize('path, body', [
+        ('/api/jobs/j-text/rerun', {'from_phase': 'lines'}),
+        ('/api/jobs/j-text/redetect', None),
+        ('/api/pages/1/run', {'phase': 'lines'}),
+        ('/api/jobs/j-text/pages/run', {'phase': 'lines', 'page_ids': [1]}),
+    ])
+    def test_annotator_may_detect_lines_again_where_the_checked_ones_are_kept(self, stack, path, body):
+        """Line detection keeps a checked line unless told to replace it (decision 394), so
+        nothing an Annotator may not discard is at stake."""
+        api, conn = stack
+        conn.execute('UPDATE lines SET checked = 1 WHERE id = 1')
+        conn.execute('UPDATE elements SET lines_bbox = NULL WHERE id = 1')
+        conn.commit()
+
+        response = api.post(path, json=body, headers=ANNOTATOR)
+
+        assert response.status_code == 200, response.text
+        assert tuple(conn.execute('SELECT deleted, checked FROM lines WHERE id = 1').fetchone()) == (0, 1)
 
 
 class TestRunAndPageRevertPermissions:

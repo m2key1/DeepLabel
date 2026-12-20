@@ -21,7 +21,9 @@ async function paragraphOf(jobId: string, pageId: number) {
 }
 
 test.describe('Scenario: re-detecting lines under a corrected element', () => {
-  test('a correction survives re-detection and comes back verified when the line barely moved',
+  // A checked line is kept as it is (decision 394), so these correct without checking:
+  // what is under test is the pool carrying a correction onto the line that replaces it.
+  test('a correction survives re-detection and comes back when the line barely moved',
     async ({ page: _page }) => {
       const jobId = await seedCompletedJob(uniqueName('Redetect keeps'), 1)
       const [pageId] = await jobPageIds(jobId)
@@ -30,7 +32,7 @@ test.describe('Scenario: re-detecting lines under a corrected element', () => {
 
       const first = paragraph.lines[0]
       expect(first.text).toBe('Sample Paragraph line 1')
-      await correctLine(first.id, 'Corrected by hand')
+      await correctLine(first.id, 'Corrected by hand', false)
 
       await setElementBbox(paragraph.id, BARELY_MOVED)
       await redetectLines(jobId, pageId)
@@ -44,18 +46,18 @@ test.describe('Scenario: re-detecting lines under a corrected element', () => {
       expect(after.lines[0]).toMatchObject({
         text: 'Sample Paragraph line 1',
         corrected_text: 'Corrected by hand',
-        checked: true,
+        checked: false,
       })
     })
 
-  test('a correction whose line was reshaped is offered, not silently re-verified',
+  test('a correction whose line was reshaped is offered, not written onto the new line',
     async ({ page: _page }) => {
       const jobId = await seedCompletedJob(uniqueName('Redetect reshapes'), 1)
       const [pageId] = await jobPageIds(jobId)
       const paragraph = await paragraphOf(jobId, pageId)
 
       const first = paragraph.lines[0]
-      await correctLine(first.id, 'Corrected by hand')
+      await correctLine(first.id, 'Corrected by hand', false)
 
       await setElementBbox(paragraph.id, RESHAPED)
       await redetectLines(jobId, pageId)
@@ -71,18 +73,19 @@ test.describe('Scenario: re-detecting lines under a corrected element', () => {
       const human = candidates.filter((c) => c.source === 'human')
       expect(human).toHaveLength(1)
       expect(human[0]).toMatchObject({
-        text: 'Corrected by hand', line_id: after.lines[0].id, checked: true,
+        text: 'Corrected by hand', line_id: after.lines[0].id, checked: false,
       })
     })
 })
 
 test.describe('Scenario: asking for a re-detection from the dataset page', () => {
-  test('the dialog promises the corrections are kept, and they are', async ({ page }) => {
+  test('the dialog promises the checked line and the corrections are kept, and they are', async ({ page }) => {
     const jobId = await seedCompletedJob(uniqueName('Redetect dialog'), 1)
     const [pageId] = await jobPageIds(jobId)
     const paragraph = await paragraphOf(jobId, pageId)
-    await correctLine(paragraph.lines[0].id, 'Corrected by hand')
-    await correctLine(paragraph.lines[1].id, 'Also corrected')
+    const [checked, corrected] = paragraph.lines.map((l: { id: number }) => l.id)
+    await correctLine(checked, 'Corrected by hand')
+    await correctLine(corrected, 'Also corrected', false)
     await setElementBbox(paragraph.id, BARELY_MOVED)
 
     await page.goto(`/jobs/${jobId}`)
@@ -91,15 +94,20 @@ test.describe('Scenario: asking for a re-detection from the dataset page', () =>
     const run = await openDatasetMenu(page, 'dataset-run')
     await expect(run.getByRole('button').first()).toHaveAccessibleName('Re-detect lines in 1 box')
     await run.getByTestId('redetect-open').click()
+    await expect(page.getByTestId('redetect-kept')).toHaveText('Lines a person drew or checked are kept: 1.')
     await expect(page.getByTestId('redetect-corrections'))
-      .toContainText('2 correction(s) inside those boxes are kept and re-attached')
+      .toContainText('1 correction(s) inside those boxes are kept: put back where the box barely moved')
     await page.getByRole('button', { name: 'Re-detect', exact: true }).click()
 
+    // Backend oracle: the checked line kept its row; the corrected one was replaced and its
+    // correction put back on the line found in its place.
+    await expect.poll(async () => {
+      const lines = (await paragraphOf(jobId, pageId)).lines
+      return lines.map((l: { id: number; corrected_text: string | null; checked: boolean }) =>
+        [l.id === checked ? 'kept' : l.id === corrected ? 'old' : 'new', l.corrected_text, l.checked])
+    }, { timeout: 30_000 }).toEqual([
+      ['kept', 'Corrected by hand', true], ['new', 'Also corrected', false], ['new', null, false]])
     await waitForJobStatus(jobId, 'done')
-    const after = await paragraphOf(jobId, pageId)
-    expect(after.lines.map((l: { corrected_text: string | null }) => l.corrected_text))
-      .toEqual(['Corrected by hand', 'Also corrected', null])
-    expect(after.lines.map((l: { checked: boolean }) => l.checked)).toEqual([true, true, false])
   })
 })
 
@@ -108,7 +116,7 @@ test.describe('Scenario: a line read twice by the model', () => {
     const jobId = await seedCompletedJob(uniqueName('Read again'), 1)
     const [pageId] = await jobPageIds(jobId)
     const paragraph = await paragraphOf(jobId, pageId)
-    await correctLine(paragraph.lines[0].id, 'Corrected by hand')
+    await correctLine(paragraph.lines[0].id, 'Corrected by hand', false)
 
     // The stub reads a line as "Sample <class> line <n>", so re-classing the element is
     // how a scenario makes the next run read the same lines differently.

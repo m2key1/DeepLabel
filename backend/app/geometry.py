@@ -618,6 +618,18 @@ def overlap_area(first: list, second: list) -> float:
     return min(_shared_area(first, second), polygon_area(first), polygon_area(second))
 
 
+def same_place(first: list, second: list) -> bool:
+    """Whether two line regions are one line found twice: they share at least half of the
+    smaller one. A detection split or merged differently from a drawn line still counts."""
+    overlap = overlap_area(first, second)
+    return overlap > 0 and overlap >= 0.5 * min(polygon_area(first), polygon_area(second))
+
+
+def uncovered(polygons: list, kept: list) -> list:
+    """The detected polygons that are not a kept line found again."""
+    return [polygon for polygon in polygons if not any(same_place(polygon, line) for line in kept)]
+
+
 def iou(first: list, second: list) -> float:
     """Intersection over union of two line regions. Symmetric, unlike coverage: a box that
     grew to swallow another covers it completely but still scores low here, which is what

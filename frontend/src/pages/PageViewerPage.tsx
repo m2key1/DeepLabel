@@ -3500,10 +3500,10 @@ export function PageViewerPage() {
     </div>
   )
 
-  const runPhase = async (phase: PagePhase) => {
+  const runPhase = async (phase: PagePhase, keepChecked: boolean) => {
     if (!page || runningJob) return
     try {
-      await runPagePhase(page.id, phase)
+      await runPagePhase(page.id, phase, keepChecked)
       waitForJobThenReload()
     } catch (e) {
       setError((e as Error).message)

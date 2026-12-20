@@ -2046,6 +2046,13 @@ def is_person(author: str) -> bool:
     return not author.startswith(MACHINE_AUTHORS)
 
 
+def settled_line(alias: str = '') -> str:
+    """A line detection leaves alone, as a WHERE condition: one a person drew, reshaped or
+    checked (decision 394)."""
+    column = f'{alias}.' if alias else ''
+    return f'({column}by_hand = 1 OR {column}checked = 1)'
+
+
 def person_author_sql(column: str = 'author') -> str:
     """is_person as a WHERE condition, for counting people's revisions in SQL."""
     return ' AND '.join(f"{column} NOT LIKE '{prefix}%'" for prefix in MACHINE_AUTHORS)

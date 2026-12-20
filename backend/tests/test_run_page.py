@@ -71,7 +71,7 @@ def page(conn):
 def test_the_cost_of_each_phase_is_said_before_anything_runs(client):
     assert client.get('/api/pages/1/run', headers=ALICE).json() == {
         'layout': {'elements': 1, 'lines': 3, 'corrections': 1, 'checked': 1},
-        'lines': {'lines': 3, 'corrections': 1, 'checked': 1},
+        'lines': {'lines': 3, 'corrections': 1, 'checked': 1, 'settled': 1},
         'ocr': {'unchecked': 2, 'checked': 1},
     }
 
@@ -97,7 +97,7 @@ class TestWhatEachPhaseTouches:
     def test_each_phase_counts_only_what_it_replaces(self, client):
         assert client.get('/api/pages/1/run', headers=ALICE).json() == {
             'layout': {'elements': 2, 'lines': 5, 'corrections': 2, 'checked': 2},
-            'lines': {'lines': 3, 'corrections': 1, 'checked': 1},
+            'lines': {'lines': 3, 'corrections': 1, 'checked': 1, 'settled': 1},
             'ocr': {'unchecked': 2, 'checked': 1},
         }
 
@@ -112,7 +112,7 @@ class TestWhatEachPhaseTouches:
 
         costs = client.get('/api/pages/1/run', headers=ALICE).json()
 
-        assert costs['lines'] == {'lines': 3, 'corrections': 1, 'checked': 1}
+        assert costs['lines'] == {'lines': 3, 'corrections': 1, 'checked': 1, 'settled': 1}
         assert costs['layout'] == {'elements': 2, 'lines': 6, 'corrections': 2, 'checked': 2}
         assert costs['ocr'] == {'unchecked': 3, 'checked': 1}
 
@@ -148,7 +148,8 @@ class TestLines:
     def test_it_points_the_detector_at_every_box_without_touching_the_page(self, client, conn):
         response = run(client, 'lines')
 
-        assert response.json() == {'ok': True, 'phase': 'lines', 'lines': 3, 'corrections': 1, 'checked': 1}
+        assert response.json() == {'ok': True, 'phase': 'lines', 'lines': 3, 'corrections': 1, 'checked': 1,
+                                   'settled': 1}
         assert conn.execute('SELECT lines_bbox FROM elements WHERE id = 1').fetchone()[0] is None
         # The boxes stay: this replaces what is inside them, not the layout itself.
         assert conn.execute('SELECT deleted FROM elements WHERE id = 1').fetchone()[0] == 0
@@ -295,9 +296,9 @@ class TestRunningManyPagesAtOnce:
         """)
         conn.commit()
 
-    def run_pages(self, client, phase, page_ids, headers=ALICE):
+    def run_pages(self, client, phase, page_ids, headers=ALICE, keep_checked=True):
         return client.post('/api/jobs/j1/pages/run',
-                           json={'phase': phase, 'page_ids': page_ids}, headers=headers)
+                           json={'phase': phase, 'page_ids': page_ids, 'keep_checked': keep_checked}, headers=headers)
 
     def test_every_page_given_is_staged_and_the_dataset_is_queued_once(self, client, conn):
         response = self.run_pages(client, 'ocr', [1, 2])
@@ -370,8 +371,9 @@ class TestRunningManyPagesAtOnce:
 
         assert self.run_pages(client, 'ocr', [1, 2], headers={**BOB, 'X-Auth-Role': 'viewer'}).status_code == 403
         assert job(conn)['status'] == 'done'
-        # A Reviewer can re-read unchecked lines, but cannot discard checked lines on page 1.
-        assert self.run_pages(client, 'lines', [1], headers=BOB).status_code == 403
+        # A Reviewer can re-read unchecked lines, but cannot discard checked lines on page 1:
+        # line detection keeps them unless told to replace them too (decision 394).
+        assert self.run_pages(client, 'lines', [1], headers=BOB, keep_checked=False).status_code == 403
         assert self.run_pages(client, 'ocr', [1, 2], headers=BOB).status_code == 200
 
     def test_a_dataset_already_running_is_refused(self, client, conn):
@@ -409,7 +411,7 @@ class TestAPageLayoutFoundNothingOn:
     def test_the_lines_layout_would_replace_are_counted_though_there_is_no_box(self, client):
         assert client.get('/api/pages/1/run', headers=ALICE).json() == {
             'layout': {'elements': 0, 'lines': 3, 'corrections': 1, 'checked': 1},
-            'lines': {'lines': 3, 'corrections': 1, 'checked': 1},
+            'lines': {'lines': 3, 'corrections': 1, 'checked': 1, 'settled': 1},
             'ocr': {'unchecked': 2, 'checked': 1},
         }
 
@@ -421,11 +423,20 @@ class TestAPageLayoutFoundNothingOn:
         assert page(conn)['status'] == 'layout_done'
 
     def test_the_bucket_it_would_duplicate_is_dropped_first(self, client, conn):
+        conn.execute('UPDATE lines SET checked = 0')
+        conn.commit()
         assert self.orphans(conn) == [2]
 
         run(client, 'lines')
 
         assert self.orphans(conn) == []
+        assert [r['id'] for r in conn.execute('SELECT id FROM lines WHERE deleted = 0')] == []
+
+    def test_a_bucket_holding_a_checked_line_stays_with_only_that_line(self, client, conn):
+        run(client, 'lines')
+
+        assert self.orphans(conn) == [2]
+        assert [r['id'] for r in conn.execute('SELECT id FROM lines WHERE deleted = 0')] == [2]
 
     def test_what_those_lines_said_is_kept_to_be_offered_again(self, client, conn):
         run(client, 'lines')

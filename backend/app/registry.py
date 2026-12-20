@@ -39,14 +39,18 @@ def default_model(conn, task: str):
         'SELECT * FROM models WHERE task = ? AND is_default = 1 AND archived = 0', (task,)).fetchone()
 
 
+def chosen_model(conn, job: dict, task: str):
+    """The model a job's run uses for a task: the job's selected one, else the task's default."""
+    column = JOB_MODEL_COLUMNS[task]
+    row = get_model(conn, job[column]) if job.get(column) else None
+    return row if row is not None else default_model(conn, task)
+
+
 def chosen_models(conn, job: dict) -> dict:
-    """Env for a job's process: the id of the job's selected model per task, else the
-    task's default."""
+    """Env for a job's process: the id of the model chosen_model picks per task."""
     env = {}
-    for task, column in JOB_MODEL_COLUMNS.items():
-        row = get_model(conn, job[column]) if job.get(column) else None
-        if row is None:
-            row = default_model(conn, task)
+    for task in JOB_MODEL_COLUMNS:
+        row = chosen_model(conn, job, task)
         if row is not None:
             env[MODEL_ID_ENV[task]] = str(row['id'])
     return env

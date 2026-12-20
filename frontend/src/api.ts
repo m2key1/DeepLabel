@@ -320,10 +320,13 @@ export interface JobDetail extends Job {
  *  layout re-run, but layout stays as it is set, so with it off lines span the whole page. */
 export type RerunPhase = 'layout' | 'start' | 'lines' | 'ocr' | 'align'
 
+/** What a re-run from a phase discards - the same counts it reports once it has run. */
 export interface RerunPreview {
   lines: number
   corrected: number
   checked: number
+  /** Line re-runs: every line a person drew or checked, kept unless asked to replace them too. */
+  settled?: number
   layout_checked: number
   elements_edited: number
 }
@@ -1128,8 +1131,11 @@ export interface PurgeManifest {
 export interface StaleLines {
   elements: number
   pages: number
+  /** Corrections on the lines re-detection replaces. */
   corrected: number
-  checked?: number
+  /** Lines a person drew or checked, which re-detection keeps. */
+  settled: number
+  /** Lines a person edited but neither drew nor checked, which it replaces. */
   hand_edited: number
 }
 
@@ -1611,8 +1617,12 @@ export function addPagesFromPath(
 }
 
 /** With `onlyMissing`, the counts are over the pages `fromPhase` has not run on. */
-export function rerunPreview(jobId: string, fromPhase?: MissedStep, onlyMissing = false): Promise<RerunPreview> {
-  return request(`/api/jobs/${jobId}/rerun${onlyMissing ? `?from_phase=${fromPhase}&only_missing=true` : ''}`)
+export function rerunPreview(jobId: string, fromPhase: RerunPhase, onlyMissing = false,
+                             keepChecked = true): Promise<RerunPreview> {
+  const params = new URLSearchParams({ from_phase: fromPhase })
+  if (onlyMissing) params.set('only_missing', 'true')
+  if (!keepChecked) params.set('keep_checked', 'false')
+  return request(`/api/jobs/${jobId}/rerun?${params}`)
 }
 
 /** The steps a dataset can run on just the pages they have not run on. */
@@ -1624,7 +1634,8 @@ export function stepsNotRun(jobId: string): Promise<StepsNotRun> {
   return request(`/api/jobs/${jobId}/steps-not-run`)
 }
 
-/** `keepChecked` spares the lines somebody has read from an OCR re-run; `keepText`
+/** `keepChecked` spares the lines somebody has checked from an OCR re-run, and those
+ *  somebody drew or checked from a line re-run; `keepText`
  *  puts the text of the lines a detection replaces into the pool, to be re-offered on
  *  whatever it finds. Both default to the careful answer, as they do on the server. */
 export function rerunJob(
@@ -1680,6 +1691,8 @@ export interface NewerModelOffer {
   /** Layout and lines: what detecting again replaces. */
   lines?: number
   corrected?: number
+  /** Lines: the lines a person drew or checked, which detecting again keeps. */
+  settled?: number
   boxes?: number
   layout_checked?: number
 }
@@ -4310,7 +4323,9 @@ export type PagePhase = 'layout' | 'lines' | 'ocr'
 /** What running each phase on a page would replace, so the menu can say it beforehand. */
 export interface PageRunCosts {
   layout: { elements: number; lines: number; corrections: number; checked?: number }
-  lines: { lines: number; corrections: number; checked?: number }
+  /** `settled`: the lines a person drew or checked, which line detection keeps unless
+   *  asked to replace them too. */
+  lines: { lines: number; corrections: number; checked?: number; settled: number }
   ocr: { unchecked: number; checked: number }
 }
 
@@ -4319,9 +4334,10 @@ export function getPageRunCosts(pageId: number): Promise<PageRunCosts> {
 }
 
 /** Run one phase on one page, whether or not it has run there before. What it overwrites
- *  goes to the page's pool first, so corrections come back onto what is detected next. */
-export function runPagePhase(pageId: number, phase: PagePhase): Promise<{ ok: boolean }> {
-  return request(`/api/pages/${pageId}/run`, json('POST', { phase }))
+ *  goes to the page's pool first, so corrections come back onto what is detected next.
+ *  Line detection keeps the lines a person drew or checked unless `keepChecked` is off. */
+export function runPagePhase(pageId: number, phase: PagePhase, keepChecked = true): Promise<{ ok: boolean }> {
+  return request(`/api/pages/${pageId}/run`, json('POST', { phase, keep_checked: keepChecked }))
 }
 
 export interface PagesRun {

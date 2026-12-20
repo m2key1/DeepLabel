@@ -2,7 +2,8 @@ import type { Page } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 import { openSettings, phaseBox, saveSettings } from '../helpers/dataset-settings'
 import {
-  UNASSIGNED_LINES, backendFetch, getJob, getPageDetail, jobPageIds, pageLines, seedCompletedJob, uniqueName, waitForJobStatus,
+  UNASSIGNED_LINES, backendFetch, correctLine, getJob, getPageDetail, jobPageIds, pageLines, seedCompletedJob, uniqueName,
+  waitForJobStatus,
 } from '../helpers/api'
 import { datasetAction } from '../helpers/dataset'
 
@@ -83,5 +84,43 @@ test.describe('Scenario: starting over once layout is switched off', () => {
     expect(await getJob(jobId)).toMatchObject({
       status: 'done', run_layout: false, run_lines: true, run_ocr: true, line_mode: 'per_page',
     })
+  })
+})
+
+test.describe('Scenario: re-running line detection over a line a person checked', () => {
+  test('keeps the checked line, and replaces it only when told to', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('Re-run keeps checked'), 1)
+    const [pageId] = await jobPageIds(jobId)
+    const [checked, ...rest] = (await pageLines(jobId, pageId)).map((l) => l.id)
+    await correctLine(checked, 'Verified by hand')
+
+    await page.goto(`/jobs/${jobId}`)
+    await datasetAction(page, 'rerun-open')
+    await expect(page.locator('[data-testid="rerun-phase"][data-phase="lines"]')).toBeChecked()
+    const replace = page.getByTestId('rerun-replace-settled')
+    const choices = page.getByTestId('rerun-choices')
+    await expect(replace).not.toBeChecked()
+    await expect(choices).toContainText('Detection replaces 5 lines and keeps the 1 a person drew or checked')
+    await replace.check()
+    await expect(choices).toContainText('Detection replaces every line on 6 of them')
+    await replace.uncheck()
+
+    const answer = page.waitForResponse((r) =>
+      r.url().endsWith(`/api/jobs/${jobId}/rerun`) && r.request().method() === 'POST')
+    await page.getByTestId('rerun-confirm').click()
+    expect((await answer).request().postDataJSON()).toMatchObject({ from_phase: 'lines', keep_checked: true })
+    expect((await answer).status()).toBe(200)
+
+    // Backend oracle: the checked line kept its row and its reading; the other five were
+    // detected again under new rows.
+    await expect.poll(async () => {
+      const lines = await pageLines(jobId, pageId)
+      return {
+        checked: lines.find((l) => l.id === checked)?.corrected_text ?? null,
+        oldStillThere: rest.filter((id) => lines.some((l) => l.id === id)).length,
+        count: lines.length,
+      }
+    }, { timeout: 30_000 }).toEqual({ checked: 'Verified by hand', oldStillThere: 0, count: 6 })
+    await waitForJobStatus(jobId, 'done')
   })
 })

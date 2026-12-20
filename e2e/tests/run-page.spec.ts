@@ -1,6 +1,6 @@
 import { test, expect } from '../helpers/test'
 import {
-  correctLine, getPageDetail, jobPageIds, pageLines, pageRendition, seedCompletedJob,
+  correctLine, drawLine, getPageDetail, jobPageIds, pageLines, pageRendition, seedCompletedJob,
   seedJobWithoutPipeline, setTranscriptView, uniqueName, waitForJobStatus,
 } from '../helpers/api'
 import { pngSize, scanPng } from '../helpers/image'
@@ -85,6 +85,48 @@ test.describe('Scenario: running a phase on one page', () => {
       (await pageLines(jobId, pageId)).find((l) => l.id === first.id)?.corrected_text,
     { timeout: 30_000 }).toBe('Verified by hand')
   })
+
+  test('line detection keeps the lines a person drew or checked, unless told to replace them too',
+    async ({ page }) => {
+      const jobId = await seedCompletedJob(uniqueName('Keeps drawn lines'), 1)
+      const [pageId] = await jobPageIds(jobId)
+      const detected = (await pageLines(jobId, pageId)).map((l) => l.id)
+      const checked = detected[0]
+      await correctLine(checked, 'Verified by hand')
+      // In the Paragraph, in the gap the stub leaves between its first two lines.
+      const drawn = (await drawLine(pageId, [[0.1, 0.4], [0.9, 0.4], [0.9, 0.44], [0.1, 0.44]])).id
+      const settled = [checked, drawn]
+      const lineState = async () => {
+        const ids = (await pageLines(jobId, pageId)).map((l) => l.id)
+        return {
+          settled: settled.filter((id) => ids.includes(id)),
+          detectedStillThere: detected.slice(1).filter((id) => ids.includes(id)).length,
+          count: ids.length,
+        }
+      }
+      expect(await lineState()).toEqual({ settled, detectedStillThere: 5, count: 7 })
+
+      await openViewer(page, jobId, pageId)
+      await openRunMenu(page)
+      await expect(phase(page, 'lines')).toContainText('replaces 5, keeps 2 drawn or checked')
+      await expect(page.getByTestId('run-replace-settled')).not.toBeChecked()
+      await phase(page, 'lines').click()
+
+      // Backend oracle: the two settled lines kept their rows, the other five were found
+      // again under new ones, and nothing was found a second time on top of the checked line.
+      await expect.poll(lineState, { timeout: 30_000 })
+        .toEqual({ settled, detectedStillThere: 0, count: 7 })
+      await waitForJobStatus(jobId, 'done')
+
+      await page.reload()
+      await openRunMenu(page)
+      await page.getByTestId('run-replace-settled').check()
+      await expect(phase(page, 'lines')).toContainText('replaces 7 lines')
+      await phase(page, 'lines').click()
+
+      await expect.poll(lineState, { timeout: 30_000 })
+        .toEqual({ settled: [], detectedStillThere: 0, count: 6 })
+    })
 
   test('a run that fails in the runner says why, instead of going quiet', async ({ page }) => {
     const jobId = await seedJobWithoutPipeline(uniqueName('Run fails'))

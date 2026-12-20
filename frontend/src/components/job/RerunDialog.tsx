@@ -60,21 +60,29 @@ export function RerunDialog({
   const [loss, setLoss] = useState<RerunPreview | null>(null)
   const [keepChecked, setKeepChecked] = useState(true)
   const [keepText, setKeepText] = useState(true)
+  const [replaceSettled, setReplaceSettled] = useState(false)
+  // Kept apart from the preview, so the box to tick stays put while its numbers are re-read.
+  const [settled, setSettled] = useState(0)
   const [onlyMissing, setOnlyMissing] = useState(startOnMissing && firstMissed !== undefined)
   const missed = (MISSED_STEPS as RerunPhase[]).includes(from) ? notRun?.[from as MissedStep] ?? 0 : 0
   const scoped = onlyMissing && missed > 0
+  // A line re-run keeps the lines a person drew or checked unless told to replace them too.
+  const keepsSettled = from !== 'lines' || !replaceSettled
 
   useEffect(() => {
     setLoss(null)
-    rerunPreview(jobId, from as MissedStep, scoped).then(setLoss).catch((e: Error) => onError(e.message))
-  }, [jobId, from, scoped, onError])
+    rerunPreview(jobId, from, scoped, keepsSettled)
+      .then((next) => { setLoss(next); setSettled(next.settled ?? 0) })
+      .catch((e: Error) => onError(e.message))
+  }, [jobId, from, scoped, keepsSettled, onError])
 
   // Which second choice the phase asks for, if any. Alignment reads what is there and
   // replaces nothing, so it asks nothing.
   const choices = from === 'ocr' ? OCR_CHOICES : from === 'align' ? null : DETECT_CHOICES
   const chosen = from === 'ocr' ? keepChecked : keepText
   const pick = from === 'ocr' ? setKeepChecked : setKeepText
-  const destructive = choices !== null && !chosen
+  const offersReplace = from === 'lines' && settled > 0
+  const destructive = (choices !== null && !chosen) || (offersReplace && replaceSettled)
   const dropsBoxes = from === 'layout' || from === 'start'
   const pastSignOff = dropsBoxes && (loss?.layout_checked ?? 0) > 0
   const discardsChecked = (loss?.checked ?? 0) > 0 && (
@@ -84,7 +92,9 @@ export function RerunDialog({
 
   const run = () => {
     onClose()
-    rerunJob(jobId, from, pastSignOff, { keepChecked, keepText, onlyMissing: scoped })
+    rerunJob(jobId, from, pastSignOff, {
+      keepChecked: from === 'lines' ? keepsSettled : keepChecked, keepText, onlyMissing: scoped,
+    })
       .then(onDone)
       .catch((e: Error) => onError(e.message))
   }
@@ -120,6 +130,14 @@ export function RerunDialog({
                       checked={onlyMissing} onChange={setOnlyMissing} />
         </div>
       )}
+      {offersReplace && (
+        <div className="mb-3">
+          <CheckField data-testid="rerun-replace-settled"
+                      label="Replace drawn and checked lines too"
+                      help={`Unticked, detection keeps ${plural(settled, 'line')} a person drew or checked`}
+                      checked={replaceSettled} onChange={setReplaceSettled} />
+        </div>
+      )}
       {loss === null ? (
         <p className="mb-3 text-sm text-ink-muted">Checking what this discards…</p>
       ) : choices === null ? (
@@ -132,7 +150,10 @@ export function RerunDialog({
         <div data-testid="rerun-choices" className="mb-3 space-y-1.5 border-t border-line pt-3 text-sm">
           {from !== 'ocr' && (
             <p className="mb-2 text-ink-muted">
-              Detection replaces every line on {loss.lines.toLocaleString()} of them; the rows
+              {offersReplace && keepsSettled
+                ? <>Detection replaces {plural(loss.lines, 'line')} and keeps the {settled.toLocaleString()} a
+                  person drew or checked</>
+                : <>Detection replaces every line on {loss.lines.toLocaleString()} of them</>}; the rows
               themselves stay in the history either way.
             </p>
           )}

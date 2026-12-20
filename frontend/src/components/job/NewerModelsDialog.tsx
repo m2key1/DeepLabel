@@ -16,7 +16,8 @@ function effect(offer: NewerModelOffer): { text: string; replaces: boolean } {
   const corrections = offer.corrected
     ? ` Their ${plural(offer.corrected, 'correction')} are kept and offered on the new lines.` : ''
   if (offer.task === 'lines') {
-    return { text: `Replaces ${plural(offer.lines ?? 0, 'line')} on every page.${corrections}`, replaces: true }
+    const kept = offer.settled ? ` Lines a person drew or checked are kept: ${offer.settled}.` : ''
+    return { text: `Replaces ${plural(offer.lines ?? 0, 'line')} on every page.${corrections}${kept}`, replaces: true }
   }
   const signOff = offer.layout_checked
     ? ` ${plural(offer.layout_checked, 'page')} marked layout complete lose that mark.` : ''

@@ -6,7 +6,6 @@ interface RedetectDialogProps {
   jobId: string
   stale: StaleLines
   autoRedetect: boolean
-  canDiscardChecked?: boolean
   onAutoRedetect: (value: boolean) => void
   onClose: () => void
   onDone: () => void
@@ -14,9 +13,8 @@ interface RedetectDialogProps {
 }
 
 export function RedetectDialog({
-  jobId, stale, autoRedetect, canDiscardChecked = true, onAutoRedetect, onClose, onDone, onError,
+  jobId, stale, autoRedetect, onAutoRedetect, onClose, onDone, onError,
 }: RedetectDialogProps) {
-  const blocked = !canDiscardChecked && (stale.checked ?? 0) > 0
   const run = () => {
     onClose()
     redetectLines(jobId).then(onDone).catch((e: Error) => onError(e.message))
@@ -31,18 +29,18 @@ export function RedetectDialog({
         </p>
         {stale.corrected > 0 && (
           <p data-testid="redetect-corrections">
-            {stale.corrected} correction(s) inside those boxes are kept and re-attached, verified
-            again only where the box barely moved.
+            {stale.corrected} correction(s) inside those boxes are kept: put back where the box barely
+            moved, and offered as readings where it moved more.
+          </p>
+        )}
+        {stale.settled > 0 && (
+          <p data-testid="redetect-kept">
+            Lines a person drew or checked are kept: {stale.settled.toLocaleString()}.
           </p>
         )}
         {stale.hand_edited > 0 && (
           <p className="text-warn">
             {stale.hand_edited} hand-edited line(s) are replaced. Their text is kept.
-          </p>
-        )}
-        {blocked && (
-          <p data-testid="redetect-checked-blocked" className="text-warn">
-            {stale.checked} checked line(s) inside those boxes would be replaced. Only a Manager may discard checked lines.
           </p>
         )}
       </div>
@@ -62,7 +60,7 @@ export function RedetectDialog({
         <button onClick={onClose} className={modalBtn}>
           Cancel
         </button>
-        <button onClick={run} disabled={blocked} className={stale.hand_edited > 0 ? modalDangerBtn : modalPrimaryBtn}>
+        <button onClick={run} className={stale.hand_edited > 0 ? modalDangerBtn : modalPrimaryBtn}>
           Re-detect
         </button>
       </div>

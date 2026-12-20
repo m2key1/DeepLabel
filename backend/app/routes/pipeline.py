@@ -4,8 +4,8 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app import (candidates, characters, config, ingest, keying, layout_classes, newer_models, page_types, registry,
-                 store)
+from app import (backend_client, candidates, characters, config, ingest, keying, layout_classes, newer_models,
+                 page_types, registry, store)
 from app.caches import counted_page
 from app.deps import (current_user, get_db, get_user, require_job_access, require_job_role, require_page_access,
                       role_on_job, role_reaches)
@@ -14,28 +14,29 @@ router = APIRouter(tags=['pipeline'])
 
 
 def _stale_lines(conn, job_id: str) -> dict:
-    """Elements whose lines no longer match their geometry, and what re-detecting
-    them would cost. Corrections are destroyed by re-detection - the line rows go,
-    and training.backfill prunes their pairs on the next start - so they are counted
-    up front, the same way the re-run preview does it."""
+    """Elements whose lines no longer match their geometry, and what re-detecting them
+    would cost. Re-detection keeps the lines a person drew or checked (decision 394) and
+    replaces the rest, whose corrections go with the rows - training.backfill prunes their
+    pairs on the next start - so they are counted up front, as the re-run preview does."""
     where = (f'FROM elements e JOIN pages p ON e.page_id = p.id '
              f'WHERE p.job_id = ? AND p.deleted = 0 AND {layout_classes.STALE_LINES_SQL}')
     args = (job_id, *layout_classes.STALE_LINES_ARGS)
+    under = f'l.deleted = 0 AND l.element_id IN (SELECT e.id {where})'
+    replaced = f'{under} AND NOT {store.settled_line("l")}'
     elements = conn.execute(f'SELECT COUNT(*) c {where}', args).fetchone()['c']
     corrected = conn.execute(
-        f"SELECT COUNT(*) c FROM lines l WHERE l.deleted = 0 AND l.corrected_text IS NOT NULL "
-        f"AND trim(l.corrected_text) != '' AND l.element_id IN (SELECT e.id {where})", args).fetchone()['c']
+        f"SELECT COUNT(*) c FROM lines l WHERE {replaced} AND l.corrected_text IS NOT NULL "
+        f"AND trim(l.corrected_text) != ''", args).fetchone()['c']
     pages = conn.execute(f'SELECT COUNT(DISTINCT e.page_id) c {where}', args).fetchone()['c']
-    checked = conn.execute(
-        f'SELECT COUNT(*) c FROM lines l WHERE l.deleted = 0 AND l.checked = 1 '
-        f'AND l.element_id IN (SELECT e.id {where})', args).fetchone()['c']
-    # Lines under stale elements that a human drew or reshaped - re-detection replaces them.
+    settled = conn.execute(
+        f'SELECT COUNT(*) c FROM lines l WHERE {under} AND {store.settled_line("l")}', args).fetchone()['c']
+    # Lines a person edited but neither drew nor checked - re-detection replaces them.
     hand_edited = conn.execute(
         f"SELECT COUNT(DISTINCT r.target_id) c FROM revisions r JOIN lines l ON l.id = r.target_id "
-        f"WHERE r.target_type = 'line' AND {store.person_author_sql('r.author')} "
-        f"AND l.deleted = 0 AND l.element_id IN (SELECT e.id {where})", args).fetchone()['c']
+        f"WHERE r.target_type = 'line' AND {store.person_author_sql('r.author')} AND {replaced}",
+        args).fetchone()['c']
     return {'elements': elements, 'pages': pages, 'corrected': corrected,
-            'checked': checked, 'hand_edited': hand_edited}
+            'settled': settled, 'hand_edited': hand_edited}
 
 
 @router.get('/api/jobs/{job_id}/redetect')
@@ -74,8 +75,7 @@ def redetect_one(conn, job_id: str, user: dict | None = None) -> dict:
     if user is not None:
         require_runner(conn, job, user)
     stale = redetect_cost(conn, job)
-    if user is not None and stale['checked'] > 0:
-        require_discard_checked(conn, job, user)
+    require_answering(conn, job, ('lines', 'ocr') if job['run_ocr'] else ('lines',))
     # Clear lines_bbox on the currently-stale elements so this explicit request is
     # honoured even when auto_redetect is off (phase_relines then keys on NULL).
     conn.execute(
@@ -107,12 +107,6 @@ def redetect_lines(job_id: str, body: Redetect | None = None, conn=Depends(get_d
                             (body.page_id, job_id)).fetchone()
         if page is None:
             raise HTTPException(404, 'page not in job')
-        checked = conn.execute(
-            "SELECT COUNT(*) c FROM lines l JOIN elements e ON l.element_id = e.id "
-            "WHERE e.page_id = ? AND e.kind = 'content' AND e.deleted = 0 AND l.deleted = 0 AND l.checked = 1",
-            (body.page_id,)).fetchone()['c']
-        if checked > 0:
-            require_discard_checked(conn, job, me)
         conn.execute("UPDATE elements SET lines_bbox = NULL "
                      "WHERE page_id = ? AND kind = 'content' AND deleted = 0", (body.page_id,))
     try:
@@ -212,6 +206,7 @@ def reocr_one(conn, job_id: str, scope: str, user: dict) -> dict:
     if scope not in ('pending', 'unchecked'):
         raise HTTPException(400, 'scope must be pending or unchecked')
     require_reocr_work(conn, job, scope)
+    require_answering(conn, job, ('ocr',))
     if scope == 'unchecked':
         conn.execute(
             'UPDATE lines SET needs_ocr = 1 WHERE checked = 0 AND deleted = 0 AND element_id IN ('
@@ -268,12 +263,14 @@ def _layout_checked_pages(conn, job_id: str, among: str = '1') -> int:
         (job_id,)).fetchone()['c']
 
 
-def _rerun_counts(conn, job_id: str, among: str = '1') -> dict:
-    """What a re-run would touch, over the pages `among` names - all of them by default."""
+def _rerun_counts(conn, job_id: str, among: str = '1', lines: str = '1') -> dict:
+    """What a re-run would touch, over the pages `among` names - all of them by default -
+    and the lines `lines` names among them. `settled` counts every line on those pages a
+    person drew or checked."""
     q = ('SELECT COUNT(*) c FROM lines l JOIN elements e ON l.element_id = e.id '
          'JOIN pages p ON e.page_id = p.id WHERE p.job_id = ? AND p.deleted = 0 AND e.deleted = 0 AND l.deleted = 0 '
          f'AND p.id IN (SELECT id FROM pages WHERE {among})')
-    one = lambda extra='': conn.execute(q + extra, (job_id,)).fetchone()['c']
+    one = lambda extra='': conn.execute(f'{q} AND {lines}{extra}', (job_id,)).fetchone()['c']
     layout_checked = _layout_checked_pages(conn, job_id, among)
     edited = conn.execute(
         'SELECT COUNT(DISTINCT r.target_id) c FROM revisions r JOIN elements e ON e.id = r.target_id '
@@ -283,6 +280,7 @@ def _rerun_counts(conn, job_id: str, among: str = '1') -> dict:
         (job_id,)).fetchone()['c']
     return {'lines': one(), 'corrected': one(' AND l.corrected_text IS NOT NULL'),
             'checked': one(' AND l.checked = 1'),
+            'settled': conn.execute(f'{q} AND {store.settled_line("l")}', (job_id,)).fetchone()['c'],
             'layout_checked': layout_checked, 'elements_edited': edited}
 
 
@@ -298,10 +296,17 @@ def kept_by_type(from_phase: str | None) -> str:
     return page_types.runs(from_phase) if from_phase in page_types.STEPS else '1'
 
 
-def rerun_discards(conn, job_id: str, from_phase: str, only_missing: bool = False) -> dict:
+def rerun_discards(conn, job_id: str, from_phase: str, only_missing: bool = False,
+                   keep_checked: bool = True) -> dict:
     """What re-running from this phase throws away, in the re-run preview's terms: over the
-    pages the step has not run on, where the re-run is of those alone."""
-    counts = _rerun_counts(conn, job_id, _missing(from_phase) if only_missing else kept_by_type(from_phase))
+    pages the step has not run on, where the re-run is of those alone. A line re-run keeps
+    the lines a person drew or checked unless `keep_checked` is off, and says how many
+    there are, kept or not."""
+    keeps = from_phase == 'lines' and keep_checked
+    among = _missing(from_phase) if only_missing else kept_by_type(from_phase)
+    counts = _rerun_counts(conn, job_id, among, f'NOT {store.settled_line("l")}' if keeps else '1')
+    if from_phase != 'lines':
+        del counts['settled']
     if from_phase in REMATCH_PHASES:
         return {**counts, 'corrected': 0, 'layout_checked': 0, 'elements_edited': 0}
     return counts
@@ -320,13 +325,13 @@ def require_rerun(conn, job: dict, from_phase: str, force: bool, among: str = '1
 
 @router.get('/api/jobs/{job_id}/rerun')
 def rerun_preview(job_id: str, from_phase: str | None = None, only_missing: bool = False,
-                  conn=Depends(get_db), user: dict = Depends(current_user)):
+                  keep_checked: bool = True, conn=Depends(get_db), user: dict = Depends(current_user)):
     """What a re-run would discard, so the UI can confirm with real numbers - over the pages
-    a step has not run on, where the re-run is of those alone."""
+    a step has not run on, where the re-run is of those alone. The re-run reports the same."""
     require_job_access(conn, job_id, user)
     if store.get_job(conn, job_id) is None:
         raise HTTPException(404)
-    return _rerun_counts(conn, job_id, _missing(from_phase) if only_missing else kept_by_type(from_phase))
+    return rerun_discards(conn, job_id, from_phase, only_missing, keep_checked)
 
 
 def _missing(from_phase: str | None) -> str:
@@ -422,7 +427,38 @@ def switch_on_phase(conn, job: dict, phase: str) -> None:
 
 
 def rerun_discards_checked(from_phase: str, keep_checked: bool = True) -> bool:
-    return from_phase in ('layout', 'start', 'lines') or (from_phase == 'ocr' and not keep_checked)
+    return from_phase in BOX_PHASES or (from_phase in ('lines', 'ocr') and not keep_checked)
+
+
+# The model tasks a re-run from each phase goes on to run, before the dataset's own
+# switches: OCR runs after detection only where the dataset reads its lines.
+RERUN_TASKS = {'layout': ('layout', 'lines'), 'start': ('layout', 'lines'), 'lines': ('lines',), 'ocr': ('ocr',)}
+
+
+def rerun_tasks(job: dict, from_phase: str) -> tuple:
+    tasks = RERUN_TASKS.get(from_phase, ())
+    if from_phase == 'start' and not job['run_layout']:
+        tasks = ('lines',)
+    if from_phase in BOX_PHASES + ('lines',) and job['run_ocr']:
+        tasks += ('ocr',)
+    return tasks
+
+
+def require_answering(conn, job: dict, tasks) -> None:
+    """Refuse before anything is discarded or queued when a model backend the run needs
+    does not answer (decision 395): the runner would fail on it and leave the pages
+    emptied. A model run in-process has nothing to ask."""
+    if ingest.is_tile_task(job['task']):
+        return
+    for task in tasks:
+        model = registry.chosen_model(conn, job, task)
+        client = backend_client.client_for(conn, model['id']) if model is not None else None
+        if client is None:
+            continue
+        try:
+            client.info()
+        except backend_client.BackendError as error:
+            raise HTTPException(503, f'the {task} model is not answering: {error.message}') from None
 
 
 def rerun_one(conn, job_id: str, from_phase: str, force: bool, user: str,
@@ -439,9 +475,10 @@ def rerun_one(conn, job_id: str, from_phase: str, force: bool, user: str,
     reset_to, match = RERUN_FROM[body.from_phase]
     match = _missing(body.from_phase) if only_missing else f'{match} AND {kept_by_type(body.from_phase)}'
     require_rerun(conn, job, body.from_phase, body.force, match)
-    discarded = rerun_discards(conn, job_id, body.from_phase, only_missing)
+    discarded = rerun_discards(conn, job_id, body.from_phase, only_missing, body.keep_checked)
     if auth is not None and rerun_discards_checked(body.from_phase, body.keep_checked) and discarded['checked'] > 0:
         require_discard_checked(conn, job, auth)
+    require_answering(conn, job, rerun_tasks(job, body.from_phase))
     since = store.begin_span(conn)
     # Deleted pages must never be handed back to the runner.
     pages = f"SELECT id FROM pages WHERE job_id = ? AND deleted = 0 AND {match}"
@@ -468,8 +505,11 @@ def rerun_one(conn, job_id: str, from_phase: str, force: bool, user: str,
     elif not realign:
         # Soft-delete rather than DELETE, for the same reason the boxes are: detection
         # that finds fewer lines than it replaced would otherwise take every correction
-        # on them with it, past recovery.
+        # on them with it, past recovery. A line re-run keeps the lines a person drew or
+        # checked unless told otherwise (decision 394).
         scope = f'element_id IN (SELECT id FROM elements WHERE page_id IN ({pages}))'
+        if body.from_phase == 'lines' and body.keep_checked:
+            scope += f' AND NOT {store.settled_line()}'
         stale = [r['id'] for r in conn.execute(
             f'SELECT id FROM lines WHERE deleted = 0 AND {scope}', (job_id,))]
         conn.execute(f'UPDATE lines SET deleted = 1 WHERE {scope}', (job_id,))
@@ -485,7 +525,7 @@ def rerun_one(conn, job_id: str, from_phase: str, force: bool, user: str,
                 candidates.set_aside(conn, page_id)
         if body.from_phase == 'lines':
             # Detection files the lines outside every box into a fresh orphan bucket, so
-            # the old one would stand empty beside it.
+            # an old one left empty would stand beside it.
             for page_id in reset_pages:
                 _drop_orphan_buckets(conn, page_id, f'system:rerun@{user}')
     if body.from_phase in BOX_PHASES:
@@ -573,10 +613,14 @@ def newer_models_run(job_id: str, body: NewerModelsRun, conn=Depends(get_db),
     for task in set(offered) - tasks:
         conn.execute('INSERT OR REPLACE INTO declined_models (job_id, task, model_id) VALUES (?, ?, ?)',
                      (job_id, task, offered[task]['to']['id']))
-    if first == 'ocr':
-        result = reocr_one(conn, job_id, 'unchecked', user)
-    else:
-        result = rerun_one(conn, job_id, first, force, user['username'], auth=user)
+    try:
+        if first == 'ocr':
+            result = reocr_one(conn, job_id, 'unchecked', user)
+        else:
+            result = rerun_one(conn, job_id, first, force, user['username'], auth=user)
+    except HTTPException:
+        conn.rollback()
+        raise
     conn.commit()
     if first != 'ocr':
         drop_box_crops(job_id, first)
@@ -585,11 +629,12 @@ def newer_models_run(job_id: str, body: NewerModelsRun, conn=Depends(get_db),
 
 def _line_tally(conn, page_id: int, holders: str):
     """How many live lines the page's elements matching `holders` hold, how many of those a
-    person has corrected, and how many are checked."""
+    person has corrected, how many are checked, and how many a person drew or checked."""
     return conn.execute(
         'SELECT COUNT(*) lines, '
         "COALESCE(SUM(l.corrected_text IS NOT NULL AND trim(l.corrected_text) != ''), 0) corrections, "
-        'COALESCE(SUM(l.checked = 1), 0) checked '
+        'COALESCE(SUM(l.checked = 1), 0) checked, '
+        f'COALESCE(SUM({store.settled_line("l")}), 0) settled '
         'FROM lines l JOIN elements e ON l.element_id = e.id '
         f'WHERE e.page_id = ? AND e.deleted = 0 AND l.deleted = 0 AND {holders}',
         (page_id,)).fetchone()
@@ -613,7 +658,7 @@ def _page_costs(conn, page_id: int) -> dict:
                    'lines': everything['lines'], 'corrections': everything['corrections'],
                    'checked': everything['checked']},
         'lines': {'lines': redetected['lines'], 'corrections': redetected['corrections'],
-                  'checked': redetected['checked']},
+                  'checked': redetected['checked'], 'settled': redetected['settled']},
         # A verified line is the corpus; re-reading never touches one.
         'ocr': {'unchecked': readable['lines'] - readable['checked'],
                 'checked': readable['checked']},
@@ -631,11 +676,18 @@ def run_costs(page_id: int, conn=Depends(get_db), user: dict = Depends(current_u
 
 class RunPhase(BaseModel):
     phase: str
+    # Line detection keeps the lines a person drew or checked; off replaces them too.
+    keep_checked: bool = True
 
 
 class RunPages(BaseModel):
     phase: str
     page_ids: list[int]
+    keep_checked: bool = True
+
+
+# The model tasks a page run goes on to run: it gives the page everything after the phase.
+PAGE_RUN_TASKS = {'layout': ('layout', 'lines', 'ocr'), 'lines': ('lines', 'ocr'), 'ocr': ('ocr',)}
 
 
 PHASES = ('layout', 'lines', 'ocr')
@@ -674,20 +726,32 @@ def _runnable_job(conn, job_id: str, user: dict) -> dict:
 
 
 def _drop_orphan_buckets(conn, page_id: int, author: str) -> None:
-    """The invisible element a page's lines live in when layout found nothing. Soft-deleted
-    like any other, so its history stays and the next detection inserts a fresh one rather
-    than adding a second set of lines beside the old."""
+    """The invisible elements a page's lines live in outside every box, once their lines
+    are gone. Soft-deleted like any other, so their history stays and the next detection
+    inserts a fresh one rather than adding a second set of lines beside the old. One still
+    holding a line detection keeps stays."""
     stale = [r['id'] for r in conn.execute(
-        "SELECT id FROM elements WHERE page_id = ? AND kind = 'orphan' AND deleted = 0",
+        "SELECT id FROM elements e WHERE page_id = ? AND kind = 'orphan' AND deleted = 0 "
+        'AND NOT EXISTS (SELECT 1 FROM lines l WHERE l.element_id = e.id AND l.deleted = 0)',
         (page_id,))]
-    conn.execute("UPDATE elements SET deleted = 1 WHERE page_id = ? AND kind = 'orphan' "
-                 'AND deleted = 0', (page_id,))
+    for element_id in stale:
+        conn.execute('UPDATE elements SET deleted = 1 WHERE id = ?', (element_id,))
     for element_id in stale:
         store.log_element(conn, element_id, author, 'delete')
 
 
+def _discard_page_lines(conn, page_id: int, author: str, which: str) -> None:
+    """Soft-delete the live lines on a page that `which` names, each with its revision."""
+    gone = [r['id'] for r in conn.execute(
+        'SELECT l.id FROM lines l JOIN elements e ON e.id = l.element_id '
+        f'WHERE e.page_id = ? AND e.deleted = 0 AND l.deleted = 0 AND {which}', (page_id,))]
+    for line_id in gone:
+        conn.execute('UPDATE lines SET deleted = 1 WHERE id = ?', (line_id,))
+        store.log_line(conn, line_id, author, 'delete')
+
+
 def _stage_page_run(conn, page, phase: str, username: str, can_discard_checked: bool = True,
-                    job_name: str = '') -> None:
+                    job_name: str = '', keep_checked: bool = True) -> None:
     """Put one page back to the state `phase` selects, keeping whatever that phase is about
     to overwrite. Every reason to refuse is checked before the first write, so a page that
     cannot run leaves nothing behind - which is what lets a batch skip it and carry on.
@@ -709,7 +773,8 @@ def _stage_page_run(conn, page, phase: str, username: str, can_discard_checked: 
         if not readable['unchecked']:
             raise NotRunnable(400, 'every line on this page is already checked'
                               if readable['checked'] else 'there are no lines on this page')
-    elif not can_discard_checked and _page_costs(conn, page_id)[phase]['checked'] > 0:
+    elif not can_discard_checked and (phase == 'layout' or not keep_checked) \
+            and _page_costs(conn, page_id)[phase]['checked'] > 0:
         raise NotRunnable(403, f'only a Manager may discard checked lines on {job_name or "this dataset"}')
 
     candidates.capture_page(conn, page_id)
@@ -730,17 +795,24 @@ def _stage_page_run(conn, page, phase: str, username: str, can_discard_checked: 
         conn.execute("UPDATE pages SET status = 'ingested', layout_checked = 0 WHERE id = ?",
                      (page_id,))
     elif phase == 'lines':
+        author = f'system:run@{username}'
+        if not keep_checked:
+            # Detection keeps the lines a person drew or checked; asked to replace them too,
+            # they go now, and what they said waits in the pool like the rest.
+            _discard_page_lines(conn, page_id, author, store.settled_line('l'))
         # Forgetting what the lines were detected against is how phase_relines is asked for
         # an element; it replaces the lines of exactly the elements it is pointed at.
         pointed_at = conn.execute("UPDATE elements SET lines_bbox = NULL WHERE page_id = ? "
                                   "AND kind = 'content' AND deleted = 0", (page_id,)).rowcount
         if not pointed_at:
             # Layout found no box here, so there is nothing for phase_relines to re-detect
-            # inside and it would pass the page by. Its lines sit in one orphan bucket
-            # instead: drop that and send the page back to the line phase, which detects
-            # across the whole scan when there are no boxes. What they said is already in
-            # the pool, and comes back onto whatever is found this time.
-            _drop_orphan_buckets(conn, page_id, f'system:run@{username}')
+            # inside and it would pass the page by. Its lines sit in orphan buckets instead:
+            # drop the lines detection replaces, and the buckets left empty, and send the
+            # page back to the line phase, which detects across the whole scan when there
+            # are no boxes. What they said is already in the pool, and comes back onto
+            # whatever is found this time.
+            _discard_page_lines(conn, page_id, author, f"e.kind = 'orphan' AND NOT {store.settled_line('l')}")
+            _drop_orphan_buckets(conn, page_id, author)
             conn.execute("UPDATE pages SET status = 'layout_done' WHERE id = ?", (page_id,))
     else:
         conn.execute(
@@ -778,9 +850,10 @@ def run_page(page_id: int, body: RunPhase, conn=Depends(get_db),
     job = _runnable_job(conn, page['job_id'], user)
     can_discard = role_reaches(role_on_job(conn, page['job_id'], user), 'manager')
     costs = _page_costs(conn, page_id)
+    require_answering(conn, job, PAGE_RUN_TASKS[body.phase])
     since = store.begin_span(conn)
     try:
-        _stage_page_run(conn, page, body.phase, user['username'], can_discard, job['name'])
+        _stage_page_run(conn, page, body.phase, user['username'], can_discard, job['name'], body.keep_checked)
     except NotRunnable as exc:
         raise HTTPException(exc.status, exc.reason)
     _queue(conn, page['job_id'])
@@ -814,12 +887,14 @@ def run_pages(job_id: str, body: RunPages, conn=Depends(get_db),
             raise HTTPException(404, f'no such page in this dataset: {page_id}')
         keying.refuse(conn, 'page', page_id, user)
         chosen.append(held[page_id])
+    require_answering(conn, job, PAGE_RUN_TASKS[body.phase])
     staged, skipped = [], []
     first_status = 400
     since = store.begin_span(conn)
     for page in chosen:
         try:
-            _stage_page_run(conn, page, body.phase, user['username'], can_discard, job['name'])
+            _stage_page_run(conn, page, body.phase, user['username'], can_discard, job['name'],
+                            body.keep_checked)
         except NotRunnable as exc:
             if not skipped:
                 first_status = exc.status

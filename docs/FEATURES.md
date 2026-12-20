@@ -315,6 +315,15 @@ source and pages. Changes apply to the next run; nothing already recognised is t
 - A map dataset keeps a smaller **Settings**: its name, and its tile size if it cut its own tiles.
 - **Re-run** a phase over the dataset (from the **Run** menu on its page), a selection of
   pages, or a single page. The dialog says what will be replaced before it runs.
+- Line detection keeps the lines a person drew, reshaped or checked, and adds only what it
+  finds elsewhere: on a re-run from line detection, on a page's **Line detection** run, and
+  when lines are re-detected after a box is drawn or reshaped. Tick **Replace drawn and
+  checked lines too** in the Re-run dialog or the page's **Run** menu to replace them as well;
+  discarding checked lines that way takes a Manager. A layout re-run still replaces every box
+  and line.
+- Before anything is discarded or queued, a run asks each model backend it needs whether it
+  answers. When one does not, the run is refused with that backend's error and the pages keep
+  what they have.
 - A dataset's **History** tab lists its runs, newest first: each time it was queued, what
   started it (a re-run, a page run, a re-read), who did, the steps it went through and how
   many lines and boxes it changed. **Its pages** opens the page table on the pages it

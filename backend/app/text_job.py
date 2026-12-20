@@ -341,6 +341,33 @@ def _reading_key(poly):
     return (sum(pt[1] for pt in poly) / len(poly), sum(pt[0] for pt in poly) / len(poly))
 
 
+def _kept_lines(conn, page_id: int):
+    """The live lines on a page that detection leaves alone (decision 394)."""
+    return conn.execute(
+        'SELECT l.id, l.element_id, l.order_idx, l.polygon FROM lines l JOIN elements e ON e.id = l.element_id '
+        f'WHERE e.page_id = ? AND e.deleted = 0 AND l.deleted = 0 AND {store.settled_line("l")}',
+        (page_id,)).fetchall()
+
+
+def _insert_among(conn, job_id: str, author: str, element_id: int, polygons: list, kept: list) -> int:
+    """Insert detected lines into an element in reading order among the lines it keeps.
+    A kept line's place alone is derived and goes unlogged, as resequence_lines leaves it.
+    Returns how many went in."""
+    placed = sorted([(json.loads(line['polygon']), line) for line in kept] + [(poly, None) for poly in polygons],
+                    key=lambda item: _reading_key(item[0]))
+    for order_idx, (poly, line) in enumerate(placed):
+        if line is None:
+            cur = conn.execute('INSERT INTO lines (element_id, order_idx, polygon) VALUES (?,?,?)',
+                               (element_id, order_idx, json.dumps(poly)))
+            store.log_revision(conn, 'line', cur.lastrowid, job_id, author, 'create',
+                               {'id': cur.lastrowid, 'element_id': element_id, 'order_idx': order_idx,
+                                'polygon': poly, 'text': None, 'corrected_text': None,
+                                'confidence': None, 'checked': False})
+        elif line['order_idx'] != order_idx:
+            conn.execute('UPDATE lines SET order_idx = ? WHERE id = ?', (order_idx, line['id']))
+    return len(polygons)
+
+
 def detect_lines(conn, job_id: str, stage, line_mode: str, img, elements):
     """What the line model finds on a page, the way its dataset reads it: in each element's
     crop, or once on the whole page and routed to the elements. Elements read as one box
@@ -384,16 +411,9 @@ def phase_lines(conn, job_id: str, stage, line_mode: str):
         "SELECT COUNT(*) c FROM elements e JOIN pages p ON e.page_id = p.id "
         "WHERE p.job_id = ? AND p.deleted = 0 AND e.deleted = 0 AND e.kind = 'content'", (job_id,)).fetchone()['c']
 
-    def insert_lines(element_id, polygons):
+    def insert_lines(element_id, polygons, kept=()):
         nonlocal total_lines
-        for order_idx, poly in enumerate(sorted(polygons, key=_reading_key)):
-            cur = conn.execute('INSERT INTO lines (element_id, order_idx, polygon) VALUES (?,?,?)',
-                               (element_id, order_idx, json.dumps(poly)))
-            store.log_revision(conn, 'line', cur.lastrowid, job_id, stage.author, 'create',
-                               {'id': cur.lastrowid, 'element_id': element_id, 'order_idx': order_idx,
-                                'polygon': poly, 'text': None, 'corrected_text': None,
-                                'confidence': None, 'checked': False})
-            total_lines += 1
+        total_lines += _insert_among(conn, job_id, stage.author, element_id, polygons, kept)
 
     for page in pages:
         img = open_rgb(page['source_file'])
@@ -402,9 +422,15 @@ def phase_lines(conn, job_id: str, stage, line_mode: str):
             (page['id'],)).fetchall()
         el_boxes, polygons_per_element, orphans = detect_lines(conn, job_id, stage, line_mode, img, elements)
         _full_bbox_lines(elements, el_boxes, polygons_per_element)
+        # A line re-run leaves the lines a person drew or checked: what is found on top of
+        # one of them is that line again, wherever detection filed it.
+        kept = _kept_lines(conn, page['id'])
+        kept_polygons = [json.loads(line['polygon']) for line in kept]
+        orphans = geometry.uncovered(orphans, kept_polygons)
 
         for element, polygons in zip(elements, polygons_per_element):
-            insert_lines(element['id'], polygons)
+            insert_lines(element['id'], geometry.uncovered(polygons, kept_polygons),
+                         [line for line in kept if line['element_id'] == element['id']])
             conn.execute('UPDATE elements SET lines_bbox = bbox WHERE id = ?', (element['id'],))
             done += 1
 
@@ -472,24 +498,25 @@ def phase_relines(conn, job_id: str, stage, stale):
         # page, which would disturb elements that are not stale.
         polygons_per_element, _ = lines_in_elements(stage, img, elements, el_boxes, rings=_rings(conn, job_id, elements))
 
+        kept_on_page = _kept_lines(conn, page_id)
+        kept_polygons = [json.loads(line['polygon']) for line in kept_on_page]
         for element, polygons in zip(elements, polygons_per_element):
             # Whatever was read or corrected under this element goes to the pool first;
             # rematch below gives it back to whichever new line covers the same place.
             candidates.capture_element(conn, element['id'])
-            # Soft-delete: a detection that finds fewer lines than it replaced must not
-            # take the corrections on them with it. Reads filter deleted rows out.
+            # A line a person drew or checked stays (decision 394); only the rest is
+            # replaced. Soft-delete: a detection that finds fewer lines than it replaced
+            # must not take the corrections on them with it. Reads filter deleted rows out.
+            kept = [line for line in kept_on_page if line['element_id'] == element['id']]
             replaced = [r['id'] for r in conn.execute(
-                'SELECT id FROM lines WHERE element_id = ? AND deleted = 0', (element['id'],))]
-            conn.execute('UPDATE lines SET deleted = 1 WHERE element_id = ?', (element['id'],))
+                f'SELECT id FROM lines WHERE element_id = ? AND deleted = 0 AND NOT {store.settled_line()}',
+                (element['id'],))]
+            conn.execute(f'UPDATE lines SET deleted = 1 WHERE element_id = ? AND NOT {store.settled_line()}',
+                         (element['id'],))
             for line_id in replaced:
                 store.log_line(conn, line_id, stage.author, 'delete')
-            for order_idx, poly in enumerate(polygons):
-                cur = conn.execute('INSERT INTO lines (element_id, order_idx, polygon) VALUES (?,?,?)',
-                                   (element['id'], order_idx, json.dumps(poly)))
-                store.log_revision(conn, 'line', cur.lastrowid, job_id, stage.author, 'create',
-                                   {'id': cur.lastrowid, 'element_id': element['id'], 'order_idx': order_idx,
-                                    'polygon': poly, 'text': None, 'corrected_text': None,
-                                    'confidence': None, 'checked': False})
+            fresh = geometry.uncovered(polygons, kept_polygons)
+            _insert_among(conn, job_id, stage.author, element['id'], fresh, kept)
             conn.execute('UPDATE elements SET lines_bbox = bbox WHERE id = ?', (element['id'],))
         counts = candidates.rematch_page(conn, page_id)
         if counts['restored']:

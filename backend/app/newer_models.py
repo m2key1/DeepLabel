@@ -63,6 +63,12 @@ def _costs(conn, job_id: str, task: str) -> dict:
     if task == 'ocr':
         return {'unchecked': count(f'SELECT COUNT(*) {_LIVE_LINES} AND l.checked = 0'),
                 'checked': count(f'SELECT COUNT(*) {_LIVE_LINES} AND l.checked = 1')}
+    if task == 'lines':
+        # Line detection keeps the lines a person drew or checked (decision 394).
+        replaced = f'{_LIVE_LINES} AND NOT {store.settled_line("l")}'
+        return {'lines': count(f'SELECT COUNT(*) {replaced}'),
+                'corrected': count(f'SELECT COUNT(*) {replaced} AND l.corrected_text IS NOT NULL'),
+                'settled': count(f'SELECT COUNT(*) {_LIVE_LINES} AND {store.settled_line("l")}')}
     costs = {'lines': count(f'SELECT COUNT(*) {_LIVE_LINES}'),
              'corrected': count(f'SELECT COUNT(*) {_LIVE_LINES} AND l.corrected_text IS NOT NULL')}
     if task == 'layout':

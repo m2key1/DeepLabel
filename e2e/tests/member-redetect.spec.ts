@@ -78,7 +78,7 @@ test.describe('Scenario: a member re-detects lines over a selection', () => {
       await context.close()
     })
 
-  test('a Reviewer given a dataset is not offered re-detecting it', async ({ page, browser }) => {
+  test('a Viewer given a dataset is not offered re-detecting it', async ({ page, browser }) => {
     const given = uniqueName('Redetect refused')
     const givenId = await createJob(given, 1)
     await waitForJobStatus(givenId, 'done')
@@ -91,7 +91,8 @@ test.describe('Scenario: a member re-detects lines over a selection', () => {
     await expect(page.getByTestId('bulk-bar').getByRole('button', { name: 'Re-detect lines…' })).toBeVisible()
 
     const { username, session, context, page: reviewerPage } = await signedIn(browser, 'reviewer', 'no-redetect')
-    await shareJob(givenId, [username])
+    // Sharing defaults to Editor, who may run models; a Viewer may not.
+    await shareJob(givenId, [username], { [username]: 'viewer' })
     await reviewerPage.goto('/')
     await reviewerPage.getByTestId('job-card').filter({ hasText: given }).getByRole('checkbox').check()
     const bar = reviewerPage.getByTestId('bulk-bar')

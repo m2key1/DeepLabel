@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   getLlmReadPreview, getPageLlmReadings, getPageRunCosts, type LlmReadPreview,
@@ -6,6 +6,7 @@ import {
 } from '../../api'
 import { CaretIcon, PlayIcon } from '../icons'
 import { Button } from '../ui/Button'
+import { Check } from '../ui/Field'
 import { popoverChrome } from '../ui/Card'
 import { menuTrigger, useDismiss, useHangingBelow } from '../ui/menu'
 import { plural } from '../../util'
@@ -17,16 +18,18 @@ const menuItem =
 /** What each phase would replace, said before it is queued. Detection is destructive by
  *  nature - it cannot know which of the boxes it is about to draw is the one you fixed -
  *  so the number goes on the button rather than in a dialog after the fact. */
-function describe(phase: PagePhase, costs: PageRunCosts): string {
+function describe(phase: PagePhase, costs: PageRunCosts, replaceSettled: boolean): string {
   if (phase === 'layout') {
     const { elements, lines } = costs.layout
     if (elements === 0) return lines === 0 ? 'nothing detected here yet' : `replaces ${plural(lines, 'line')}`
     return `replaces ${plural(elements, 'box', 'boxes')} and ${plural(lines, 'line')}`
   }
   if (phase === 'lines') {
-    return costs.lines.lines === 0
-      ? 'no lines here yet'
-      : `replaces ${plural(costs.lines.lines, 'line')}`
+    const { lines, settled } = costs.lines
+    if (lines === 0) return 'no lines here yet'
+    return settled > 0 && !replaceSettled
+      ? `replaces ${lines - settled}, keeps ${settled} drawn or checked`
+      : `replaces ${plural(lines, 'line')}`
   }
   const { unchecked, checked } = costs.ocr
   if (unchecked === 0) return checked > 0 ? 'every line is checked' : 'no lines to read'
@@ -67,7 +70,8 @@ interface RunMenuProps {
   /** Whether this caller may discard checked lines on layout/line detection (Manager+). */
   canDiscardChecked?: boolean
   busy: boolean
-  onRun: (phase: PagePhase) => void
+  /** `keepChecked`: line detection keeps the lines a person drew or checked. */
+  onRun: (phase: PagePhase, keepChecked: boolean) => void
   onError: (message: string) => void
 }
 
@@ -76,6 +80,7 @@ export function RunMenu({
 }: RunMenuProps) {
   const [open, setOpen] = useState(false)
   const [costs, setCosts] = useState<PageRunCosts | null>(null)
+  const [replaceSettled, setReplaceSettled] = useState(false)
   const [reading, setReading] = useState<LlmReadPreview | null>(null)
   const [onFile, setOnFile] = useState<LlmReadingsOnFile[]>([])
   const models = llmModelIds.join(',')
@@ -86,6 +91,7 @@ export function RunMenu({
     // since the page loaded, so the last opening's numbers are not offered meanwhile.
     let live = true
     setCosts(null)
+    setReplaceSettled(false)
     getPageRunCosts(pageId)
       .then((next) => { if (live) setCosts(next) })
       .catch((e: Error) => { if (live) onError(e.message) })
@@ -150,26 +156,35 @@ export function RunMenu({
           className={`fixed z-30 w-60 overflow-hidden ${popoverChrome} py-1 focus:outline-none`}
         >
           {RUNNABLE.map((phase) => {
-            const checkedBlocked = !canDiscardChecked && phase !== 'ocr' && ((costs?.[phase]?.checked ?? 0) > 0)
+            const discardsChecked = phase === 'layout' || (phase === 'lines' && replaceSettled)
+            const checkedBlocked = !canDiscardChecked && discardsChecked && ((costs?.[phase]?.checked ?? 0) > 0)
             return (
-              <button
-                key={phase}
-                data-testid="run-phase"
-                data-phase={phase}
-                disabled={!costs || checkedBlocked}
-                onClick={() => {
-                  setOpen(false)
-                  onRun(phase)
-                }}
-                className={menuItem}
-              >
-                <span className="font-medium">{LABELS[phase]}</span>
-                <span className="block text-[11px] text-ink-muted">
-                  {checkedBlocked
-                    ? 'contains checked lines (Manager only)'
-                    : costs ? describe(phase, costs) : 'reading…'}
-                </span>
-              </button>
+              <Fragment key={phase}>
+                <button
+                  data-testid="run-phase"
+                  data-phase={phase}
+                  disabled={!costs || checkedBlocked}
+                  onClick={() => {
+                    setOpen(false)
+                    onRun(phase, !replaceSettled)
+                  }}
+                  className={menuItem}
+                >
+                  <span className="font-medium">{LABELS[phase]}</span>
+                  <span className="block text-[11px] text-ink-muted">
+                    {checkedBlocked
+                      ? 'contains checked lines (Manager only)'
+                      : costs ? describe(phase, costs, replaceSettled) : 'reading…'}
+                  </span>
+                </button>
+                {phase === 'lines' && (costs?.lines.settled ?? 0) > 0 && (
+                  <label className="flex cursor-pointer items-center gap-2 px-2.5 pb-1.5 text-[11px] text-ink-muted">
+                    <Check data-testid="run-replace-settled" checked={replaceSettled}
+                           onChange={(e) => setReplaceSettled(e.target.checked)} />
+                    Replace drawn and checked lines too
+                  </label>
+                )}
+              </Fragment>
             )
           })}
           <button

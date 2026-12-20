@@ -105,7 +105,7 @@ def bulk_rerun(body: BulkRerun, conn=Depends(get_db), user: dict = Depends(curre
         raise HTTPException(400, f'from_phase must be one of {sorted(pipeline.RERUN_FROM)}')
     if pipeline.rerun_discards_checked(body.from_phase, body.keep_checked):
         for job in jobs:
-            if pipeline.rerun_discards(conn, job['id'], body.from_phase)['checked'] > 0:
+            if pipeline.rerun_discards(conn, job['id'], body.from_phase, keep_checked=body.keep_checked)['checked'] > 0:
                 pipeline.require_discard_checked(conn, job, user)
     answer = _each(conn, jobs, lambda job: pipeline.rerun_one(
         conn, job['id'], body.from_phase, body.force, user['username'],
@@ -130,9 +130,6 @@ def bulk_redetect(body: Selection, conn=Depends(get_db), user: dict = Depends(cu
     """Re-detect lines over a selection of datasets."""
     jobs = _selected(conn, body.job_ids, user)
     _require_runner(conn, jobs, user)
-    for job in jobs:
-        if pipeline._stale_lines(conn, job['id'])['checked'] > 0:
-            pipeline.require_discard_checked(conn, job, user)
     return _each(conn, jobs, lambda job: pipeline.redetect_one(conn, job['id'], user))
 
 
@@ -178,16 +175,14 @@ def _require_runner(conn, jobs: list[dict], user: dict) -> None:
 def _refuse_rerun(conn, job, body, user) -> None:
     pipeline.require_runner(conn, job, user)
     if pipeline.rerun_discards_checked(body.from_phase, body.keep_checked) \
-            and pipeline.rerun_discards(conn, job['id'], body.from_phase)['checked'] > 0:
+            and pipeline.rerun_discards(conn, job['id'], body.from_phase, keep_checked=body.keep_checked)['checked'] > 0:
         pipeline.require_discard_checked(conn, job, user)
     pipeline.require_rerun(conn, job, body.from_phase, body.force)
 
 
 def _refuse_redetect(conn, job, body, user) -> None:
     pipeline.require_runner(conn, job, user)
-    stale = pipeline.redetect_cost(conn, job)
-    if stale['checked'] > 0:
-        pipeline.require_discard_checked(conn, job, user)
+    pipeline.redetect_cost(conn, job)
 
 
 def _refuse_reocr(conn, job, body, user) -> None:
@@ -198,7 +193,8 @@ def _refuse_reocr(conn, job, body, user) -> None:
 # Per action: what it would cost one dataset, and the action's own refusal of it. The
 # dialog re-reads unchecked lines, so that is the re-read asked about.
 PREVIEWS = {
-    'rerun': (lambda conn, job, body: pipeline.rerun_discards(conn, job['id'], body.from_phase),
+    'rerun': (lambda conn, job, body: pipeline.rerun_discards(conn, job['id'], body.from_phase,
+                                                               keep_checked=body.keep_checked),
               _refuse_rerun),
     'redetect': (lambda conn, job, body: pipeline._stale_lines(conn, job['id']),
                  _refuse_redetect),

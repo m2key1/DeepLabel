@@ -90,15 +90,19 @@ class TestRedetectPreview:
         make_stale(conn)
 
         preview = client.get('/api/jobs/j1/redetect', headers=ALICE).json()
+        conn.execute('UPDATE lines SET checked = 0 WHERE id = 1')
+        conn.commit()
+        unchecked = client.get('/api/jobs/j1/redetect', headers=ALICE).json()
 
-        assert preview['elements'] == 1
-        assert preview['pages'] == 1
-        assert preview['corrected'] == 1, 'the correction re-detection would replace'
+        assert preview == {'elements': 1, 'pages': 1, 'corrected': 0, 'settled': 1, 'hand_edited': 0}, \
+            'the corrected line is checked, so re-detection keeps it (decision 394)'
+        assert unchecked == {'elements': 1, 'pages': 1, 'corrected': 1, 'settled': 0, 'hand_edited': 0}, \
+            'the correction re-detection would replace'
 
     def test_lines_a_person_touched_are_counted_apart(self, client, conn):
         make_stale(conn)
-        store.log_line(conn, 1, 'alice', 'update')
-        store.log_line(conn, 2, 'model:ocr@best.pt', 'update')
+        store.log_line(conn, 2, 'alice', 'update')
+        store.log_line(conn, 1, 'model:ocr@best.pt', 'update')
         conn.commit()
 
         assert client.get('/api/jobs/j1/redetect', headers=ALICE).json()['hand_edited'] == 1
@@ -171,15 +175,17 @@ class TestRedetect:
 
         assert client.post('/api/jobs/j1/redetect', headers=ALICE).status_code == 200
 
-    def test_a_reviewer_it_is_shared_with_may_not_discard_checked_lines(self, client, conn):
+    def test_a_reviewer_it_is_shared_with_may_re_detect_as_checked_lines_are_kept(self, client, conn):
+        """Re-detection keeps checked lines (decision 394), so it discards nothing only a
+        Manager may discard."""
         make_stale(conn)
         conn.execute("INSERT INTO job_assignees (job_id, username) VALUES ('j1', 'rita')")
         conn.commit()
 
         response = client.post('/api/jobs/j1/redetect', headers=RITA)
 
-        assert response.status_code == 403
-        assert response.json()['detail'] == 'only a Manager may discard checked lines on Volume'
+        assert response.status_code == 200, response.text
+        assert tuple(conn.execute('SELECT deleted, checked FROM lines WHERE id = 1').fetchone()) == (0, 1)
 
     def test_a_stranger_may_not_either_however_much_they_may_do(self, client, conn):
         make_stale(conn)
@@ -397,13 +403,18 @@ class TestRerun:
     def test_re_running_line_detection_takes_the_lines_out_of_play(self, client, conn):
         client.post('/api/jobs/j1/rerun', json={'from_phase': 'lines'}, headers=ADMIN)
 
-        assert live_lines(conn) == []
+        assert [row['id'] for row in live_lines(conn)] == [1], 'the checked line is kept (decision 394)'
         assert conn.execute('SELECT status FROM pages WHERE id = 1').fetchone()[0] == 'layout_done'
+
+    def test_told_to_replace_checked_lines_too_it_takes_every_line(self, client, conn):
+        client.post('/api/jobs/j1/rerun', json={'from_phase': 'lines', 'keep_checked': False}, headers=ADMIN)
+
+        assert live_lines(conn) == []
 
     def test_re_running_line_detection_keeps_the_rows_and_their_history(self, client, conn):
         """Detection that finds fewer lines than it replaced must not take the corrections
         with it. The rows stay, soft-deleted, so what was on them can be put back."""
-        client.post('/api/jobs/j1/rerun', json={'from_phase': 'lines'}, headers=ADMIN)
+        client.post('/api/jobs/j1/rerun', json={'from_phase': 'lines', 'keep_checked': False}, headers=ADMIN)
 
         rows = lines(conn)
         assert [row['id'] for row in rows] == [1, 2]
@@ -424,7 +435,7 @@ class TestRerun:
         """The other half of the choice: a detection pass that is meant to start clean,
         where re-offering the old readings on new lines would be noise."""
         client.post('/api/jobs/j1/rerun',
-                    json={'from_phase': 'lines', 'keep_text': False}, headers=ADMIN)
+                    json={'from_phase': 'lines', 'keep_text': False, 'keep_checked': False}, headers=ADMIN)
 
         assert conn.execute('SELECT COUNT(*) c FROM candidates').fetchone()['c'] == 0
         assert live_lines(conn) == [], 'the lines still go - only the pooling is off'
@@ -434,13 +445,13 @@ class TestRerun:
         lines the clean one has just taken out of play. Left there, the next rematch - which
         any edit of the page's geometry triggers - would put the old correction and its check
         onto the line detected in the same place, and the clean run would be undone."""
-        client.post('/api/jobs/j1/rerun', json={'from_phase': 'lines'}, headers=ADMIN)
+        client.post('/api/jobs/j1/rerun', json={'from_phase': 'lines', 'keep_checked': False}, headers=ADMIN)
         redetected = detect_again(conn)
         assert (redetected['corrected_text'], redetected['checked']) == ('Corrected by hand', 1), \
             'the careful re-run re-offers the correction, as promised'
 
         response = client.post('/api/jobs/j1/rerun',
-                               json={'from_phase': 'lines', 'keep_text': False}, headers=ADMIN)
+                               json={'from_phase': 'lines', 'keep_text': False, 'keep_checked': False}, headers=ADMIN)
 
         assert response.status_code == 200, response.text
         fresh = detect_again(conn)
@@ -465,6 +476,20 @@ class TestRerun:
         assert conn.execute(
             "SELECT author FROM revisions WHERE target_type = 'element' AND target_id = 2 "
             "AND action = 'delete'").fetchone()['author'] == 'system:rerun@root'
+
+    def test_a_bucket_still_holding_a_kept_line_stays(self, client, conn):
+        conn.executescript(f"""
+            INSERT INTO elements (id, page_id, order_idx, class_name, bbox, kind)
+                VALUES (2, 1, 1, 'Unassigned', '{BBOX}', 'orphan');
+            INSERT INTO lines (id, element_id, order_idx, polygon, text, by_hand)
+                VALUES (3, 2, 0, '{POLY}', 'Drawn outside every box', 1);
+        """)
+
+        client.post('/api/jobs/j1/rerun', json={'from_phase': 'lines'}, headers=ADMIN)
+
+        assert [tuple(r) for r in conn.execute('SELECT kind, deleted FROM elements ORDER BY id')] == [
+            ('content', 0), ('orphan', 0)]
+        assert [row['id'] for row in live_lines(conn)] == [1, 3]
 
     def test_re_running_layout_soft_deletes_the_boxes_and_keeps_their_history(self, client, conn):
         client.post('/api/jobs/j1/rerun', json={'from_phase': 'layout'}, headers=ADMIN)

@@ -1494,7 +1494,6 @@ function JobDetailView({ jobId }: { jobId: string }) {
           jobId={jobId}
           stale={stale}
           autoRedetect={job.auto_redetect}
-          canDiscardChecked={canManage}
           onAutoRedetect={(v) => setJob((j) => (j ? { ...j, auto_redetect: v } : j))}
           onClose={() => setRedetectOpen(false)}
           onDone={refetch}

@@ -334,7 +334,8 @@ def test_the_redetect_preview_does_not_count_a_dataset_with_nothing_to_redetect(
     assert preview['blocked'] == [
         {'id': 'j2', 'name': 'Volume II', 'reason': 'no elements need line re-detection'}]
     assert run['skipped'] == preview['blocked']
-    assert preview['totals'] == {'elements': 1, 'pages': 1, 'corrected': 0, 'checked': 1, 'hand_edited': 0}
+    # Re-detection keeps the checked line (decision 394), and says so.
+    assert preview['totals'] == {'elements': 1, 'pages': 1, 'corrected': 0, 'settled': 1, 'hand_edited': 0}
 
 
 def test_the_preview_changes_nothing(client, conn):
@@ -385,7 +386,8 @@ def test_a_layout_preview_names_what_the_re_run_would_refuse_without_force(clien
 
 def test_a_rerun_preview_marks_a_dataset_discarding_checked_lines_as_blocked(client, conn):
     """A re-run that discards checked lines on somebody else's dataset requires a Manager,
-    so its preview names that dataset rather than counting it as runnable."""
+    so its preview names that dataset rather than counting it as runnable. A line re-run
+    discards them only when told to replace them too (decision 394)."""
     conn.executescript("""
         INSERT INTO job_assignees (job_id, username) VALUES ('j9', 'alice');
         INSERT INTO pages (id, job_id, idx, filename, source_file, status, deleted) VALUES (9, 'j9', 0, 'z.png', 'z.png', 'done', 0);
@@ -394,9 +396,11 @@ def test_a_rerun_preview_marks_a_dataset_discarding_checked_lines_as_blocked(cli
     """)
     conn.commit()
 
-    preview = client.post('/api/bulk/preview', json={'job_ids': ['j1', 'j9'], 'action': 'rerun',
-                                                     'from_phase': 'lines'}, headers=ALICE).json()
+    selection = {'job_ids': ['j1', 'j9'], 'action': 'rerun', 'from_phase': 'lines'}
+    keeping = client.post('/api/bulk/preview', json=selection, headers=ALICE).json()
+    preview = client.post('/api/bulk/preview', json={**selection, 'keep_checked': False}, headers=ALICE).json()
 
+    assert (keeping['datasets'], keeping['blocked']) == (2, [])
     assert preview['datasets'] == 1
     assert preview['blocked'] == [
         {'id': 'j9', 'name': 'Not hers', 'reason': 'only a Manager may discard checked lines on Not hers'}]
