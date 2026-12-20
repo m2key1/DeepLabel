@@ -702,6 +702,10 @@ local GPU or on a Slurm cluster (marked *highly experimental*).
   model. Curves are drawn per metric, with smoothing, log scale, zoom and a shared
   crosshair; a zoomed chart has a **Reset zoom** button, and double-click or Escape does the
   same.
+- **Retry** on a failed run submits it again, keeping the material it already cut. It asks
+  what starting the run asked: Editor or above on each dataset it trains on, and access to
+  those it validates and tests on. A dataset its owner can no longer open is not named in
+  the refusal.
 - A run left on the default epochs keeps the number its model declared when it started:
   its settings say e.g. "60 (default)", and its page, the run list and the Queue show the
   epoch out of that total.

@@ -7,7 +7,8 @@ from pydantic import BaseModel
 
 from app import (augmentations, backend_client, config, data_use, layout_comparison, line_shapes, preflight, registry,
                  remote_training, rights, slurm_session, store, train_snapshot, trainer, tunables)
-from app.deps import WRITERS, can_access_job, current_user, get_db, require_job_access, require_job_role, require_role
+from app.deps import (WRITERS, can_access_job, current_user, get_db, require_job_access, require_job_role,
+                      require_role, role_on_job, role_reaches)
 
 router = APIRouter(tags=['training'])
 
@@ -623,6 +624,21 @@ def delete_training(training_id: int, conn=Depends(get_db), user: dict = Depends
     return {'ok': True}
 
 
+def _require_datasets_still_reached(conn, training: dict, user: dict) -> None:
+    """What starting the run asked of its caller, asked again: a retry may cut its material afresh.
+    A dataset they can no longer open goes unnamed, as on the run's progress page."""
+    trained_on = json.loads(training['dataset_job_ids'])
+    measured_on = [*json.loads(training.get('valid_job_ids') or '[]'),
+                   *json.loads(training.get('test_job_ids') or '[]')]
+    roles = {job_id: role_on_job(conn, job_id, user) for job_id in [*trained_on, *measured_on]}
+    if None in roles.values():
+        raise HTTPException(403, 'you can no longer open one of the datasets this run uses')
+    for job_id in trained_on:
+        if not role_reaches(roles[job_id], 'editor'):
+            name = store.get_job(conn, job_id)['name']
+            raise HTTPException(403, f'you can no longer train on "{name}" - this takes an Editor')
+
+
 @router.post('/api/trainings/{training_id}/retry')
 def retry_training(training_id: int, conn=Depends(get_db), user: dict = Depends(current_user)):
     """Submit a failed run again. A cluster submit dies on a closed session before the
@@ -636,6 +652,7 @@ def retry_training(training_id: int, conn=Depends(get_db), user: dict = Depends(
     _require_training_grant(user, training['target'])
     if training['status'] != 'error':
         raise HTTPException(409, 'only a failed training can be retried')
+    _require_datasets_still_reached(conn, training, user)
     # Failing freed the name; a model registered under it since would be joined by a
     # second one when this run finishes, the pair a new run under the name is refused for.
     clash = registry.name_clash(conn, training['task'], training['name'])

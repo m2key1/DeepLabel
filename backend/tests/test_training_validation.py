@@ -437,8 +437,14 @@ class TestAfterwards:
     def status_of(self, conn, training_id: int) -> str:
         return conn.execute('SELECT status FROM trainings WHERE id = ?', (training_id,)).fetchone()[0]
 
+    def share(self, conn, job_id: str, role: str, username: str = 'alice'):
+        conn.execute('INSERT INTO job_assignees (job_id, username, role) VALUES (?, ?, ?)',
+                     (job_id, username, role))
+        conn.commit()
+
     def test_the_owner_may_retry_a_local_run_while_they_hold_the_grant(self, client, data, conn):
         training_id = self.fail_as(client, conn, 'alice', 'local')
+        self.share(conn, 'j-train', 'editor')
 
         assert client.post(f'/api/trainings/{training_id}/retry', headers=MEMBER).status_code == 200
         assert self.status_of(conn, training_id) == 'queued'
@@ -451,6 +457,43 @@ class TestAfterwards:
         assert response.status_code == 403
         assert detail(response) == 'you may not train on the local GPU - ask an admin to grant it'
         assert self.status_of(conn, training_id) == 'error'
+
+    def test_a_run_stays_failed_once_its_owner_may_only_view_a_dataset_it_trains_on(self, client, data, conn):
+        """A retry may cut its crops again, so it asks what starting the run asks (#191)."""
+        training_id = self.fail_as(client, conn, 'alice', 'local')
+        self.share(conn, 'j-train', 'viewer')
+
+        response = client.post(f'/api/trainings/{training_id}/retry', headers=MEMBER)
+
+        assert response.status_code == 403, response.text
+        assert detail(response) == 'you can no longer train on "Set j-train" - this takes an Editor'
+        assert self.status_of(conn, training_id) == 'error'
+
+    def test_a_dataset_its_owner_can_no_longer_open_is_not_named(self, client, data, conn):
+        training_id = self.fail_as(client, conn, 'alice', 'local')
+
+        response = client.post(f'/api/trainings/{training_id}/retry', headers=MEMBER)
+
+        assert response.status_code == 403, response.text
+        assert detail(response) == 'you can no longer open one of the datasets this run uses'
+        assert self.status_of(conn, training_id) == 'error'
+
+    @pytest.mark.parametrize('field', ['valid_job_ids', 'test_job_ids'])
+    def test_a_dataset_it_is_measured_on_needs_opening_and_no_more(self, client, data, conn, field):
+        training_id = self.fail_as(client, conn, 'alice', 'local')
+        self.share(conn, 'j-train', 'editor')
+        conn.execute("INSERT INTO jobs (id, name, owner, status) VALUES ('j-other', 'Other', 'root', 'done')")
+        conn.execute(f'UPDATE trainings SET {field} = \'["j-other"]\' WHERE id = ?', (training_id,))
+        conn.commit()
+
+        refused = client.post(f'/api/trainings/{training_id}/retry', headers=MEMBER)
+        assert refused.status_code == 403, refused.text
+        assert detail(refused) == 'you can no longer open one of the datasets this run uses'
+        assert self.status_of(conn, training_id) == 'error'
+
+        self.share(conn, 'j-other', 'viewer')
+        assert client.post(f'/api/trainings/{training_id}/retry', headers=MEMBER).status_code == 200
+        assert self.status_of(conn, training_id) == 'queued'
 
     def test_a_cluster_run_stays_failed_once_the_owner_lost_cluster_access(self, client, data, conn,
                                                                           monkeypatch):

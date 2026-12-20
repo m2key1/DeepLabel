@@ -204,6 +204,8 @@ the version in the app's footer opens.
   checked lines it leaves alone among those it reads and clears, a layout re-run lists the
   checked lines it replaces as discarded rather than "left alone", and each row is worded for
   its action (#189).
+- Retrying a failed training checks the caller's role on its datasets again, as starting one
+  does, so someone removed from a dataset can no longer train on it through a retry (#191).
 - Fixed frontend async races, resource leaks and UI state bugs: workspace settings now send
   derived phase and line-mode values instead of unchecked/disabled options, local file previews
   manage Object URLs safely across StrictMode remounts, Try recognition and profile picture
