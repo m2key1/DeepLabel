@@ -127,9 +127,26 @@ test.describe('Scenario: a model read on its model backend', () => {
     const baseId = (await listRegistryModels()).find((m) => m.name === baseName)!.id
     expect((await patch(`/api/models/${baseId}`, { backend: 'stub' })).runs_on).toBe('stub')
 
-    // Picking that base, the form offers the backend's own settings, not the model repo's.
+    // Picking that base, the form offers the backend's own settings, not the model repo's -
+    // even when the answer for the default base comes in after the one for the base picked
+    // (#201): every other base's answer is held until the picked one has arrived.
+    const optionsFor = (url: URL, picked: boolean) => url.pathname === '/api/trainings/options'
+      && (url.searchParams.get('base_model_id') === String(baseId)) === picked
+    let release!: () => void
+    const pickedAnswered = new Promise<void>((resolve) => { release = resolve })
+    const held: Promise<void>[] = []
+    const otherBases = (url: URL) => optionsFor(url, false)
+    await page.route(otherBases, (route) => {
+      held.push(pickedAnswered.then(async () => route.fulfill({ response: await route.fetch() })))
+    })
     await page.goto('/models/train?task=ocr')
+    const pickedResponse = page.waitForResponse((r) => optionsFor(new URL(r.url()), true))
     await page.getByLabel('Base model').selectOption(String(baseId))
+    await pickedResponse
+    expect(held.length).toBeGreaterThan(0)
+    release()
+    await Promise.all(held)
+    await page.unroute(otherBases)
     await page.getByTestId('advanced-toggle').click()
     await expect(page.getByTestId('trains-on-backend')).toHaveText('Trains on model backend "stub", with the settings it offers.')
     // The learning rate sits beside the epochs and the patience beside early stop, as they

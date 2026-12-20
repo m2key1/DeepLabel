@@ -269,16 +269,21 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
 
   // The knobs and their defaults come from the model backend the run would train on; with
   // none, the form says why the run cannot train.
+  // An answer for a base no longer picked is dropped, however late it comes in.
   useEffect(() => {
+    let current = true
     getTrainingOptions(task, baseId ? Number(baseId) : null)
       .then((found) => {
+        if (!current) return
         setOptions(found)
         setCannotTrain(null)
       })
       .catch((e: Error) => {
+        if (!current) return
         setOptions(null)
         setCannotTrain(e.message)
       })
+    return () => { current = false }
   }, [task, baseId])
 
   const preferredGpu = options?.preferred_gpu ?? null
