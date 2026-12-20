@@ -981,7 +981,8 @@ test.describe('Scenario: annotating a map tile', () => {
 
   // The list is the only unbounded part of the rail. It used to overflow its box rather
   // than scroll, so past ~20 regions it painted straight over the coverage panel below.
-  test('a long region list scrolls instead of covering the panels below it', async ({ page }) => {
+  test('a long region list scrolls instead of covering the panels below it, and every class stays in view',
+    async ({ page }) => {
     const jobId = await seedMapJob(uniqueName('Tile long list'))
     const [tileId] = await tileIds(jobId)
     const classes = (await jobClasses(jobId)).filter((c) => c.id !== 0)
@@ -1000,18 +1001,30 @@ test.describe('Scenario: annotating a map tile', () => {
     }
     await openTileEditor(page, jobId, tileId)
     await expect(page.getByText('Regions (30)')).toBeVisible()
-
-    // The list took the overflow itself - otherwise the assertion below passes vacuously.
     const list = page.getByTestId('region-list')
-    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight + 1)).toBe(true)
+    const classList = page.getByTestId('class-list')
+    const bottom = (box: { y: number; height: number } | null) => box!.y + box!.height
 
-    // And it ends above the panels rather than running down over them.
-    const listBox = (await list.boundingBox())!
-    const coverage = (await page.getByText('Coverage', { exact: true }).boundingBox())!
-    const hint = (await page.getByText('Export masks from the job page.').boundingBox())!
-    expect(listBox.y + listBox.height).toBeLessThanOrEqual(coverage.y)
-    expect(coverage.y).toBeLessThan(hint.y)
-    expect(hint.y + hint.height).toBeLessThanOrEqual(page.viewportSize()!.height)
+    // A laptop, then an iPad held landscape.
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }]) {
+      await page.setViewportSize(viewport)
+      // The region list took the overflow itself - otherwise the checks below pass vacuously.
+      await expect.poll(() => list.evaluate((el) => el.scrollHeight > el.clientHeight + 1)).toBe(true)
+      // The classes are not squeezed to make room: all five stay in view, above the operations.
+      await expect(classList.getByTestId('pen-row')).toHaveCount(5)
+      expect(await classList.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true)
+      expect(bottom(await page.getByRole('button', { name: '+ Add class' }).boundingBox()))
+        .toBeLessThanOrEqual((await page.getByRole('button', { name: 'Reduce polygons' }).boundingBox())!.y)
+
+      // The list ends above the panels rather than running down over them.
+      const coverage = page.getByText('Coverage', { exact: true })
+      const hint = page.getByText('Export masks from the job page.')
+      expect(bottom(await list.boundingBox())).toBeLessThanOrEqual((await coverage.boundingBox())!.y)
+      expect((await coverage.boundingBox())!.y).toBeLessThan((await hint.boundingBox())!.y)
+      // What does not fit is reached by scrolling the rail, not cut off at the window's edge.
+      await hint.scrollIntoViewIfNeeded()
+      expect(bottom(await hint.boundingBox())).toBeLessThanOrEqual(viewport.height)
+    }
   })
 
   test('a polygon job has no export preview', async ({ page }) => {
