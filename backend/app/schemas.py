@@ -36,7 +36,7 @@ class JobSummary(BaseModel):
     counters: Counters
     created_at: str
     shared_with: list[str]
-    # Annotator or Reviewer, by name, for whoever was given the other role on this dataset alone.
+    # Each person's role, by name, where it was given on this dataset or set on it alone.
     roles: dict[str, str]
     error: str | None
     run_layout: bool

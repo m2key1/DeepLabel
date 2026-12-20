@@ -152,7 +152,7 @@ def create_region(page_id: int, body: RegionCreate, conn=Depends(get_db), user: 
     mark = store.begin_span(conn)
     order_idx = conn.execute(
         'SELECT COALESCE(MAX(order_idx), -1) + 1 n FROM regions WHERE page_id = ?', (page_id,)).fetchone()['n']
-    # A Reviewer who drew it has looked at it by construction (mirrors create_element).
+    # An Editor who drew it has looked at it by construction (mirrors create_element).
     cur = conn.execute(
         'INSERT INTO regions (page_id, order_idx, class_id, points, holes, kind, checked) '
         'VALUES (?,?,?,?,?,?,?)',

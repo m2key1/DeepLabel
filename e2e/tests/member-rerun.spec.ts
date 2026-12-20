@@ -22,15 +22,15 @@ async function withOwnDataset(browser: Browser, role: SeededRole, prefix: string
 }
 
 test.describe('Scenario: re-running datasets in bulk', () => {
-  test("a Reviewer's selection holding a dataset they were given is refused as a whole, naming it",
+  test('a selection holding a dataset its member may only view is refused as a whole, naming it',
     async ({ browser }) => {
-    // Whoever made a dataset manages it, so their own re-runs even though a Reviewer may not
-    // run models on what they were only given.
-    const { username, own, ownName, context, page } = await withOwnDataset(browser, 'reviewer', 'rerunner')
+    // Whoever made a dataset manages it, so their own re-runs even though running models
+    // takes an Editor on what they were given to view.
+    const { username, own, ownName, context, page } = await withOwnDataset(browser, 'member', 'rerunner')
     const sharedName = uniqueName('Only shared to re-run')
     const shared = await seedCompletedJob(sharedName, 1)
     await patchJob(shared, { ocr_decode: 'greedy' })
-    await shareJob(shared, [username])
+    await shareJob(shared, [username], { [username]: 'viewer' })
     let reruns = 0
     page.on('request', (r) => {
       if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/bulk/rerun') reruns += 1
@@ -45,7 +45,7 @@ test.describe('Scenario: re-running datasets in bulk', () => {
 
     const dialog = page.getByRole('dialog')
     const refused = dialog.getByTestId('preview-refused')
-    await expect(refused).toHaveText(`Nothing will be re-run: only a Manager may re-run ${sharedName}.`)
+    await expect(refused).toHaveText(`Nothing will run: only an Editor or above may run models on ${sharedName}.`)
     await expect(dialog.getByRole('button', { name: 'Re-run', exact: true })).toBeDisabled()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     expect(reruns).toBe(0)

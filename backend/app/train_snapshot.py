@@ -32,12 +32,12 @@ POOL_CONTEXT = multiprocessing.get_context('forkserver')
 # other check was made by a person, or by matching a transcription they supplied.
 HUMAN_CHECK = "(l.check_source IS NULL OR l.check_source != 'llm')"
 HUMAN_CHECKED = f'AND {HUMAN_CHECK}'
-# A line on a page a Reviewer signed off (#36), over the element `e` it hangs from.
+# A line on a signed-off page (#36), over the element `e` it hangs from.
 SIGNED_OFF = "EXISTS (SELECT 1 FROM page_reviews r WHERE r.page_id = e.page_id AND r.state = 'signed_off')"
 
 
 def checked_by(human_checked_only: bool, signed_off_only: bool = False) -> str:
-    """Narrows checked lines to what a person verified, and to pages a Reviewer signed off."""
+    """Narrows checked lines to what a person verified, and to signed-off pages."""
     return (HUMAN_CHECKED if human_checked_only else '') + (f' AND {SIGNED_OFF}' if signed_off_only else '')
 
 

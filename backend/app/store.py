@@ -444,7 +444,7 @@ CREATE TABLE IF NOT EXISTS trainings (
     -- among themselves. Off by default: the agreement is usually the point of running
     -- them, and a run that wants a clean corpus says so.
     human_checked_only INTEGER NOT NULL DEFAULT 0,
-    -- Train only on pages a Reviewer signed off (#36). Off by default, like the above.
+    -- Train only on signed-off pages (#36). Off by default, like the above.
     signed_off_only INTEGER NOT NULL DEFAULT 0,
     -- Fit a KenLM to this run's own ground truth and give it to the model it produces,
     -- instead of inheriting a general one built for other material.
@@ -822,7 +822,7 @@ CREATE TABLE IF NOT EXISTS keyings (
     at TEXT NOT NULL,
     PRIMARY KEY (line_id, username)
 );
--- A Reviewer's word on a page (#36): 'signed_off', or 'sent_back' to its assignee with a note.
+-- An Editor's word on a page (#36): 'signed_off', or 'sent_back' to its assignee with a note.
 -- A sign-off holds only while every line is checked: see SIGN_OFF_LAPSES.
 CREATE TABLE IF NOT EXISTS page_reviews (
     page_id INTEGER PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,
@@ -1797,8 +1797,8 @@ def unchecked_lines(conn, page_id: int) -> int:
         (page_id,)).fetchone()[0]
 
 
-# A signed-off page whose line loses its check - typed over by an Annotator, read again, newly
-# drawn, restored - waits for a Reviewer again (#36). Triggers, so that no path writing lines
+# A signed-off page whose line loses its check - typed over without a check, read again, newly
+# drawn, restored - waits for a sign-off again (#36). Triggers, so that no path writing lines
 # can leave a page signed off with an unchecked line on it.
 _LAPSE = ("DELETE FROM page_reviews WHERE state = 'signed_off' AND page_id = (SELECT page_id FROM elements "
           "WHERE id = NEW.element_id AND deleted = 0 AND kind != 'container')")

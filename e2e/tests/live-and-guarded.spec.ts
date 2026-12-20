@@ -116,20 +116,23 @@ test.describe('Scenario: a dataset page left open to a run that is over in a mom
 })
 
 test.describe('Scenario: re-reading one line is a correction aid (#131)', () => {
-  test('an Annotator re-reads one line, but not the whole dataset', async () => {
+  test('a Viewer re-reads neither a line nor the dataset, and an Editor re-reads the line', async () => {
     const jobId = await seedCompletedJob(uniqueName('Line re-read gate'), 1)
-    await shareJob(jobId, ['bob'])
+    await shareJob(jobId, ['bob'], { bob: 'viewer' })
     const [pageId] = await jobPageIds(jobId)
     const [line] = await pageLines(jobId, pageId)
-    // Sent straight to the backend with no capabilities at all.
-    const bob = { ...json, 'X-Frontend-Secret': 'e2e-secret', 'X-Auth-User': 'bob', 'X-Auth-Role': 'annotator',
+    // Sent straight to the backend with no capabilities at all: the role alone decides.
+    const bob = { ...json, 'X-Frontend-Secret': 'e2e-secret', 'X-Auth-User': 'bob', 'X-Auth-Role': 'member',
                   'X-Auth-Caps': '' }
     const post = (path: string, body: object) =>
       backendFetch(path, { method: 'POST', headers: bob, body: JSON.stringify(body) })
 
+    await expect(post(`/api/lines/${line.id}/reocr`, {})).rejects.toThrow(/403/)
     await expect(post(`/api/jobs/${jobId}/reocr`, { scope: 'unchecked' })).rejects.toThrow(/403/)
     // Nothing was queued for the dataset on bob's behalf.
     expect((await getJob(jobId)).status).toBe('done')
+
+    await shareJob(jobId, ['bob'], { bob: 'editor' })
     expect((await post(`/api/lines/${line.id}/reocr`, {})).needs_ocr).toBe(true)
   })
 })

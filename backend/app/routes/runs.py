@@ -30,7 +30,7 @@ def job_runs(job_id: str, conn=Depends(get_db), user: dict = Depends(current_use
 
     role = role_on_job(conn, job_id, user)
     is_manager = role_reaches(role, 'manager')
-    is_annotator = role_reaches(role, 'annotator')
+    is_editor = role_reaches(role, 'editor')
 
     def entry(run) -> dict:
         counts = changed.get(run['id'], {'lines': 0, 'boxes': 0})
@@ -42,7 +42,7 @@ def job_runs(job_id: str, conn=Depends(get_db), user: dict = Depends(current_use
                 'queued_at': run['queued_at'], 'started_at': run['started_at'], 'finished_at': run['finished_at'],
                 'changed': counts, 'reverted_at': run['reverted_at'], 'reverted_by': run['reverted_by'],
                 'revertable': revertable,
-                'can_revert': revertable and (is_manager or (is_annotator and started_by == user['username']))}
+                'can_revert': revertable and (is_manager or (is_editor and started_by == user['username']))}
 
     return {'job': {'id': job['id'], 'name': job['name'], 'status': job['status'], 'my_role': role},
             'runs': [entry(run) for run in runs]}
@@ -78,11 +78,11 @@ def run_revert_preview(job_id: str, run_id: int, conn=Depends(get_db), user: dic
 
 @router.post('/api/jobs/{job_id}/runs/{run_id}/revert')
 def revert_run(job_id: str, run_id: int, conn=Depends(get_db), user: dict = Depends(current_user)):
-    """Put back what the run replaced. Annotators may revert runs they started themselves
+    """Put back what the run replaced. Editors may revert runs they started themselves
     when no checked lines change; reverting another person's or check-changing run takes a
     Manager. Refused while the dataset is busy, whose runner would write over it."""
     job, run = _run_of(conn, job_id, run_id, user)
-    require_job_role(conn, job_id, user, 'annotator')
+    require_job_role(conn, job_id, user, 'editor')
     is_manager = role_reaches(role_on_job(conn, job_id, user), 'manager')
     if not is_manager and run['started_by'] != user['username']:
         raise HTTPException(403, 'only a Manager may revert a run someone else started')

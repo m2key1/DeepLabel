@@ -19,7 +19,7 @@ export interface TileEditDeps {
   pageId: number
   book: RevisionBook
   className(classId: number): string
-  /** Whether what this person draws counts as checked, as the server saves it: a Reviewer's does. */
+  /** Whether what this person draws counts as checked, as the server saves it: an Editor's does. */
   drawsChecked: boolean
 }
 

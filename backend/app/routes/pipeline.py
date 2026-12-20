@@ -414,21 +414,15 @@ def drop_box_crops(job_id: str, from_phase: str) -> None:
 
 
 def require_runner(conn, job: dict, user: dict) -> None:
-    """Running models on a dataset is Annotator and up; discarding checked lines still takes a Manager."""
-    if not role_reaches(role_on_job(conn, job['id'], user), 'annotator'):
-        raise HTTPException(403, f"only an Annotator or above may run models on {job['name']}")
+    """Running models on a dataset takes an Editor; discarding checked lines still takes a Manager."""
+    if not role_reaches(role_on_job(conn, job['id'], user), 'editor'):
+        raise HTTPException(403, f"only an Editor or above may run models on {job['name']}")
 
 
 def require_discard_checked(conn, job: dict, user: dict) -> None:
     """Throwing away checked lines on a re-run takes a Manager."""
     if not role_reaches(role_on_job(conn, job['id'], user), 'manager'):
         raise HTTPException(403, f"only a Manager may discard checked lines on {job['name']}")
-
-
-def require_rerun_manager(conn, job: dict, user: dict) -> None:
-    """Legacy helper retained for callers that specifically require a Manager."""
-    if not role_reaches(role_on_job(conn, job['id'], user), 'manager'):
-        raise HTTPException(403, f"only a Manager may re-run {job['name']}")
 
 
 def switch_on_phase(conn, job: dict, phase: str) -> None:
@@ -643,7 +637,7 @@ def _owned_job(conn, job_id: str, user: dict) -> dict:
 @router.get('/api/jobs/{job_id}/newer-models')
 def newer_models_offer(job_id: str, conn=Depends(get_db), user: dict = Depends(current_user)):
     """The steps a newer model could be run for, old and new model, and what running each
-    would cost. Offered to Annotators and up, who may run them."""
+    would cost. Offered to Editors and up, who may run them."""
     require_job_access(conn, job_id, user)
     job = store.get_job(conn, job_id)
     if job is None:

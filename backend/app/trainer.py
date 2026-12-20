@@ -176,7 +176,7 @@ PREVIEW_CHUNK = 500
 
 def _preview_sql(task: str, marks: str, pages: str = 'train') -> str:
     """Per dataset: checked items and pages, and of each what a person checked - for OCR
-    also on the pages a Reviewer signed off. The pages are the ones the split would divide,
+    also on the signed-off pages. The pages are the ones the split would divide,
     so they follow train_snapshot._task_keys."""
     if task == 'ocr':
         human, signed = train_snapshot.HUMAN_CHECK, train_snapshot.SIGNED_OFF

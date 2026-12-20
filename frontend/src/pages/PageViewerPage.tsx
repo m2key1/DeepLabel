@@ -257,8 +257,8 @@ export function PageViewerPage() {
   // What the server last sent. What is shown is this with every edit not yet in it laid
   // on top, so an edit shows the moment it is made and never waits for the server (#72).
   const [basePage, setPage] = useState<PageDetail | null>(null)
-  // Checking a line, a box or a page is a Reviewer's; running models and the page's test
-  // flag are a Manager's. An Annotator corrects and sees what was checked. Read off the
+  // Correcting, checking a line, a box or a page and running models are an Editor's;
+  // discarding checked lines is a Manager's. Read off the
   // page payload as soon as it lands so checking never waits on the full dataset payload.
   const myRole = basePage?.my_role ?? job?.my_role
   const canWork = reaches(myRole, 'editor')
@@ -3259,7 +3259,7 @@ export function PageViewerPage() {
           checked={line.checked}
           disabled={!canCheck}
           onChange={(e) => toggleLineChecked(line, e.target.checked)}
-          title={canCheck ? 'Checked' : line.checked ? 'Checked by a Reviewer' : 'Waiting for a Reviewer to check it'}
+          title={canCheck || line.checked ? 'Checked' : 'Waiting for an Editor to check it'}
           className="cursor-pointer accent-accent disabled:cursor-default"
         />
       </label>
@@ -4502,7 +4502,7 @@ export function PageViewerPage() {
                         disabled={!canCheck}
                         onChange={(e) => toggleElementChecked(selected, e.target.checked)}
                         title={canCheck ? 'Mark entry and all its lines checked'
-                          : selected.checked ? 'Checked by a Reviewer' : 'Waiting for a Reviewer to check it'}
+                          : selected.checked ? 'Checked' : 'Waiting for an Editor to check it'}
                         className="cursor-pointer accent-accent disabled:cursor-default"
                       />
                       <span

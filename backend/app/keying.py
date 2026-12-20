@@ -5,8 +5,9 @@ What a keyer types is kept apart from the line, in `keyings`, and shown to them 
 of the line's correction - until the page is signed off, so that neither learns the other's
 version from the line it was settled on. Comparing writes the lines: where both keyings agree,
 the text is stored and checked; elsewhere the version handed in first goes on the line unchecked,
-both are offered as readings, and the Reviewer settles it. A keyer types and does nothing else:
-the boxes and lines are fixed for them, so the two keyings always describe the same lines."""
+both are offered as readings, and a Manager or an Editor who did not key the page settles it. A
+keyer types and does nothing else: the boxes and lines are fixed for them, so the two keyings
+always describe the same lines."""
 import re
 import unicodedata
 
@@ -15,9 +16,9 @@ from fastapi import HTTPException
 from app import candidates, store
 
 KEYING_ONLY = 'You are keying this page: type its text only'
-KEYED = 'Both keyings are in: the page is with the Reviewer'
+KEYED = 'Both keyings are in: the page waits for a Manager or an Editor who did not key it'
 # How a line two keyers agreed on is checked: a person's check for training, told apart from a
-# Reviewer's.
+# check by whoever settles the page.
 CHECK_SOURCE = 'keyed'
 
 
@@ -163,7 +164,7 @@ def compare(conn, page_id: int, second: str) -> list[int]:
             if (line['id'], keyer) not in typed:
                 type_text(conn, line['id'], keyer, text)
         alike = agree(versions[first], versions[second])
-        # Alike only because neither touched a line one of them never saw: the Reviewer's.
+        # Alike only because neither touched a line one of them never saw: left to whoever settles the page.
         nobodys = line['unseen'] and not any((line['id'], keyer) in typed for keyer in (first, second))
         agreed = alike and not nobodys
         if not alike:

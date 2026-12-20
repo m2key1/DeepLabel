@@ -218,7 +218,7 @@ const TEXT_COLUMNS: Column[] = [
   { key: 'idx', label: '#' },
   { key: 'filename', label: 'Filename' },
   { key: 'assignee', label: 'Assigned to', title: 'Whom a Manager handed the page to' },
-  { key: 'review', label: 'Review', title: 'Handed in by its assignee, then signed off or sent back by a Reviewer' },
+  { key: 'review', label: 'Review', title: 'Handed in by its assignee, then signed off or sent back by an Editor' },
   { key: 'dimensions', label: 'Dimensions' },
   { key: 'status', label: 'Status' },
   { key: 'type', label: 'Type', title: 'Cover, blank and the rest: which steps a run takes on the page' },
@@ -1205,7 +1205,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
                 </select>
               </div>
             )}
-            {/* Everything right of here is Annotator and up: running, exporting, settings. */}
+            {/* Everything right of here is Editor and up: running, exporting, settings. */}
             {canWork && <BarDivider />}
             {canWork && uploading && (
               <Button
@@ -1467,7 +1467,8 @@ function JobDetailView({ jobId }: { jobId: string }) {
               })
             }} />
           ) : job.checked && (
-            <Badge data-testid="job-complete" tone="ok" icon={<CheckIcon />} title="A Reviewer marked it complete">
+            <Badge data-testid="job-complete" tone="ok" icon={<CheckIcon />}
+                   title="Marked complete: nothing more to do on it">
               Complete
             </Badge>
           )}

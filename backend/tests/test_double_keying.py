@@ -536,7 +536,8 @@ class TestTheReviewStates:
         response = api.delete('/api/pages/11/hand-in', headers=LENA)
 
         assert response.status_code == 409
-        assert response.json()['detail'] == 'Both keyings are in: the page is with the Reviewer'
+        assert response.json()['detail'] == (
+            'Both keyings are in: the page waits for a Manager or an Editor who did not key it')
         assert state_of(conn, 11) == 'handed_in'
 
     def test_no_sign_off_while_the_page_is_being_keyed(self, client):
@@ -574,6 +575,7 @@ class TestTheReviewStates:
 
         assert (lena_saw, ben_saw) == (('Wien', 'Wien', 0.97), ('Wien', 'wien', 0.97))
         assert edit.status_code == 403
-        assert edit.json()['detail'] == 'Both keyings are in: the page is with the Reviewer'
+        assert edit.json()['detail'] == (
+            'Both keyings are in: the page waits for a Manager or an Editor who did not key it')
         assert line(conn, 1001)[0] is None
         assert lines_seen(api, BEN)[1003] == ('Wien', None, 0.97)

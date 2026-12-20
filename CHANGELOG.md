@@ -206,6 +206,9 @@ the version in the app's footer opens.
   its action (#189).
 - Retrying a failed training checks the caller's role on its datasets again, as starting one
   does, so someone removed from a dataset can no longer train on it through a retry (#191).
+- Refusals, tooltips and labels name the roles a person can be given: running models is refused
+  as taking an Editor, not an Annotator or a Manager, and lines, pages and tiles wait for an
+  Editor rather than a Reviewer (#193).
 - Fixed frontend async races, resource leaks and UI state bugs: workspace settings now send
   derived phase and line-mode values instead of unchecked/disabled options, local file previews
   manage Object URLs safely across StrictMode remounts, Try recognition and profile picture

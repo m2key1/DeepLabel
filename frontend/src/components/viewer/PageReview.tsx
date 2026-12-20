@@ -31,11 +31,11 @@ interface PageReviewProps {
 }
 
 /** Where the page stands in review, and what the person looking at it can do about it (#36):
- *  its assignee hands it in, a Reviewer signs it off or sends it back with a note. A row atop
+ *  its assignee hands it in, an Editor signs it off or sends it back with a note. A row atop
  *  the page's lines, which a sign-off waits on; nothing at all for whoever has neither to do.
  *
  *  A double-keyed page (#37) is handed in by each of its two keyers, and only then reviewed;
- *  its Reviewer settles what they disagree on rather than sending it back. */
+ *  a Manager or an Editor who did not key it settles what they disagree on rather than sending it back. */
 export function PageReview({
   pageId, review, keying, me, assignees, canReview, unchecked, onChange, onError,
 }: PageReviewProps) {
@@ -87,7 +87,7 @@ export function PageReview({
         )}
         {mine && handable && !handedIn && (state === null || state === 'sent_back' || state === 'partly_handed_in') && (
           <Button size="xs" variant="primary" disabled={busy} onClick={() => act(() => handInPage(pageId, true))}
-                  title="Say the page is done, for a Reviewer to sign off">
+                  title="Say the page is done, for an Editor to sign off">
             Hand in
           </Button>
         )}

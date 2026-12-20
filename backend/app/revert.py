@@ -47,7 +47,7 @@ def revert_span(conn, page_id: int, job_id: str, from_rev: int, to_rev: int,
     theirs inside the span, or a later one on anything the span touched. Machines write
     after a person's commit (re-matching, consensus) and never stand in the way.
     Reverting a machine/pipeline revision requires Manager; changing checked state requires
-    Reviewer. Every revert is logged as a revision of its own, so other tabs hear of it and
+    an Editor. Every revert is logged as a revision of its own, so other tabs hear of it and
     the log keeps both the edit and its undoing. The write lock is taken before the checks,
     so nobody's edit can land between them and the writes."""
     mark = store.begin_span(conn)

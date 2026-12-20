@@ -173,7 +173,7 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
   const [material, setMaterial] = useState<TrainingMaterial & { signed_off?: TrainingMaterial } | null>(null)
   const [humanOnly, setHumanOnly] = useState(from?.human_checked_only ?? false)
   const [signedOnly, setSignedOnly] = useState(from?.signed_off_only ?? false)
-  // What each dataset offers: every checked line, or only those on pages a Reviewer signed off (#36).
+  // What each dataset offers: every checked line, or only those on signed-off pages (#36).
   const { counts, machine_settled: machineSettled, pages, human_checked_pages: humanCheckedPages } =
     (signedOnly ? material?.signed_off : material) ?? NO_MATERIAL
   const [leftOut, setLeftOut] = useState<LeftOut[]>([])
@@ -613,7 +613,7 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
               className="mt-0.5 cursor-pointer accent-accent"
             />
             <span>
-              Train only on pages a Reviewer signed off
+              Train only on signed-off pages
               <span className="block text-[11px] text-ink-muted" data-testid="signed-off-count">
                 {signedOffInChosen} of {allCheckedInChosen} checked lines are on signed-off pages.
               </span>

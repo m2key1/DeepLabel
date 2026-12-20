@@ -112,7 +112,7 @@ class TestTryingAgain:
         response = client.post('/api/jobs/j1/resume', headers=VERA)
 
         assert (response.status_code, response.json()['detail']) == (
-            403, 'only an Annotator or above may run models on Letters')
+            403, 'only an Editor or above may run models on Letters')
         assert job_state(conn, 'j1') == ('error', 'lines', 'ReadTimeout: the lines backend')
 
 

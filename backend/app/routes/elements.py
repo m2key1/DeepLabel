@@ -150,7 +150,7 @@ def create_element(page_id: int, body: ElementCreate, conn=Depends(get_db),
     order_idx = conn.execute(
         'SELECT COALESCE(MAX(order_idx), -1) + 1 n FROM elements WHERE page_id = ?', (page_id,)).fetchone()['n']
     mark = store.begin_span(conn)
-    # A Reviewer who drew it has looked at it by construction; an Annotator's box waits for one.
+    # An Editor who drew it has looked at it by construction.
     cur = conn.execute(
         'INSERT INTO elements (page_id, order_idx, class_name, raw_class_name, bbox, conf, kind, checked, polygon) '
         'VALUES (?,?,?,?,?,?,?,?,?)',

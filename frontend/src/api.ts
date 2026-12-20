@@ -260,7 +260,7 @@ export interface PageSummary {
   review_note?: string | null
 }
 
-/** Handed in by its assignee, then signed off by a Reviewer or sent back to them (#36). A
+/** Handed in by its assignee, then signed off by an Editor or sent back to them (#36). A
  *  double-keyed page is partly handed in while one of its two keyers is (#37). */
 export type ReviewState = 'handed_in' | 'partly_handed_in' | 'signed_off' | 'sent_back' | null
 
@@ -837,7 +837,7 @@ export interface Training {
   /** How this run's own language model build went, once it has. */
   lm_build: 'built' | 'failed' | null
   human_checked_only: boolean
-  /** Whether this OCR run trained only on pages a Reviewer signed off. */
+  /** Whether this OCR run trained only on signed-off pages. */
   signed_off_only: boolean
   /** What a lines run trains each line as; null for the other tasks. */
   line_shape: LineShape | null
@@ -2398,7 +2398,7 @@ export function trainingPreview(
   jobIds: string[],
   pages: 'train' | 'test' | 'all' = 'train',
 ): Promise<TrainingMaterial & {
-  /** The same of the pages a Reviewer signed off; OCR only. */
+  /** The same of the signed-off pages; OCR only. */
   signed_off?: TrainingMaterial
   left_out: LeftOut[]
 }> {
@@ -2448,12 +2448,12 @@ export function handInPage(pageId: number, handIn: boolean): Promise<PageReview>
   return request(`/api/pages/${pageId}/hand-in`, { method: handIn ? 'POST' : 'DELETE' })
 }
 
-/** A Reviewer signs the page off, or sends it back to its assignee with what is to be done. */
+/** An Editor signs the page off, or sends it back to its assignee with what is to be done. */
 export function reviewPage(pageId: number, verdict: 'signed_off' | 'sent_back', note?: string): Promise<PageReview> {
   return request(`/api/pages/${pageId}/review`, json('PUT', { verdict, note }))
 }
 
-/** A Reviewer takes their sign-off or send-back back. */
+/** An Editor takes their sign-off or send-back back. */
 export function takeReviewBack(pageId: number): Promise<PageReview> {
   return request(`/api/pages/${pageId}/review`, { method: 'DELETE' })
 }
@@ -2961,7 +2961,7 @@ export interface TrainingRequest {
   build_lm?: boolean
   /** Train only on lines a person verified, leaving out those models settled between them. */
   human_checked_only?: boolean
-  /** Train only on pages a Reviewer signed off; OCR only. */
+  /** Train only on signed-off pages; OCR only. */
   signed_off_only?: boolean
   augmentation_pipeline_id?: number | null
   augmentation?: AugmentSpec | null

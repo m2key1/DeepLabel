@@ -661,7 +661,7 @@ export function JobsPage() {
       return next
     })
 
-  // Running models and editing settings is Annotator and up; moving datasets stays Manager-only.
+  // Running models and editing settings is Editor and up; moving datasets stays Manager-only.
   const canWorkAny = (ids: Iterable<string>) => {
     const wanted = new Set(ids)
     return (jobs ?? []).some((j) => wanted.has(j.id) && reaches(j.my_role, 'editor'))
@@ -1605,7 +1605,7 @@ export function JobsPage() {
               </div>
               {refusedBy.length > 0 && (
                 <p role="alert" data-testid="preview-refused" className="mt-2 text-xs text-danger">
-                  Nothing will be re-run: only a Manager may re-run{' '}
+                  Nothing will run: only an Editor or above may run models on{' '}
                   {refusedBy.map((j) => j.name).join(', ')}.
                 </p>
               )}

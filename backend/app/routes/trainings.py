@@ -257,7 +257,7 @@ class TrainingCreate(BaseModel):
     # Leave out lines that language models settled among themselves, training only on what
     # a person verified.
     human_checked_only: bool = False
-    # Train, for OCR, only on the pages a Reviewer signed off (#36).
+    # Train, for OCR, only on signed-off pages (#36).
     signed_off_only: bool = False
     # The augmentation stack to train with, either by naming a pipeline the caller can
     # see or as a spec built for this run. Neither leaves the train module on its own

@@ -14,7 +14,7 @@ export interface PageEditDeps {
   pageId: number
   book: RevisionBook
   aspect: number
-  /** Whether what this person draws counts as checked, as the server saves it: a Reviewer's does. */
+  /** Whether what this person draws counts as checked, as the server saves it: an Editor's does. */
   drawsChecked: boolean
 }
 

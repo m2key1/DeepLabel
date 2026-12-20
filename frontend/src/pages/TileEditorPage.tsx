@@ -2068,7 +2068,7 @@ export function TileEditorPage() {
             Next →
           </Button>
           <label className="ml-2 flex items-center gap-1.5 text-sm text-ink"
-                 title={canCheck ? undefined : 'A Reviewer marks a tile reviewed'}>
+                 title={canCheck ? undefined : 'An Editor marks a tile reviewed'}>
             <Check data-testid="tile-reviewed" checked={!!page?.layout_checked}
                    onChange={toggleReviewed} disabled={!canCheck} />
             Reviewed
