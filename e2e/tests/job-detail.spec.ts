@@ -204,19 +204,22 @@ test.describe('Scenario: working with a dataset', () => {
     async ({ page }) => {
       const jobId = await seedCompletedJob(uniqueName('Re-runnable'), 2)
       const [pageId] = await jobPageIds(jobId)
-      const [first] = await pageLines(jobId, pageId)
+      const [first, second] = await pageLines(jobId, pageId)
       await correctLine(first.id, 'Settled by hand')
+      await correctLine(second.id, 'Corrected, not checked', false)
 
       await page.goto(`/jobs/${jobId}`)
       await datasetAction(page, 'rerun-open')
 
-      // Line detection: 2 pages x 2 elements x 3 lines from the stub runner, one of them
-      // now checked and corrected. Re-offering it is the first answer.
+      // Line detection: 2 pages x 2 elements x 3 lines from the stub runner. The checked
+      // line is kept (decision 394); the other correction is re-offered, the first answer.
       const choices = page.getByTestId('rerun-choice')
       await expect(choices).toHaveCount(2)
       await expect(choices.first()).toBeChecked()
       await expect(page.getByTestId('rerun-choices'))
-        .toContainText('1 corrected and 1 checked go to the pool')
+        .toContainText('Detection replaces 11 lines and keeps the 1 a person drew or checked')
+      await expect(page.getByTestId('rerun-choices'))
+        .toContainText('1 corrected and 0 checked go to the pool')
 
       // OCR: the careful answer spares the checked line and says how many it leaves.
       await page.locator('[data-testid="rerun-phase"][data-phase="ocr"]').check()
@@ -224,7 +227,7 @@ test.describe('Scenario: working with a dataset', () => {
       await expect(page.getByTestId('rerun-choices'))
         .toContainText('11 lines · 1 checked left as they are')
       await expect(page.getByTestId('rerun-choices'))
-        .toContainText('12 lines · 1 checked and 1 corrected are cleared')
+        .toContainText('12 lines · 1 checked and 2 corrected are cleared')
 
       await page.getByRole('button', { name: 'Cancel' }).click()
       await expect(page.getByTestId('rerun-choice')).toHaveCount(0)
