@@ -19,7 +19,7 @@ export function PresencePill() {
   if (people.length === 0) return null
 
   return (
-    <div className="relative">
+    <div className="relative shrink-0">
       <button
         data-testid="presence-pill"
         {...menuTrigger(open)}
@@ -27,9 +27,9 @@ export function PresencePill() {
           e.stopPropagation()
           setOpen((o) => !o)
         }}
-        className="flex items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-xs text-ink-muted hover:border-accent hover:text-accent-ink"
+        className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line px-2.5 py-0.5 text-xs text-ink-muted hover:border-accent hover:text-accent-ink"
       >
-        <span className="h-1.5 w-1.5 rounded-full bg-ok" />
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ok" />
         {plural(people.length, 'other')} online
       </button>
       {open && (

@@ -233,3 +233,22 @@ test.describe('Scenario: a deployment without a secure context', () => {
     expect(errors).toEqual([])
   })
 })
+
+test.describe('Scenario: the header on a narrow screen', () => {
+  test('the online pill keeps to one line beside a long breadcrumb (#197)', async ({ page, browser }) => {
+    const colleague = `colleague-${Date.now()}`
+    const theirs = await browser.newContext()
+    await useSession(theirs, seedSession('member', colleague))
+    await (await theirs.newPage()).goto('/')
+    await expect.poll(async () => (await whereIs(colleague)) !== null).toBe(true)
+
+    await page.setViewportSize({ width: 1024, height: 860 })
+    await page.goto('/models/train?task=ocr')
+    const pill = page.getByTestId('presence-pill')
+    await expect(pill).toHaveText(/^\d+ others? online$/)
+    // One line, as tall as the queue pill beside it, however many words it holds.
+    const [online, queue] = [(await pill.boundingBox())!, (await page.getByTestId('queue-pill').boundingBox())!]
+    expect(online.height).toBe(queue.height)
+    await theirs.close()
+  })
+})
