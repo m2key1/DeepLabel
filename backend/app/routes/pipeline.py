@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app import (backend_client, candidates, characters, config, ingest, keying, layout_classes, newer_models,
-                 page_types, registry, store)
+                 page_types, registry, store, text_job)
 from app.caches import counted_page
 from app.deps import (current_user, get_db, get_user, require_job_access, require_job_role, require_page_access,
                       role_on_job, role_reaches)
@@ -312,6 +312,25 @@ def rerun_discards(conn, job_id: str, from_phase: str, only_missing: bool = Fals
     return counts
 
 
+def group_rerun_cost(conn, job_id: str, from_phase: str, keep_checked: bool = True) -> dict:
+    """A re-run's cost as the group preview lists it, where a row means one thing whatever
+    the step (decision 397): checked lines the step replaces are discarded, those it keeps
+    are left alone, an OCR re-read that spares them counts only the lines it reads, and the
+    boxes' rows are there only where the boxes go."""
+    cost = rerun_discards(conn, job_id, from_phase, keep_checked=keep_checked)
+    if rerun_discards_checked(from_phase, keep_checked):
+        cost = {('checked_discarded' if key == 'checked' else key): value for key, value in cost.items()}
+    elif from_phase == 'lines':
+        del cost['checked']
+    elif from_phase == 'ocr':
+        spared = _rerun_counts(conn, job_id, kept_by_type('ocr'), 'l.checked = 1')
+        cost['lines'] -= spared['lines']
+        cost['corrected'] -= spared['corrected']
+    if from_phase not in BOX_PHASES:
+        del cost['layout_checked'], cost['elements_edited']
+    return cost
+
+
 def require_rerun(conn, job: dict, from_phase: str, force: bool, among: str = '1') -> None:
     """Refuse a re-run of a busy dataset, or one that would retire a layout sign-off
     without force - asked by the re-run itself and by the preview of one."""
@@ -349,8 +368,10 @@ def steps_not_run(job_id: str, conn=Depends(get_db), user: dict = Depends(curren
     if job is None:
         raise HTTPException(404)
     idle = job['status'] not in (*store.JOB_BUSY, 'uploading') and not ingest.is_tile_task(job['task'])
+    # A run that stopped gets to the pages still waiting for its own steps when it is tried again.
+    resumed = ('lines', 'ocr') if job['status'] in STOPPED else ()
     return {step: conn.execute(f'SELECT COUNT(*) c FROM pages WHERE job_id = ? AND {counted_page()} AND {where}',
-                               (job_id,)).fetchone()['c'] if idle and job[STEP_SWITCH[step]] else 0
+                               (job_id,)).fetchone()['c'] if idle and job[STEP_SWITCH[step]] and step not in resumed else 0
             for step, where in NOT_RUN.items()}
 
 
@@ -459,6 +480,59 @@ def require_answering(conn, job: dict, tasks) -> None:
             client.info()
         except backend_client.BackendError as error:
             raise HTTPException(503, f'the {task} model is not answering: {error.message}') from None
+
+
+# The page statuses still short of each model step, which a requeued dataset takes through it.
+SHORT_OF = {'layout': ('pending', 'ingested'), 'lines': ('pending', 'ingested', 'layout_done'),
+            'ocr': ('pending', 'ingested', 'layout_done')}
+STOPPED = ('error', 'cancelled')
+
+
+def _waits_for(conn, job_id: str, step: str) -> bool:
+    statuses = ', '.join(f"'{status}'" for status in SHORT_OF[step])
+    if conn.execute(f'SELECT 1 FROM pages WHERE job_id = ? AND deleted = 0 AND status IN ({statuses}) '
+                    f'AND {page_types.runs(step)} LIMIT 1', (job_id,)).fetchone():
+        return True
+    if step == 'lines':
+        return bool(text_job.stale_elements(conn, job_id))
+    if step == 'ocr':
+        return conn.execute(f'SELECT 1 {_LIVE_LINES} AND (l.text IS NULL OR l.needs_ocr = 1) LIMIT 1',
+                            (job_id,)).fetchone() is not None
+    return False
+
+
+def tasks_left(conn, job: dict) -> tuple:
+    """The model steps a stopped dataset still has work for: pages that have not got as far
+    as the step, boxes whose lines are stale, lines nobody has read."""
+    return tuple(step for step in SHORT_OF if job[STEP_SWITCH[step]] and _waits_for(conn, job['id'], step))
+
+
+def require_stopped(job: dict) -> None:
+    if job['status'] not in STOPPED:
+        raise HTTPException(409, 'the dataset has neither failed nor been cancelled')
+
+
+def resume_one(conn, job: dict, user: dict) -> None:
+    """Queue a dataset whose run failed or was cancelled again as it stands (decision 396):
+    each step picks out its own work by status, so the runner finishes what is still
+    pending and nothing is discarded on the way. The backends of the steps with work left
+    are asked first, as a re-run's are."""
+    require_runner(conn, job, user)
+    require_stopped(job)
+    require_answering(conn, job, tasks_left(conn, job))
+    _queue(conn, job['id'])
+
+
+@router.post('/api/jobs/{job_id}/resume')
+def resume(job_id: str, conn=Depends(get_db), user: dict = Depends(current_user)):
+    """Try a failed dataset again, or continue a cancelled one, discarding nothing."""
+    require_job_access(conn, job_id, user)
+    job = store.get_job(conn, job_id)
+    if job is None:
+        raise HTTPException(404)
+    resume_one(conn, job, user)
+    conn.commit()
+    return {'ok': True}
 
 
 def rerun_one(conn, job_id: str, from_phase: str, force: bool, user: str,

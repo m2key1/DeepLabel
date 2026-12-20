@@ -47,6 +47,9 @@ the version in the app's footer opens.
 
 ### Added
 
+- **Try again** on a failed dataset and **Continue** on a cancelled one, beside Run and as a
+  group action: the dataset is queued again as it stands and finishes what is still waiting,
+  discarding nothing (#188).
 - iPad & Apple Pencil editing: both the page and tile editors now separate stylus (`pen`) and
   touch (`touch`) input so fingers always pan and pinch-zoom while the stylus draws, selects,
   reshapes and erases with active palm rejection, stylus eraser-end support, coalesced freehand
@@ -197,6 +200,10 @@ the version in the app's footer opens.
 - A re-run, page run, re-read or line re-detection is refused with the model backend's error
   when a backend it needs does not answer, instead of emptying the pages and failing in the
   runner (#187).
+- The group re-run preview counts what the run asked for: an OCR re-run no longer counts the
+  checked lines it leaves alone among those it reads and clears, a layout re-run lists the
+  checked lines it replaces as discarded rather than "left alone", and each row is worded for
+  its action (#189).
 - Fixed frontend async races, resource leaks and UI state bugs: workspace settings now send
   derived phase and line-mode values instead of unchecked/disabled options, local file previews
   manage Object URLs safely across StrictMode remounts, Try recognition and profile picture

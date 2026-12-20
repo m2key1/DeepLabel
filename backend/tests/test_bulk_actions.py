@@ -359,10 +359,48 @@ def test_an_alignment_preview_discards_nothing(client, conn):
     ocr = client.post('/api/bulk/preview', json={
         'job_ids': ['j1', 'j2'], 'action': 'rerun', 'from_phase': 'ocr'}, headers=ADMIN).json()
 
-    assert align['totals'] == {'lines': 3, 'corrected': 0, 'checked': 1,
-                               'layout_checked': 0, 'elements_edited': 0}
-    assert ocr['totals'] == {'lines': 3, 'corrected': 1, 'checked': 1,
-                             'layout_checked': 1, 'elements_edited': 0}
+    assert align['totals'] == {'lines': 3, 'corrected': 0, 'checked': 1}
+    assert ocr['totals'] == {'lines': 2, 'corrected': 1, 'checked': 1}
+
+
+class TestWhatAGroupPreviewSaysOfCheckedLines:
+    """Each row of the group preview means one thing for the run it previews: checked lines
+    a step keeps are left alone, those it replaces are discarded, and an OCR re-read counts
+    only the lines and corrections it touches (#189)."""
+
+    def test_a_layout_re_run_counts_the_checked_lines_it_discards(self, client, conn):
+        """Accounts is running and will not be re-run, so its checked line is not lost."""
+        conn.execute('UPDATE lines SET checked = 1 WHERE id = 4')
+        conn.commit()
+
+        preview = client.post('/api/bulk/preview', json={
+            'job_ids': ['j1', 'j2', 'j3'], 'action': 'rerun', 'from_phase': 'layout'}, headers=ADMIN).json()
+
+        assert preview['blocked'] == [
+            {'id': 'j3', 'name': 'Volume III', 'reason': 'job is already queued or running'}]
+        assert preview['totals'] == {'lines': 3, 'corrected': 0, 'checked_discarded': 1,
+                                     'layout_checked': 0, 'elements_edited': 0}
+
+    def test_an_ocr_re_run_counts_only_the_lines_it_reads_again(self, client, conn):
+        """Line 2 is checked: it is neither read again nor is its correction cleared."""
+        conn.execute("UPDATE lines SET corrected_text = 'Wien' WHERE id IN (1, 2)")
+        conn.commit()
+        selection = {'job_ids': ['j1', 'j2'], 'action': 'rerun', 'from_phase': 'ocr'}
+
+        keeping = client.post('/api/bulk/preview', json=selection, headers=ADMIN).json()
+        everything = client.post('/api/bulk/preview', json={**selection, 'keep_checked': False},
+                                 headers=ADMIN).json()
+
+        assert keeping['totals'] == {'lines': 2, 'corrected': 1, 'checked': 1}
+        assert everything['totals'] == {'lines': 3, 'corrected': 2, 'checked_discarded': 1}
+
+    def test_a_line_re_run_lists_the_lines_it_keeps_once(self, client, conn):
+        """Checked lines are among those a line re-run keeps, so they are not listed again
+        as a count of nought next to it."""
+        preview = client.post('/api/bulk/preview', json={
+            'job_ids': ['j1', 'j2'], 'action': 'rerun', 'from_phase': 'lines'}, headers=ADMIN).json()
+
+        assert preview['totals'] == {'lines': 2, 'corrected': 0, 'settled': 1}
 
 
 def test_a_layout_preview_names_what_the_re_run_would_refuse_without_force(client, conn):

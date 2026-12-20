@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  bulkMove, bulkPreview, bulkRedetect, bulkReocr, bulkRerun, cancelJob, changeFolder, createGroup, deleteGroup,
+  bulkMove, bulkPreview, bulkRedetect, bulkReocr, bulkRerun, bulkResume, cancelJob, changeFolder, createGroup, deleteGroup,
   deleteJob, downloadMaskSet, getNewerModels, getUserNames, isTileTask, listGroups, listJobs, renameGroup,
   setJobNote,
 } from '../api'
@@ -187,6 +187,7 @@ const PREVIEW_LABEL: Record<string, string> = {
   lines: 'Lines waiting to be read',
   unchecked: 'Lines to read again',
   checked: 'Checked lines, left alone',
+  checked_discarded: 'Checked lines discarded',
   corrected: 'Corrections discarded',
   layout_checked: 'Pages marked layout complete',
   elements_edited: 'Hand-edited boxes',
@@ -194,6 +195,24 @@ const PREVIEW_LABEL: Record<string, string> = {
   pages: 'Pages',
   hand_edited: 'Hand-edited lines replaced',
   settled: 'Drawn or checked lines, kept',
+}
+
+const DETECTION_ROWS = { lines: 'Lines replaced', corrected: 'Corrections offered again' }
+
+/** Where a key means something else for one action or re-run step: the same count is what a
+ *  re-read reads and what detection replaces (decision 397). */
+const PREVIEW_ROWS: Record<string, Record<string, string>> = {
+  redetect: { corrected: 'Corrections kept' },
+  ocr: { lines: 'Lines to read again', corrected: 'Corrections cleared' },
+  align: { lines: 'Lines matched again' },
+  layout: DETECTION_ROWS,
+  start: DETECTION_ROWS,
+  lines: DETECTION_ROWS,
+}
+
+function previewLabel(action: BulkAction, phase: string | undefined, key: string): string {
+  const run = action === 'rerun' ? phase ?? 'ocr' : action
+  return PREVIEW_ROWS[run]?.[key] ?? PREVIEW_LABEL[key] ?? key
 }
 
 /** Which datasets a run leaves alone and why, once per reason: "job is already queued or
@@ -205,7 +224,7 @@ function leftAloneReasons(blocked: BulkPreview['blocked']): string {
 }
 
 const BULK_LABEL: Record<BulkAction, string> = {
-  reocr: 'Re-read OCR', rerun: 'Re-run', redetect: 'Re-detect lines',
+  reocr: 'Re-read OCR', rerun: 'Re-run', redetect: 'Re-detect lines', resume: 'Try again',
 }
 
 /** What a run over a selection is called and where it starts from. Alignment is a re-run
@@ -216,6 +235,7 @@ const RUNS: { key: BulkAction; phase?: string; label: string }[] = [
   { key: 'rerun', phase: 'ocr', label: 'Re-run…' },
   { key: 'rerun', phase: 'align', label: 'Alignment…' },
   { key: 'redetect', label: 'Re-detect lines…' },
+  { key: 'resume', label: 'Try again…' },
 ]
 
 export function JobsPage() {
@@ -706,6 +726,7 @@ export function JobsPage() {
     try {
       const run = action === 'reocr' ? bulkReocr(ids, 'unchecked')
         : action === 'rerun' ? bulkRerun(ids, phase ?? 'ocr')
+        : action === 'resume' ? bulkResume(ids)
         : bulkRedetect(ids)
       reportSkipped(await run, 'queued')
       setSelected(new Set())
@@ -1577,7 +1598,7 @@ export function JobsPage() {
                 </div>
                 {Object.entries(pending.preview.totals).map(([k, v]) => (
                   <div key={k} className="flex justify-between border-b border-line px-3 py-1.5 text-sm last:border-b-0">
-                    <span className="text-ink-muted">{PREVIEW_LABEL[k] ?? k}</span>
+                    <span className="text-ink-muted">{previewLabel(pending.action, pending.phase, k)}</span>
                     <span data-testid={`preview-${k}`} className="font-mono tabular-nums">{nf(v)}</span>
                   </div>
                 ))}
@@ -1593,9 +1614,15 @@ export function JobsPage() {
                   {leftAlone.length} will be left alone - {leftAloneReasons(leftAlone)}.
                 </p>
               )}
-              <p className="mt-2 text-xs text-ink-subtle">
-                Lines a person has checked are never overwritten.
-              </p>
+              {pending.action === 'resume' ? (
+                <p className="mt-2 text-xs text-ink-subtle">
+                  Each picks up where it stopped; nothing is discarded.
+                </p>
+              ) : !('checked_discarded' in pending.preview.totals) && (
+                <p className="mt-2 text-xs text-ink-subtle">
+                  Lines a person has checked are never overwritten.
+                </p>
+              )}
             </>
           )}
           </div>

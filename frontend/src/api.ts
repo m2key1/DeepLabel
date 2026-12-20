@@ -1423,6 +1423,12 @@ export function cancelJob(jobId: string): Promise<{ ok: boolean }> {
   return request(`/api/jobs/${jobId}/cancel`, { method: 'POST' })
 }
 
+/** Queue a failed or cancelled dataset again as it stands: each step finishes what is still
+ *  waiting for it, and nothing is discarded. */
+export function resumeJob(jobId: string): Promise<{ ok: boolean }> {
+  return request(`/api/jobs/${jobId}/resume`, { method: 'POST' })
+}
+
 export async function deleteJob(jobId: string): Promise<void> {
   await request(`/api/jobs/${jobId}`, { method: 'DELETE' })
 }
@@ -1894,7 +1900,7 @@ export function setGroupJobs(groupId: number, body: GroupJobsPatch): Promise<Gro
 /** Actions over a selection of datasets. The backend runs each one through the same code
  *  the single-dataset route uses, so a refusal reads the same and lands in `skipped`
  *  rather than failing the whole request. */
-export type BulkAction = 'rerun' | 'reocr' | 'redetect'
+export type BulkAction = 'rerun' | 'reocr' | 'redetect' | 'resume'
 
 export interface BulkOutcome {
   ok: boolean
@@ -1973,6 +1979,10 @@ export function bulkReocr(jobIds: string[], scope: 'pending' | 'unchecked'): Pro
 
 export function bulkRedetect(jobIds: string[]): Promise<BulkOutcome> {
   return request('/api/bulk/redetect', json('POST', { job_ids: jobIds }))
+}
+
+export function bulkResume(jobIds: string[]): Promise<BulkOutcome> {
+  return request('/api/bulk/resume', json('POST', { job_ids: jobIds }))
 }
 
 export function bulkSettings(jobIds: string[], patch: GroupJobsPatch): Promise<BulkOutcome> {

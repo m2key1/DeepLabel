@@ -85,9 +85,12 @@ under its toolbar and the workspace rail, which stay in place, and ends with the
 - Admins see everyone else's Sandboxes after the workspaces, under their own heading, each
   marked **Private** and named for whose it is.
 - Tick several datasets, or use a workspace's menu, to act on all of them at once: re-run,
-  re-read, re-detect lines, change processing settings, or move them to a workspace. Before
-  anything is queued, the confirmation says how many datasets and lines it covers and
-  names any dataset it will skip, with the reason.
+  re-read, re-detect lines, try again, change processing settings, or move them to a workspace.
+  Before anything is queued, the confirmation says how many datasets and lines it covers and
+  names any dataset it will skip, with the reason. Its counts are those of the run asked
+  for: an OCR re-run counts only the lines it reads again and the corrections it clears,
+  checked lines a step replaces are listed as discarded, and a skipped dataset adds nothing
+  to what is lost.
 - A workspace's settings dialog sets the models, decoding and phases for every dataset in it.
   Each control starts on "leave as it is", so only what you change is written.
 - Each dataset's Info panel shows who uploaded it, who it is shared with, page and line
@@ -324,6 +327,11 @@ source and pages. Changes apply to the next run; nothing already recognised is t
 - Before anything is discarded or queued, a run asks each model backend it needs whether it
   answers. When one does not, the run is refused with that backend's error and the pages keep
   what they have.
+- A dataset whose run failed shows **Try again** beside **Run**, and one that was cancelled
+  **Continue**: it is queued again as it stands, each step finishes the pages, boxes and lines
+  still waiting for it, and nothing is discarded. Fix the cause first; the backends of the
+  steps with work left are asked first, as for any run. Pages it had not yet taken through
+  line detection or reading are left to it rather than listed as steps that did not run.
 - A dataset's **History** tab lists its runs, newest first: each time it was queued, what
   started it (a re-run, a page run, a re-read), who did, the steps it went through and how
   many lines and boxes it changed. **Its pages** opens the page table on the pages it

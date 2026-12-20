@@ -10,7 +10,7 @@ export function RunErrorCard({ title, error, className = '' }: { title: string; 
          className={`absolute z-20 mt-1.5 w-[28rem] max-w-[calc(100vw-2rem)] ${popoverChrome} p-3 ${className}`}>
       <p className="text-xs font-medium text-danger">{title}</p>
       <p className="mt-1 break-words font-mono text-xs text-ink">{error}</p>
-      <p className="mt-2 text-xs text-ink-muted">Fix the cause, then start it again from Run.</p>
+      <p className="mt-2 text-xs text-ink-muted">Fix the cause, then Try again: the run picks up where it stopped and discards nothing.</p>
     </div>
   )
 }

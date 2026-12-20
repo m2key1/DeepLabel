@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   cancelJob,
+  resumeJob,
   startJob,
   redetectPreview,
   reocr,
@@ -454,6 +455,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
   const active = job !== null && isBusy(job.status)
   // Sent in parts by the client: it waits until the last part is in, then is started.
   const uploading = job?.status === 'uploading'
+  const stopped = job?.status === 'error' || job?.status === 'cancelled'
   // Dataset work (editing, checking, sign-off, running models, LLMs, settings, export, test pages)
   // belongs to Editors and up; Managers keep members, deletions, assignments and discarding checked lines.
   const canWork = reaches(job?.my_role, 'editor')
@@ -870,6 +872,15 @@ function JobDetailView({ jobId }: { jobId: string }) {
     }
   }
 
+  const onResume = async () => {
+    try {
+      await resumeJob(jobId)
+      refetch()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
   // Building the zip takes as long as the job is large, so the button says so and stops
   // taking clicks; anything the server refuses is reported here like any other action.
   // `fused` picks the variant, and each variant tracks its own busy state so one running
@@ -1209,6 +1220,12 @@ function JobDetailView({ jobId }: { jobId: string }) {
             {canWork && active && (
               <Button size="xs" onClick={onCancel} className="border-warn/40 text-warn hover:border-warn">
                 Cancel
+              </Button>
+            )}
+            {canWork && stopped && (
+              <Button size="xs" data-testid="resume-job" onClick={onResume}
+                      title="Queue it again as it stands: each step finishes what is still waiting, and nothing is discarded">
+                {job.status === 'error' ? 'Try again' : 'Continue'}
               </Button>
             )}
             <ActionMenu

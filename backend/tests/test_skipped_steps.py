@@ -65,6 +65,15 @@ class TestWhatHasNotRun:
         conn.commit()
         assert not_run(api) == {'layout': 0, 'lines': 0, 'ocr': 0}
 
+    @pytest.mark.parametrize('stopped', ['error', 'cancelled'])
+    def test_a_stopped_dataset_leaves_its_waiting_pages_to_try_again(self, client, stopped):
+        """Pages 3 and 4 wait for steps that were on: the run stopped before it got to them,
+        and Try again finishes them (#188). Layout passing page 2 by is still news."""
+        api, conn = client
+        conn.execute("UPDATE jobs SET run_layout = 1, status = ? WHERE id = 'j1'", (stopped,))
+        conn.commit()
+        assert not_run(api) == {'layout': 1, 'lines': 0, 'ocr': 0}
+
 
 class TestRunningOnlyWhatIsMissing:
     def test_layout_is_redone_on_the_pages_it_passed_by_and_nowhere_else(self, client):

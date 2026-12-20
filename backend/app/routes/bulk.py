@@ -133,6 +133,14 @@ def bulk_redetect(body: Selection, conn=Depends(get_db), user: dict = Depends(cu
     return _each(conn, jobs, lambda job: pipeline.redetect_one(conn, job['id'], user))
 
 
+@router.post('/api/bulk/resume')
+def bulk_resume(body: Selection, conn=Depends(get_db), user: dict = Depends(current_user)):
+    """Try the failed datasets of a selection again and continue the cancelled ones."""
+    jobs = _selected(conn, body.job_ids, user)
+    _require_runner(conn, jobs, user)
+    return _each(conn, jobs, lambda job: pipeline.resume_one(conn, job, user))
+
+
 @router.patch('/api/bulk/settings')
 def bulk_settings(body: BulkPatch, conn=Depends(get_db), user: dict = Depends(current_user)):
     """Models, decoding, which phases run - the settings the group dialog already writes,
@@ -190,16 +198,23 @@ def _refuse_reocr(conn, job, body, user) -> None:
     pipeline.require_reocr_work(conn, job, 'unchecked')
 
 
+def _refuse_resume(conn, job, body, user) -> None:
+    pipeline.require_runner(conn, job, user)
+    pipeline.require_stopped(job)
+
+
 # Per action: what it would cost one dataset, and the action's own refusal of it. The
 # dialog re-reads unchecked lines, so that is the re-read asked about.
 PREVIEWS = {
-    'rerun': (lambda conn, job, body: pipeline.rerun_discards(conn, job['id'], body.from_phase,
-                                                               keep_checked=body.keep_checked),
+    'rerun': (lambda conn, job, body: pipeline.group_rerun_cost(conn, job['id'], body.from_phase,
+                                                                 keep_checked=body.keep_checked),
               _refuse_rerun),
     'redetect': (lambda conn, job, body: pipeline._stale_lines(conn, job['id']),
                  _refuse_redetect),
     'reocr': (lambda conn, job, body: pipeline.reocr_counts(conn, job['id']),
               _refuse_reocr),
+    # Trying again discards nothing, so there is nothing to count but the datasets.
+    'resume': (lambda conn, job, body: {}, _refuse_resume),
 }
 
 # Checked lines are left alone whether or not the dataset runs, so a refused one still

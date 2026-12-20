@@ -53,6 +53,33 @@ test.describe('Scenario: one action over a whole group', () => {
     expect(after.checked).toBe(1)
   })
 
+  test('re-running OCR over a group counts only the lines it reads again', async ({ page }) => {
+    const groupName = uniqueName('Re-read group')
+    const group = await createGroup(groupName)
+    const first = await seedCompletedJob(uniqueName('Re-read first'), 1)
+    const second = await seedCompletedJob(uniqueName('Re-read second'), 1)
+    for (const jobId of [first, second]) await moveJobToGroup(jobId, group.id)
+    const [pageId] = await jobPageIds(first)
+    const [checked, corrected] = await pageLines(first, pageId)
+    await correctLine(checked.id, 'Pfarre Wien')
+    await correctLine(corrected.id, 'Pfarre Linz', false)
+
+    await page.goto('/')
+    const section = page.locator('section').filter({ hasText: groupName })
+    await section.getByTestId('group-run').click()
+    await page.getByRole('button', { name: 'Re-run…' }).click()
+
+    // Twelve stub lines over the two datasets. The checked one is neither read again nor
+    // cleared, so its correction is not among those the re-read clears (#189).
+    const dialog = page.getByTestId('bulk-preview')
+    await expect(dialog.getByTestId('preview-datasets')).toHaveText('2')
+    const rows = () => dialog.getByTestId(/^preview-/).evaluateAll((counts) =>
+      counts.map((count) => [count.previousElementSibling?.textContent, count.textContent]))
+    await expect.poll(rows).toEqual([['Datasets', '2'],
+      ['Lines to read again', '11'], ['Corrections cleared', '1'], ['Checked lines, left alone', '1']])
+    await expect(dialog).toContainText('Lines a person has checked are never overwritten.')
+  })
+
   test('aligning a group says it discards nothing, and the corrections survive it',
        async ({ page }) => {
     const groupName = uniqueName('Align group')
