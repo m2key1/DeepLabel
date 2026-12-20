@@ -903,7 +903,7 @@ test.describe('Scenario: the model registry', () => {
     async ({ page, browser }) => {
       const username = `cluster-grant-${Date.now()}`
       const context = await browser.newContext()
-      await useSession(context, seedSession('manager', username))
+      await useSession(context, seedSession('member', username))
       const memberPage = await context.newPage()
 
       const openTrainDialog = async (p: typeof page) => {
@@ -913,8 +913,11 @@ test.describe('Scenario: the model registry', () => {
         return p.getByRole('radio', { name: 'Cluster (SLURM)' })
       }
 
+      // A Member starts with no hardware: training is there to see, and says why it is not theirs.
       await memberPage.goto('/models')
-      await expect(taskSection(memberPage, 'ocr').getByTestId('train-model')).toHaveCount(0)
+      const train = taskSection(memberPage, 'ocr').getByTestId('train-model')
+      await expect(train).toBeDisabled()
+      await expect(train).toHaveAttribute('title', 'An admin has not granted you any hardware to train on')
 
       await page.goto('/admin')
       // The accounts table, not the permissions grid below it - both carry a row per
@@ -939,7 +942,7 @@ test.describe('Scenario: the model registry', () => {
       // Unlocking stays with admins: they hold the second factor.
       await expect(memberPage.getByRole('button', { name: 'Connect to cluster' })).toHaveCount(0)
 
-      const jobId = await createJob(uniqueName('Granted'), 1, undefined, identity(username, 'manager'))
+      const jobId = await createJob(uniqueName('Granted'), 1, undefined, identity(username, 'member'))
       await waitForJobStatus(jobId, 'done')
       // Through their own session, so nginx resolves the grant into the header the
       // backend reads - posting straight at the backend would carry no grant at all.

@@ -27,6 +27,19 @@ export function seedSession(
   return out.toString().trim()
 }
 
+/** Grants a person a training target, as the Training column on the admin page does: since
+ *  the permissions redesign a Member starts without either. */
+export function grantTraining(username: string, target: 'local' | 'cluster'): void {
+  const column = target === 'local' ? 'train_local' : 'train_cluster'
+  const script = [
+    'from app import config, store',
+    'conn = store.connect(config.DB_PATH)',
+    `conn.execute('UPDATE users SET ${column} = 1 WHERE username = ?', ('${username}',))`,
+    'conn.commit()',
+  ].join('; ')
+  execSync(`docker compose -f ../compose.e2e.yml exec -T auth python -c "${script}"`)
+}
+
 /** Somebody who was here once and has not been since - what the online dot must not
  *  claim, and what nothing else in the suite produces: a seeded session is a fresh login. */
 export function seedStaleUser(role: SeededRole, username: string, daysAgo = 7): void {

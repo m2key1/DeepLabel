@@ -9,6 +9,7 @@ import { FamilyGraph, formatScore } from '../components/models/FamilyGraph'
 import { buildFamilies } from '../components/models/families'
 import type { Family } from '../components/models/families'
 import { epochTotal } from '../components/models/runStatus'
+import { NO_HARDWARE, mayTrain } from '../components/models/trainingTargets'
 import { RunCompare } from '../components/models/RunCompare'
 import { ActionMenu } from '../components/job/ActionMenu'
 import { KebabIcon } from '../components/icons'
@@ -112,7 +113,8 @@ export function ModelsPage() {
   const { user, canEdit, isAdmin } = useAuth()
   const [models, setModels] = useState<RegistryModel[] | null>(null)
   const [trainings, setTrainings] = useState<Training[]>([])
-  const [targets, setTargets] = useState<TrainingTargets>({ local: true, slurm: false })
+  // Unknown until the runs load, so nothing about training is offered or refused before then.
+  const [targets, setTargets] = useState<TrainingTargets | null>(null)
   const [trainableTasks, setTrainableTasks] = useState<ModelTask[]>(['ocr'])
   const [error, setError] = useState<string | null>(null)
   useAutoClear(error, setError)
@@ -181,7 +183,7 @@ export function ModelsPage() {
     (t) => (runTask === 'all' || t.task === runTask) && RUN_FILTERS[runStatus](t))
   const modelById = new Map((models ?? []).map((m) => [m.id, m]))
 
-  const canTrain = targets.local || targets.slurm
+  const canTrain = targets !== null && mayTrain(targets)
 
   return (
     <div className={pageShell}>
@@ -198,10 +200,8 @@ export function ModelsPage() {
         everyone; only its owner or an admin can change it.
       </PageHeader>
       {error && <p className="mb-4 text-sm text-danger">{error}</p>}
-      {canEdit && !canTrain && (
-        <p className="mb-4 text-sm text-ink-muted">
-          Training is granted per person - ask an admin for the local GPU, the cluster, or both.
-        </p>
+      {canEdit && targets && !canTrain && (
+        <p className="mb-4 text-sm text-ink-muted">{NO_HARDWARE}</p>
       )}
       <Tabs
         label="Model stages"
@@ -235,7 +235,7 @@ export function ModelsPage() {
                        onChange={(e) => setHideArchived(e.target.checked)} className="cursor-pointer accent-accent" />
                 hide archived
               </label>
-              {canEdit &&
+              {canEdit && targets &&
                 (!canTrain ? (
                   <Button size="xs" disabled data-testid="train-model"
                           title="An admin has not granted you any hardware to train on">
@@ -457,7 +457,7 @@ export function ModelsPage() {
                       title="Rerun, retry, cancel or delete"
                       trigger={<KebabIcon />}
                       actions={[
-                        ...(isFinished(t.status) && canEdit && trainableTasks.includes(t.task) ? [{
+                        ...(isFinished(t.status) && canEdit && canTrain && trainableTasks.includes(t.task) ? [{
                           label: 'Rerun…', hint: "Open the training form on this run's settings",
                           testId: 'rerun-training', onSelect: () => navigate(`/models/train?task=${t.task}&from=${t.id}`),
                         }] : []),

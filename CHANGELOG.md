@@ -209,6 +209,8 @@ the version in the app's footer opens.
 - Refusals, tooltips and labels name the roles a person can be given: running models is refused
   as taking an Editor, not an Annotator or a Manager, and lines, pages and tiles wait for an
   Editor rather than a Reviewer (#193).
+- Rerun is offered only to someone granted hardware to train on, and the training form says
+  so and keeps Next disabled for someone without (#196).
 - Fixed frontend async races, resource leaks and UI state bugs: workspace settings now send
   derived phase and line-mode values instead of unchecked/disabled options, local file previews
   manage Object URLs safely across StrictMode remounts, Try recognition and profile picture

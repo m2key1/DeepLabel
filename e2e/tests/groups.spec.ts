@@ -3,7 +3,7 @@ import {
   backendFetch, createGroup, getJob, markLinesChecked, moveJobToGroup, sandboxOf, SEEDER_SANDBOX, seedCompletedJob,
   setCollapsedGroups, shareGroup, shareJob, uniqueName,
 } from '../helpers/api'
-import { seedSession, useSession } from '../helpers/session'
+import { grantTraining, seedSession, useSession } from '../helpers/session'
 import { taskSection } from '../helpers/training'
 
 test.describe('Scenario: the list as you left it', () => {
@@ -92,7 +92,9 @@ test.describe('Scenario: what a group name gives away', () => {
   test('a member is handed the names of their workspaces only, not of one they were given a dataset of',
     async ({ page, browser }) => {
     const username = `grouped-${Date.now()}`
-    const token = seedSession('manager', username)
+    const token = seedSession('member', username)
+    // Granted the local GPU, so the training form is theirs to open.
+    grantTraining(username, 'local')
 
     const theirs = uniqueName('Theirs')
     const notTheirs = uniqueName('Not theirs')
@@ -122,6 +124,8 @@ test.describe('Scenario: what a group name gives away', () => {
 
     // And the training dialog shows the one and not the other.
     const theirTab = await theirContext.newPage()
+    await expect.poll(async () => (await (await theirContext.request.get('/api/trainings')).json()).targets.local)
+      .toBe(true)
     await theirTab.goto('/models')
     const ocr = taskSection(theirTab, 'ocr')
     await ocr.getByTestId('train-model').click()

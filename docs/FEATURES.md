@@ -710,7 +710,9 @@ local GPU or on a Slurm cluster (marked *highly experimental*).
   its settings say e.g. "60 (default)", and its page, the run list and the Queue show the
   epoch out of that total.
 - **Rerun**, in a run's **⋯** menu, opens a finished run's settings in a new form. A run
-  left on the default epochs reruns on the default.
+  left on the default epochs reruns on the default. Rerun, like **Train model**, needs the
+  local GPU or the cluster granted; without either the training form says so and goes no
+  further.
 - **Augmentations** (under Models) builds augmentation pipelines from the trainer's
   catalogue, with groups and a live preview, on an **OCR**, a **Layout** and a **Lines**
   tab. OCR previews one real line crop (Change lines draws another); Layout previews a page

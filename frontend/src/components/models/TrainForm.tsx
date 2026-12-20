@@ -15,6 +15,7 @@ import { Hint } from '../ui/Hint'
 import { AugmentOverlay } from './AugmentOverlay'
 import { EMPTY_STACK, isEmptyStack } from '../augment/pipeline'
 import { ClusterUnlock } from './ClusterUnlock'
+import { NO_HARDWARE, mayTrain } from './trainingTargets'
 import { modelDecoder, readsWithOwnDecoder } from './families'
 import { useAutoClear } from '../../messages'
 import { Textarea, controlClass } from '../ui/Field'
@@ -530,6 +531,12 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
 
   return (
     <>
+      {!mayTrain(targets) && (
+        <p data-testid="no-hardware"
+           className="mb-3 rounded border border-warn/40 bg-warn/10 px-2 py-1.5 text-xs text-warn">
+          {NO_HARDWARE}
+        </p>
+      )}
       {restoreNotes.length > 0 && (
         <p
           data-testid="rerun-notes"
@@ -1030,8 +1037,8 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
             Cancel
           </button>
           <button
-            disabled={busy || !name.trim() || nameTaken || chosen.size === 0 || totalItems === 0
-                      || clusterBlocked}
+            disabled={busy || !mayTrain(targets) || !name.trim() || nameTaken || chosen.size === 0
+                      || totalItems === 0 || clusterBlocked}
             onClick={() => setReviewing(true)}
             className={`${modalPrimaryBtn} disabled:opacity-40`}
           >

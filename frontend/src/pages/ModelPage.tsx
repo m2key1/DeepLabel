@@ -6,7 +6,7 @@ import {
   retryEvaluation, retryTraining, trainingProgress,
 } from '../api'
 import type {
-  ConventionFlag, Evaluation, LayoutTemplate, ModelUsage, ProgressPoint, RegistryModel, Training,
+  ConventionFlag, Evaluation, LayoutTemplate, ModelUsage, ProgressPoint, RegistryModel, Training, TrainingTargets,
 } from '../api'
 import { useAuth } from '../auth'
 import { useSetCrumbs } from '../components/NavBar'
@@ -25,6 +25,7 @@ import { bestOn, duration, headlineMetric, keptMetric, materialOf, runSeconds } 
 import { SOURCE_LABELS, buildFamilies, headlineScore } from '../components/models/families'
 import { runChecks } from '../components/models/runChecks'
 import { epochTotal, isFinished } from '../components/models/runStatus'
+import { mayTrain } from '../components/models/trainingTargets'
 import { pollPreflight, type ShownPreflight } from '../components/models/usePreflight'
 import { Badge } from '../components/ui/Badge'
 import type { Tone } from '../components/ui/Badge'
@@ -52,17 +53,23 @@ const OLD_TABS: Record<string, PageTab> = { overview: 'training', curves: 'train
 function usePageData(modelId: number | null) {
   const [models, setModels] = useState<RegistryModel[] | null>(null)
   const [trainings, setTrainings] = useState<Training[] | null>(null)
+  const [targets, setTargets] = useState<TrainingTargets>({ local: false, slurm: false })
   const [evaluations, setEvaluations] = useState<Evaluation[]>([])
   const [error, setError] = useState<string | null>(null)
   const refresh = useCallback(() => {
     listModels(true).then((r) => setModels(r.models)).catch((e: Error) => setError(e.message))
-    listTrainings().then((r) => setTrainings(r.trainings)).catch((e: Error) => setError(e.message))
+    listTrainings()
+      .then((r) => {
+        setTrainings(r.trainings)
+        setTargets(r.targets)
+      })
+      .catch((e: Error) => setError(e.message))
     listEvaluations().then((r) => setEvaluations(r.evaluations)).catch(() => {})
   }, [])
   const moving = (trainings ?? []).some((t) => !isFinished(t.status) && (modelId === null || t.model_id === modelId))
     || evaluations.some((ev) => ev.status === 'queued' || ev.status === 'running')
   usePolling(refresh, moving ? 5000 : 30000)
-  return { models, trainings, evaluations, error, setError, refresh }
+  return { models, trainings, targets, evaluations, error, setError, refresh }
 }
 
 /** A run's own record: what it was cut from, its progress and its log. */
@@ -141,11 +148,12 @@ export function RunPage() {
   return <ModelView model={null} run={run} {...data} models={data.models} trainings={data.trainings} />
 }
 
-function ModelView({ model, run, models, trainings, evaluations, error, setError, refresh }: {
+function ModelView({ model, run, models, trainings, targets, evaluations, error, setError, refresh }: {
   model: RegistryModel | null
   run: Training | null
   models: RegistryModel[]
   trainings: Training[]
+  targets: TrainingTargets
   evaluations: Evaluation[]
   error: string | null
   setError: (message: string | null) => void
@@ -298,7 +306,7 @@ function ModelView({ model, run, models, trainings, evaluations, error, setError
             {deletable && (
               <Button size="xs" variant="danger" data-testid="delete-model" onClick={removeModel}>Delete</Button>
             )}
-            {run && finished && canEdit && (
+            {run && finished && canEdit && mayTrain(targets) && (
               <Link to={`/models/train?task=${run.task}&from=${run.id}`} data-testid="rerun-training"
                     className={buttonClass({ size: 'xs' })} title="Open the training form on this run's settings">Rerun…</Link>
             )}

@@ -5,7 +5,7 @@ import {
   listTrainings, markLinesChecked, seedCompletedJob, seedDistinctPagesJob, shareJob, uniqueName,
   type TrainingRow,
 } from '../helpers/api'
-import { seedSession, useSession } from '../helpers/session'
+import { grantTraining, seedSession, useSession } from '../helpers/session'
 import { pickDataset } from '../helpers/training'
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
@@ -172,8 +172,11 @@ test.describe('Scenario: a cluster submit while the cluster is out of reach', ()
       expect(await runNamed(rtxName)).toMatchObject({
         snapshot_counts: null, batch_size: 16, gpu_type: 'rtx6000bb', gpu_count: 2, error: expect.stringMatching(CLUSTER_UNREACHABLE),
       })
-      // The failed probe is what reports the cluster lost to whoever may act on it.
-      expect((await trainingsFor(dev)).cluster).toEqual({ reachable: false })
+      // The failed probe is what reports the cluster lost to whoever may act on it. The
+      // admin's cluster login is named but has no key here, so no session is open either.
+      expect((await trainingsFor(dev)).cluster).toEqual({
+        reachable: false, needs_reconnect: false, connected: false, configured: false, cluster_user: 'e2e',
+      })
 
       // The form's summary names the batch the backend recorded for each card, not "auto".
       await page.goto('/models/train?task=ocr')
@@ -189,8 +192,8 @@ test.describe('Scenario: a cluster submit while the cluster is out of reach', ()
 
       await page.goto('/models?tab=runs')
       const banner = page.getByTestId('cluster-lost')
-      await expect(banner).toContainText('cluster session lost')
-      await expect(banner.getByRole('button', { name: 'Reconnect' })).toBeVisible()
+      await expect(banner).toContainText('Your cluster session is disconnected - unlock to resume live status updates.')
+      await expect(banner.getByRole('button', { name: 'Unlock' })).toBeVisible()
       const row = page.getByTestId('training-row').filter({ hasText: h200Name })
       await expect(row).toContainText('error')
       await expect(row).toContainText('check the host and the network, then retry')
@@ -206,10 +209,10 @@ test.describe('Scenario: a cluster submit while the cluster is out of reach', ()
       await page.keyboard.press('Escape')
 
       // A member granted the cluster is told the state too - a refused submit has to explain
-      // itself - but opening the session takes the admin's second factor, so no Reconnect.
+      // itself - and unlocks a session of their own, under their own cluster login (#10).
       const username = `cluster-watcher-${Date.now()}`
       const context = await browser.newContext()
-      await useSession(context, seedSession('manager', username))
+      await useSession(context, seedSession('member', username))
       const memberPage = await context.newPage()
       const memberView = async () => (await memberPage.request.get('/api/trainings')).json()
       // Before the grant the cluster is none of theirs, and nothing about it is reported.
@@ -223,8 +226,8 @@ test.describe('Scenario: a cluster submit while the cluster is out of reach', ()
 
       await memberPage.goto('/models?tab=runs')
       const memberBanner = memberPage.getByTestId('cluster-lost')
-      await expect(memberBanner).toContainText('cluster session lost')
-      await expect(memberBanner.getByRole('button', { name: 'Reconnect' })).toHaveCount(0)
+      await expect(memberBanner).toContainText('Your cluster session is disconnected - unlock to resume live status updates.')
+      await expect(memberBanner.getByRole('button', { name: 'Unlock' })).toBeVisible()
       // The failed run is everyone's to see and the owner's to retry.
       const memberRow = memberPage.getByTestId('training-row').filter({ hasText: h200Name })
       await expect(memberRow).toContainText('error')
@@ -245,13 +248,17 @@ test.describe("Scenario: rerunning somebody else's run", () => {
       const sourceName = uniqueName('Private run')
       const source = await trainToDone(sourceName, datasetId)
 
+      // A Member granted the local GPU the run went to, so the datasets are all the form has to name.
       const username = `rerunner-${Date.now()}`
       const context = await browser.newContext()
-      await useSession(context, seedSession('manager', username))
+      await useSession(context, seedSession('member', username))
+      grantTraining(username, 'local')
       const memberPage = await context.newPage()
+      await expect.poll(async () => (await (await memberPage.request.get('/api/trainings')).json()).targets)
+        .toEqual({ local: true, slurm: false })
       // Backend oracle for the premise: the dataset is served to the admin and not to them.
       expect((await listJobs()).some((j) => j.id === datasetId)).toBe(true)
-      expect((await listJobs(identity(username, 'manager'))).some((j) => j.id === datasetId)).toBe(false)
+      expect((await listJobs(identity(username, 'member'))).some((j) => j.id === datasetId)).toBe(false)
 
       await memberPage.goto(`/models/train?task=ocr&from=${source.id}`)
       await expect(memberPage.getByRole('heading', { name: `Rerun ${sourceName}` })).toBeVisible()
@@ -262,7 +269,7 @@ test.describe("Scenario: rerunning somebody else's run", () => {
 
       // Shared, the same page carries the dataset over and has nothing left to name.
       await shareJob(datasetId, [username])
-      await expect.poll(async () => (await listJobs(identity(username, 'manager'))).some((j) => j.id === datasetId))
+      await expect.poll(async () => (await listJobs(identity(username, 'member'))).some((j) => j.id === datasetId))
         .toBe(true)
       await memberPage.reload()
       await expect(memberPage.getByText('6 checked lines selected')).toBeVisible()
@@ -316,51 +323,63 @@ test.describe('Scenario: renaming a model', () => {
   })
 })
 
-test.describe('Scenario: what a viewer sees on the Models page', () => {
+test.describe('Scenario: what a Member without grants sees on the Models page', () => {
   // README: "Every model and every training run is visible to everyone, under the name of
   // whoever started it, and the page says so: cancelling, retrying, deleting or editing one
   // belongs to its owner or an admin, so a button that would be refused is not offered at all."
-  test('a viewer sees every run and model but no action at all', async ({ page, browser }) => {
+  // Since the permissions redesign the least an account is is a Member, and training hardware
+  // and the model registry are granted per person on top of it.
+  test('a Member without grants sees every run and model, and only what they may do', async ({ page, browser }) => {
     test.setTimeout(120_000)
-    const jobId = await seedCheckedDataset('Viewer source')
+    const jobId = await seedCheckedDataset('Member source')
     // Started first and waited for last: the admin's Retry needs a failed run, the one way
     // to fail one in this stack is a cluster submit, and its probe takes as long as ssh
     // takes to give up on a host that is never reached. It probes in the background, off
     // the GPU queue, while the rest of the scenario goes on.
-    const failedName = uniqueName('Viewer cluster')
+    const failedName = uniqueName('Member cluster')
     await createTraining({ task: 'ocr', name: failedName, dataset_job_ids: [jobId], target: 'slurm',
                          gpu_type: 'h200', gpu_count: 1 })
     const runName = uniqueName('Viewed run')
     const run = await trainToDone(runName, jobId)
     expect(await modelNamed(runName)).toMatchObject({ id: run.model_id })
 
-    // Every way of acting on a run or a model, by the page it is offered on: the runs tab,
-    // the stage tab, and the model's own page.
+    // Every way of acting on a run or a model that needs a grant or ownership, by the page it
+    // is offered on: the runs tab and the model's own page.
     const surfaces = (p: Page) => [
       { url: '/models?tab=runs', shown: p.getByTestId('training-row').filter({ hasText: runName }), actions: {
         'Actions menu': p.getByTestId('run-actions'),
-      } },
-      { url: '/models?tab=ocr', shown: p.getByTestId('model-family').first(), actions: {
-        'Train model link': p.getByTestId('train-model'),
       } },
       { url: `/models/${run.model_id}`, shown: p.getByRole('heading', { level: 1, name: runName }), actions: {
         'Set default button': p.getByRole('button', { name: 'Set default', exact: true }),
         'Edit button': p.getByRole('button', { name: 'Edit', exact: true }),
         'Archive button': p.getByRole('button', { name: 'Archive', exact: true }),
-        'Evaluate button': p.getByRole('button', { name: 'Evaluate…', exact: true }),
+        'Rerun link': p.getByTestId('rerun-training'),
       } },
     ]
 
     const context = await browser.newContext()
-    await useSession(context, seedSession('viewer', `viewer-${Date.now()}`))
-    const viewerPage = await context.newPage()
-    for (const { url, shown, actions } of surfaces(viewerPage)) {
-      await viewerPage.goto(url)
+    await useSession(context, seedSession('member', `member-${Date.now()}`))
+    const memberPage = await context.newPage()
+    for (const { url, shown, actions } of surfaces(memberPage)) {
+      await memberPage.goto(url)
       await expect(shown, url).toBeVisible()
       for (const [what, locator] of Object.entries(actions)) {
         await expect(locator, what).toHaveCount(0)
       }
     }
+    // Scoring a model takes no grant, so it stays on the model page the loop ended on.
+    await expect(memberPage.getByRole('button', { name: 'Evaluate…', exact: true })).toBeVisible()
+    // Training is there to see, and says why it is not theirs yet.
+    await memberPage.goto('/models?tab=ocr')
+    const train = memberPage.getByTestId('train-model')
+    await expect(train).toBeDisabled()
+    await expect(train).toHaveAttribute('title', 'An admin has not granted you any hardware to train on')
+    // The form a Rerun would have opened, reached by its address, says the same and goes no further.
+    await memberPage.goto(`/models/train?task=ocr&from=${run.id}`)
+    await expect(memberPage.getByRole('heading', { name: `Rerun ${runName}` })).toBeVisible()
+    await expect(memberPage.getByTestId('no-hardware'))
+      .toHaveText('Training is granted per person - ask an admin for the local GPU, the cluster, or both.')
+    await expect(memberPage.getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
     await context.close()
 
     // Paired against the admin, who is offered every one of them: a finished run for Rerun
@@ -368,7 +387,7 @@ test.describe('Scenario: what a viewer sees on the Models page', () => {
     // the registry's own buttons on the model page. The probe started at the top has had
     // the whole scenario to give up; the slow run goes on last, so it is still running.
     await expect.poll(async () => (await runNamed(failedName))?.status, { timeout: 60_000 }).toBe('error')
-    const slowName = `${uniqueName('Viewer slow')} [slow]`
+    const slowName = `${uniqueName('Member slow')} [slow]`
     await createTraining({ ...LOCAL_RUN, name: slowName, dataset_job_ids: [jobId] })
     await expect.poll(async () => (await runNamed(slowName))?.status, { timeout: 60_000 }).toBe('running')
     try {
@@ -380,6 +399,8 @@ test.describe('Scenario: what a viewer sees on the Models page', () => {
           await expect(locator.first(), what).toBeVisible()
         }
       }
+      await page.goto('/models?tab=ocr')
+      await expect(page.getByTestId('train-model')).toHaveAttribute('href', '/models/train?task=ocr')
     } finally {
       await stopRun(slowName)
     }
