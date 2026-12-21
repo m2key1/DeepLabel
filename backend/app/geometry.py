@@ -100,6 +100,23 @@ def clip_ring(ring: list, axis: int, at: float, keep_above: bool) -> list:
     return out
 
 
+def line_hull(points: list, reading: tuple) -> list:
+    """The convex outline around several lines' corners, as a line of its own: started at
+    its top left and running along the top first, which is how a line's outline is read -
+    a four-corner one as [TL, TR, BR, BL]. The top is the run of edges within 45 degrees of
+    `reading`, the direction the text goes; on a convex outline that run is unbroken."""
+    ring = hull(points)
+    rx, ry = reading
+
+    def follows_text(k: int) -> bool:
+        (ax, ay), (bx, by) = ring[k], ring[(k + 1) % len(ring)]
+        dx, dy = bx - ax, by - ay
+        return dx * rx + dy * ry > abs(dx * ry - dy * rx)
+
+    start = next((k for k in range(len(ring)) if follows_text(k) and not follows_text(k - 1)), 0)
+    return ring[start:] + ring[:start]
+
+
 def hull(points: list) -> list:
     """The convex outline around several, for a merge of polygon elements."""
     pts = sorted({(p[0], p[1]) for p in points})

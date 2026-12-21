@@ -5,7 +5,7 @@ import {
 import type { Bbox, EditSpan, Line, PageDetail, PageElement, Ring, Spanned } from '../api'
 import { clipByLine } from '../lib/geometry/core'
 import type { Pt } from '../lib/geometry/core'
-import { hull, minAreaQuad } from '../lib/geometry/quad'
+import { hull, lineHull } from '../lib/geometry/quad'
 import { isTemporary } from './editQueue'
 import type { RevisionBook } from './guardedSave'
 import type { Edit, EditContext } from './editQueue'
@@ -290,7 +290,7 @@ export function mergeBoxes(d: PageEditDeps, page: PageDetail, ids: number[]): Pa
   }
 }
 
-/** Lines merged into the topmost: one box fitted around all of them, its readings gone. */
+/** Lines merged into the topmost: the outline around all of them, its readings gone. */
 export function mergeLinesEdit(d: PageEditDeps, page: PageDetail, ids: number[]): PageEdit<Spanned<Line>> {
   const loaded = new Map(ids.map((id) => [id, findLine(page, id)?.revision ?? 0]))
   return {
@@ -306,7 +306,9 @@ export function mergeLinesEdit(d: PageEditDeps, page: PageDetail, ids: number[])
         const [, by] = center(b.polygon)
         return by < ay ? b : a
       })
-      const merged = cleared(keep, minAreaQuad(picked.flatMap((l) => l.polygon), d.aspect))
+      const [first, second] = keep.polygon
+      const merged = cleared(keep, lineHull(picked.flatMap((l) => l.polygon),
+        [second[0] - first[0], second[1] - first[1]]))
       return withElements(state, (els) => els.map((el) => (el.lines.some((l) => real.has(l.id))
         ? { ...el, lines: el.lines.filter((l) => l === keep || !real.has(l.id)).map((l) => (l === keep ? merged : l)) }
         : el)))

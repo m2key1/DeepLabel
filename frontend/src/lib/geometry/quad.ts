@@ -228,6 +228,21 @@ export function hull(P: Pt[]): Pt[] {
   return [...half(pts), ...half([...pts].reverse())]
 }
 
+/** The convex outline around several lines' corners, as a line of its own: started at its
+ *  top left and running along the top first, as the server's geometry.line_hull does. The
+ *  top is the run of edges within 45 degrees of `reading`, the direction the text goes. */
+export function lineHull(points: Pt[], reading: Pt): Ring {
+  const ring = hull(points)
+  const followsText = (k: number) => {
+    const a = ring[(k + ring.length) % ring.length]
+    const b = ring[(k + 1) % ring.length]
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
+    return dx * reading[0] + dy * reading[1] > Math.abs(dx * reading[1] - dy * reading[0])
+  }
+  const start = Math.max(0, ring.findIndex((_, k) => followsText(k) && !followsText(k - 1)))
+  return [...ring.slice(start), ...ring.slice(0, start)]
+}
+
 /** The smallest rotated rectangle that contains the polygon - what a free-form line
  *  becomes when it is turned back into a box. The minimum-area rectangle always shares a
  *  side with the convex hull, so trying each hull side as its axis is exhaustive.

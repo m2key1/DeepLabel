@@ -378,12 +378,12 @@ def merge_lines(body: LineMerge, conn=Depends(get_db), user: str = Depends(get_u
         candidates.capture_line(conn, row['id'])
     polys = [json.loads(r['polygon']) for r in rows]
     # Keep the topmost line's id, and read the direction the text runs off it so the
-    # merged quad's top edge stays on top. The box itself is fitted to every corner.
+    # merged outline starts at its top left. The outline is the hull of every corner.
     order = sorted(range(len(rows)), key=lambda i: geometry.poly_key(polys[i]))
     keep = rows[order[0]]
     lead = polys[order[0]]
-    merged = geometry.min_area_quad([p for poly in polys for p in poly],
-                                    reading=(lead[1][0] - lead[0][0], lead[1][1] - lead[0][1]))
+    merged = geometry.line_hull([p for poly in polys for p in poly],
+                                reading=(lead[1][0] - lead[0][0], lead[1][1] - lead[0][1]))
     conn.execute('UPDATE lines SET polygon = ?, text = NULL, corrected_text = NULL, corrected_by = NULL, '
                  'confidence = NULL, conf_profile = NULL, checked = 0, check_source = NULL, '
                  'ocr_model_id = NULL, ocr_run_at = NULL, by_hand = 1 WHERE id = ?',

@@ -196,6 +196,8 @@ the version in the app's footer opens.
   just above it whenever they were trained (#207).
 - Taking a reading offered under a line also checks the line, in the same save; a keyer still
   takes only the text (#204).
+- Merging two or more lines makes the merged line the outline around them all (their convex
+  hull) instead of a four-corner box, so a curved or offset line keeps a tight shape (#208).
 
 ### Fixed
 

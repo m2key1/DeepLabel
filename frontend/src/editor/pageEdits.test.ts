@@ -4,7 +4,7 @@ import type { Ring } from '../lib/geometry/core'
 import type { EditContext } from './editQueue'
 import { RevisionBook } from './guardedSave'
 import {
-  deleteRows, drawBox, localSteps, mergeBoxes, moveLine, patchBox, refile, setPageFlag, splitBox,
+  deleteRows, drawBox, localSteps, mergeBoxes, mergeLinesEdit, moveLine, patchBox, refile, setPageFlag, splitBox,
 } from './pageEdits'
 
 const quad = (x0: number, y0: number, x1: number, y1: number): Ring => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
@@ -29,6 +29,31 @@ const same: EditContext = { id: (id) => id }
 const homes = (p: PageDetail) => Object.fromEntries(p.elements.flatMap((el) => el.lines.map((l) => [l.id, el.id])))
 
 describe('the page editor\'s edits, as shown before the server answers', () => {
+  // The same outlines as the server's merge tests in test_line_routes.py, so the shape shown
+  // at once is the shape stored.
+  const merged = (outlines: Ring[], ids: number[]) => {
+    const lines = outlines.map((poly, i) => line(i + 1, poly))
+    const one = { ...page(), elements: [box(1, [0, 0, 1, 0.5], lines)] } as PageDetail
+    const shown = mergeLinesEdit(deps, one, ids).apply(one, same)
+    return shown.elements[0].lines.map((l) => [l.id, l.polygon])
+  }
+
+  it('lines merged side by side become the outline around them', () => {
+    expect(merged([quad(0.1, 0.30, 0.4, 0.35), quad(0.5, 0.32, 0.9, 0.37)], [1, 2])).toEqual([
+      [1, [[0.1, 0.30], [0.4, 0.30], [0.9, 0.32], [0.9, 0.37], [0.5, 0.37], [0.1, 0.35]]],
+    ])
+  })
+
+  it('three tilted lines merge into one outline that starts at its top left', () => {
+    expect(merged([
+      [[0.11, 0.30], [0.31, 0.325], [0.30, 0.365], [0.10, 0.35]],
+      [[0.41, 0.335], [0.61, 0.355], [0.60, 0.395], [0.40, 0.375]],
+      [[0.71, 0.365], [0.91, 0.38], [0.90, 0.43], [0.70, 0.405]],
+    ], [3, 1, 2])).toEqual([
+      [1, [[0.11, 0.30], [0.91, 0.38], [0.90, 0.43], [0.10, 0.35]]],
+    ])
+  })
+
   it('a deleted box leaves its lines, filed where they lie', () => {
     const shown = deleteRows(deps, page(), { elements: [1], lines: [] }).apply(page(), same)
     expect(shown.elements.map((el) => el.id)).toEqual([2, 3])

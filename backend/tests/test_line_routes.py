@@ -570,6 +570,36 @@ class TestMerging:
         assert min(p[1] for p in merged) == pytest.approx(0.10, abs=0.01)
         assert max(p[1] for p in merged) == pytest.approx(0.32, abs=0.01)
 
+    @staticmethod
+    def redraw(conn, *outlines):
+        conn.execute('DELETE FROM lines')
+        for i, outline in enumerate(outlines, start=1):
+            conn.execute('INSERT INTO lines (id, element_id, order_idx, polygon) VALUES (?, 1, ?, ?)',
+                         (i, i - 1, json.dumps(outline)))
+        conn.commit()
+
+    def test_lines_side_by_side_become_the_outline_around_them(self, client, conn):
+        # The right one sits lower: a box would take in the scan above it and below the left one.
+        self.redraw(conn, quad(0.1, 0.30, 0.4, 0.35), quad(0.5, 0.32, 0.9, 0.37))
+
+        merged = client.post('/api/lines/merge', json={'ids': [1, 2]}, headers=ALICE).json()
+
+        assert merged['polygon'] == [[0.1, 0.30], [0.4, 0.30], [0.9, 0.32], [0.9, 0.37], [0.5, 0.37], [0.1, 0.35]]
+        assert json.loads(line(conn, 1)['polygon']) == merged['polygon']
+
+    def test_three_tilted_lines_merge_into_one_outline_that_starts_top_left(self, client, conn):
+        # Running down to the right, so the leftmost corner of all is the first line's bottom left.
+        self.redraw(conn,
+                    [[0.11, 0.30], [0.31, 0.325], [0.30, 0.365], [0.10, 0.35]],
+                    [[0.41, 0.335], [0.61, 0.355], [0.60, 0.395], [0.40, 0.375]],
+                    [[0.71, 0.365], [0.91, 0.38], [0.90, 0.43], [0.70, 0.405]])
+
+        merged = client.post('/api/lines/merge', json={'ids': [3, 1, 2]}, headers=ALICE).json()
+
+        assert merged['id'] == 1
+        assert merged['polygon'] == [[0.11, 0.30], [0.91, 0.38], [0.90, 0.43], [0.10, 0.35]]
+        assert [r['id'] for r in live_lines(conn)] == [1]
+
     def test_the_topmost_line_is_the_one_that_remains(self, client, conn):
         kept = client.post('/api/lines/merge', json={'ids': [2, 1]}, headers=ALICE).json()
 

@@ -436,7 +436,8 @@ Press `e` to edit the page.
 - Selected lines: drag a corner to resize, drag the ring to rotate (Shift snaps to 5
   degrees), `,` and `.` turn by one degree. Switch a line to a polygon to follow a curved
   baseline.
-- `s` splits along a stroke drawn across a box or line; `m` merges the selection.
+- `s` splits along a stroke drawn across a box or line; `m` merges the selection. Lines merge
+  into the tightest outline around them all (their convex hull), started at its top left.
 - **Erase** (Shift+E): sweep away line corners with a brush. Lines you or others have
   checked are skipped unless you hold Shift.
 - Hold Space, Alt or the mouse wheel button for the hand tool; a drawing in progress waits
