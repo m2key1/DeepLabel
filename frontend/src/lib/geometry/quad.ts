@@ -432,14 +432,19 @@ export function angleAround(center: Pt, p: Pt, aspect: number): number {
 }
 
 export function rotatePoly(poly: Ring, center: Pt, degrees: number, aspect: number): Ring {
-  const { px, norm } = isotropic(aspect)
+  return turnedAbout(poly, center, degrees, aspect).map(([x, y]) => [clamp01(x), clamp01(y)])
+}
+
+/** The polygon turned in true angles, wherever that lands - off the page included. */
+export function turnedAbout(poly: Ring, center: Pt, degrees: number, aspect: number): Ring {
+  const { px } = isotropic(aspect)
   const c = px(center)
   const rad = (degrees * Math.PI) / 180
   const cos = Math.cos(rad), sin = Math.sin(rad)
   return poly.map((p) => {
     const [x, y] = px(p)
     const dx = x - c[0], dy = y - c[1]
-    return norm([c[0] + dx * cos - dy * sin, c[1] + dx * sin + dy * cos])
+    return [(c[0] + dx * cos - dy * sin) / aspect, c[1] + dx * sin + dy * cos]
   })
 }
 

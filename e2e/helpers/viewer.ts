@@ -220,6 +220,20 @@ export function center(polygon: NormPoint[]): NormPoint {
   return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]
 }
 
+/** `poly` on a LANDSCAPE scan turned by `degrees` (clockwise on screen) about `pivot`, by
+ *  default the centre of its bounding box. Angles hold in image pixels, not in the page's
+ *  0-1 coordinates, which the scan's aspect ratio stretches. */
+export function rotated(poly: NormPoint[], degrees: number, pivot: NormPoint = center(poly)): NormPoint[] {
+  const aspect = LANDSCAPE.width / LANDSCAPE.height
+  const [cx, cy] = [pivot[0] * aspect, pivot[1]]
+  const rad = (degrees * Math.PI) / 180
+  return poly.map(([x, y]) => {
+    const dx = x * aspect - cx
+    const dy = y - cy
+    return [(cx + dx * Math.cos(rad) - dy * Math.sin(rad)) / aspect, cy + dx * Math.sin(rad) + dy * Math.cos(rad)]
+  })
+}
+
 /** The ids of the lines this tab writes from here on, in the order the writes go out. A
  *  sweep that should have missed is proved to have by a later one that hits: whatever the
  *  first sent would already be in the list ahead of it. */

@@ -1,5 +1,5 @@
 import {
-  createElement, createLine, deleteSet, mergeElements, mergeLines, patchElement, patchLinePolygon,
+  createElement, createLine, deleteSet, mergeElements, mergeLines, patchElement, patchLinePolygon, reshapeSet,
   setPageLayoutChecked, setPageLinesChecked, splitElement, splitLine,
 } from '../api'
 import type { Bbox, EditSpan, Line, PageDetail, PageElement, Ring, Spanned } from '../api'
@@ -175,6 +175,45 @@ export function patchBox(
       const { kind: _kind, ...body } = change
       const saved = await patchElement(id, { ...body, revision: d.book.of('box', id, el.revision) })
       d.book.noteElement(saved)
+      return saved
+    },
+  }
+}
+
+export interface SetShapes {
+  elements: { id: number; bbox?: Bbox; polygon?: Ring }[]
+  lines: { id: number; polygon: Ring }[]
+}
+
+/** A gathered set moved, scaled or turned together, as one edit: each box takes its new box
+ *  or outline, each line its new outline, and the lines are filed where they now lie. */
+export function reshapeSetEdit(d: PageEditDeps, page: PageDetail, shapes: SetShapes, label: string): PageEdit {
+  const loadedBox = new Map(page.elements.map((el) => [el.id, el.revision]))
+  const loadedLine = new Map(page.elements.flatMap((el) => el.lines.map((l) => [l.id, l.revision] as const)))
+  return {
+    label,
+    scope: d.pageId,
+    needs: needing([...shapes.elements, ...shapes.lines].map((s) => s.id)),
+    apply: (state, ctx) => {
+      const boxes = new Map(shapes.elements.map((s) => [ctx.id(s.id), s]))
+      const outlines = new Map(shapes.lines.map((s) => [ctx.id(s.id), s.polygon]))
+      const shaped = withElements(state, (els) => els.map((el) => {
+        const box = boxes.get(el.id)
+        const reboxed = !box ? el
+          : box.polygon ? { ...el, polygon: box.polygon, bbox: ringBounds(box.polygon) } : { ...el, bbox: box.bbox! }
+        return reboxed.lines.some((l) => outlines.has(l.id))
+          ? { ...reboxed, lines: reboxed.lines.map((l) => ({ ...l, polygon: outlines.get(l.id) ?? l.polygon })) }
+          : reboxed
+      }))
+      return refile(shaped, -1_000_000 - d.pageId, shapes.elements.length ? undefined : new Set(outlines.keys()))
+    },
+    send: async (ctx) => {
+      const saved = await reshapeSet(d.pageId, {
+        elements: shapes.elements.map((s) => ({ ...s, id: ctx.id(s.id), revision: d.book.of('box', ctx.id(s.id), loadedBox.get(s.id)) })),
+        lines: shapes.lines.map((s) => ({ ...s, id: ctx.id(s.id), revision: d.book.of('line', ctx.id(s.id), loadedLine.get(s.id)) })),
+      })
+      saved.elements.forEach((el) => d.book.noteElement(el))
+      saved.lines.forEach((l) => d.book.note('line', l.id, l.revision))
       return saved
     },
   }

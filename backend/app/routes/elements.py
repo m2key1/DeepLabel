@@ -10,6 +10,7 @@ from app import (caches, candidates, config, dataset_sync, geometry, keying, lay
                  serializers, store, training)
 from app.deps import (IMMUTABLE_CACHE, current_user, get_db, get_user, draws_checked, require_element_access,
                       require_page_access, require_role_on, require_unchanged)
+from app.routes.lines import line_row, reshape_line
 
 router = APIRouter(tags=['elements'])
 
@@ -89,16 +90,9 @@ def patch_element(element_id: int, body: ElementPatch, conn=Depends(get_db),
         conn.execute('UPDATE elements SET class_name = ?, raw_class_name = ?, kind = ? WHERE id = ?',
                      (class_name, raw, kind, element_id))
     if 'polygon' in fields and body.polygon is not None:
-        ring = _valid_ring(body.polygon)
-        _set_shape(conn, element_id, geometry.valid_bbox(geometry.ring_bounds(ring)), ring)
-        caches.drop_element_crop(conn, element_id)
+        reshape_element(conn, element_id, polygon=body.polygon)
     elif 'bbox' in fields and body.bbox is not None:
-        bbox = geometry.valid_bbox(body.bbox)
-        current = conn.execute('SELECT bbox, polygon FROM elements WHERE id = ?', (element_id,)).fetchone()
-        # A box edited in box mode carries a kept outline with it, so it still fits.
-        ring = json.loads(current['polygon']) if current['polygon'] else None
-        _set_shape(conn, element_id, bbox, ring and geometry.fit_ring(ring, json.loads(current['bbox']), bbox))
-        caches.drop_element_crop(conn, element_id)
+        reshape_element(conn, element_id, bbox=body.bbox)
     if 'deleted' in fields and body.deleted is not None:
         conn.execute('UPDATE elements SET deleted = ? WHERE id = ?', (int(body.deleted), element_id))
     store.log_element(conn, element_id, user, 'update')
@@ -119,6 +113,21 @@ class ElementCreate(BaseModel):
     bbox: list[float] | None = None
     # Drawn as an outline with the polygon pen; the box is then its bounds.
     polygon: list[list[float]] | None = None
+
+
+def reshape_element(conn, element_id: int, bbox: list | None = None, polygon: list | None = None) -> None:
+    """A box given a new outline, or a new box. A box edited in box mode carries a kept
+    outline with it, so it still fits. Refiling lines is the caller's, which may be moving
+    several boxes at once."""
+    if polygon is not None:
+        ring = _valid_ring(polygon)
+        _set_shape(conn, element_id, geometry.valid_bbox(geometry.ring_bounds(ring)), ring)
+    else:
+        box = geometry.valid_bbox(bbox)
+        current = conn.execute('SELECT bbox, polygon FROM elements WHERE id = ?', (element_id,)).fetchone()
+        ring = json.loads(current['polygon']) if current['polygon'] else None
+        _set_shape(conn, element_id, box, ring and geometry.fit_ring(ring, json.loads(current['bbox']), box))
+    caches.drop_element_crop(conn, element_id)
 
 
 def _valid_ring(points: list) -> list:
@@ -201,6 +210,75 @@ class SetDelete(BaseModel):
     lines: list[RowAt] = []
 
 
+def _take_rows(conn, page_id: int, user: str, elements: list[RowAt], lines: list[RowAt]) -> dict[int, int]:
+    """Lock the rows one edit of a gathered set changes: each must be a live one of this page
+    that no person changed since it was loaded, or the whole set is refused. Returns the
+    box each line of the page sits in."""
+    store.write_lock(conn)
+    on_page = {r['id'] for r in conn.execute(
+        'SELECT id FROM elements WHERE page_id = ? AND deleted = 0', (page_id,))}
+    homes = {r['id']: r['element_id'] for r in conn.execute(
+        'SELECT l.id, l.element_id FROM lines l JOIN elements e ON e.id = l.element_id '
+        'WHERE e.page_id = ? AND l.deleted = 0', (page_id,))}
+    if not {r.id for r in elements} <= on_page or not {r.id for r in lines} <= set(homes):
+        raise HTTPException(400, 'every row must be a live one of this page')
+    for r in elements:
+        require_unchanged(conn, 'element', r.id, r.revision, lambda i=r.id: serializers.element_with_lines(conn, i))
+    for r in lines:
+        require_unchanged(conn, 'line', r.id, r.revision, lambda i=r.id: serializers.get_line(conn, i))
+    for r in elements:
+        store.ensure_origin(conn, 'element', r.id, user)
+    for r in lines:
+        store.ensure_origin(conn, 'line', r.id, user)
+    return homes
+
+
+class ShapeAt(RowAt):
+    bbox: list[float] | None = None
+    polygon: list[list[float]] | None = None
+
+
+class SetReshape(BaseModel):
+    elements: list[ShapeAt] = []
+    lines: list[ShapeAt] = []
+
+
+@router.post('/api/pages/{page_id}/reshape')
+def reshape_set(page_id: int, body: SetReshape, conn=Depends(get_db), user: str = Depends(get_user),
+                auth: dict = Depends(current_user)):
+    """Move, scale or turn a gathered set of boxes and lines in one go: one request, one span,
+    so one undo puts every one back. Each takes its new shape as its own save would give it -
+    a box its box or outline, a line its outline - and the lines are filed again after."""
+    require_role_on(conn, 'page', page_id, auth, 'editor')
+    keying.refuse(conn, 'page', page_id, auth)
+    if any((s.bbox is None) == (s.polygon is None) for s in body.elements) \
+            or any(s.polygon is None for s in body.lines):
+        raise HTTPException(400, 'every box needs a bbox or a polygon, every line a polygon')
+    homes = _take_rows(conn, page_id, user, body.elements, body.lines)
+    mark = store.begin_span(conn)
+    for s in body.elements:
+        reshape_element(conn, s.id, bbox=s.bbox, polygon=s.polygon)
+    for s in body.lines:
+        reshape_line(conn, s.id, line_row(conn, s.id), s.polygon)
+    for element_id in {homes[s.id] for s in body.lines}:
+        geometry.resequence_lines(conn, element_id)
+    geometry.refile_lines(conn, page_id, only=None if body.elements else {s.id for s in body.lines})
+    geometry.resequence_page(conn, page_id)
+    for s in body.elements:
+        store.log_element(conn, s.id, user, 'update')
+    for s in body.lines:
+        store.log_line(conn, s.id, user, 'update')
+    span = store.end_span(conn, mark)
+    conn.commit()
+    if body.lines:
+        candidates.rematch_page(conn, page_id)
+        for s in body.lines:
+            training.enqueue(s.id)
+    dataset_sync.enqueue(conn.execute('SELECT job_id FROM pages WHERE id = ?', (page_id,)).fetchone()['job_id'])
+    return {'elements': [serializers.element_with_lines(conn, s.id) for s in body.elements],
+            'lines': [serializers.get_line(conn, s.id) for s in body.lines], 'span': span}
+
+
 @router.post('/api/pages/{page_id}/delete')
 def delete_set(page_id: int, body: SetDelete, conn=Depends(get_db), user: str = Depends(get_user),
                auth: dict = Depends(current_user)):
@@ -211,22 +289,7 @@ def delete_set(page_id: int, body: SetDelete, conn=Depends(get_db), user: str = 
     keying.refuse(conn, 'page', page_id, auth)
     element_ids = [r.id for r in body.elements]
     line_ids = [r.id for r in body.lines]
-    store.write_lock(conn)
-    on_page = {r['id'] for r in conn.execute(
-        'SELECT id FROM elements WHERE page_id = ? AND deleted = 0', (page_id,))}
-    homes = {r['id']: r['element_id'] for r in conn.execute(
-        f'SELECT l.id, l.element_id FROM lines l JOIN elements e ON e.id = l.element_id '
-        f'WHERE e.page_id = ? AND l.deleted = 0', (page_id,))}
-    if not set(element_ids) <= on_page or not set(line_ids) <= set(homes):
-        raise HTTPException(400, 'every row must be a live one of this page')
-    for r in body.elements:
-        require_unchanged(conn, 'element', r.id, r.revision, lambda i=r.id: serializers.element_with_lines(conn, i))
-    for r in body.lines:
-        require_unchanged(conn, 'line', r.id, r.revision, lambda i=r.id: serializers.get_line(conn, i))
-    for i in element_ids:
-        store.ensure_origin(conn, 'element', i, user)
-    for i in line_ids:
-        store.ensure_origin(conn, 'line', i, user)
+    homes = _take_rows(conn, page_id, user, body.elements, body.lines)
     mark = store.begin_span(conn)
     for i in line_ids:
         conn.execute('UPDATE lines SET deleted = 1 WHERE id = ?', (i,))

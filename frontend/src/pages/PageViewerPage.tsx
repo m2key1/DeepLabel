@@ -89,8 +89,8 @@ import { spanOf, useEditHistory } from '../editor/useEditHistory'
 import { EditQueue, isTemporary, temporaryId } from '../editor/editQueue'
 import type { Edit, QueueHooks } from '../editor/editQueue'
 import {
-  deleteRows, drawBox, drawLine, localSteps, mergeBoxes, mergeLinesEdit, moveLine, patchBox, setPageFlag,
-  splitBox, splitLineEdit,
+  deleteRows, drawBox, drawLine, localSteps, mergeBoxes, mergeLinesEdit, moveLine, patchBox, reshapeSetEdit,
+  setPageFlag, splitBox, splitLineEdit,
 } from '../editor/pageEdits'
 import { keyedQueue, RevisionBook, useGuardedSave } from '../editor/guardedSave'
 import { applyLineEraseOverlay } from '../editor/gestureOverlay'
@@ -112,8 +112,9 @@ import type { Ring } from '../lib/geometry/core'
 import { allowedShapes, elementShape, reshaped, withinLevel, wrapped } from '../lib/geometry/elementShape'
 import type { ElementShape } from '../lib/geometry/elementShape'
 import {
-  acrossQuad, angleAround, angledQuad, bigEnough, boxRing, containingStack, cropAxis, cropPlan, dropVertex, lineBox, linesAt, minAreaQuad, moveBbox, moveEdge, moveEdgeFree, movePoly, orderBbox, pagePoints, polyBigEnough, polygonCrossing, quadAngle, quadCrossing, resizeBbox, resizeQuadCorner, rotateHandleAnchor, rotatePoly, splitLongSides, splitSide,
+  acrossQuad, angleAround, angledQuad, bigEnough, boxRing, containingStack, cropAxis, cropPlan, dropVertex, lineBox, linesAt, minAreaQuad, moveBbox, moveEdge, moveEdgeFree, movePoly, orderBbox, pagePoints, polyBigEnough, polygonCrossing, quadAngle, quadCrossing, resizeBbox, resizeQuadCorner, rotateHandleAnchor, rotatePoly, splitLongSides, splitSide, turnedAbout,
 } from '../lib/geometry/quad'
+import { fitRings, frameOf, moveRings, scaledFrame, turnRings } from '../lib/geometry/group'
 import { confStroke, elMinConf, profileStops } from '../lib/confidence'
 import { RegionLabel } from '../components/viewer/RegionLabel'
 import { errorRates, percent } from '../lib/errorRate'
@@ -128,6 +129,12 @@ import { useAutoClear } from '../messages'
 
 // The most a presence heartbeat carries (routes/presence.py MAX_TARGETS).
 const PRESENCE_TARGETS_MAX = 500
+
+// What a gathered shape is filled with, wherever it is drawn.
+const GATHERED_TINT = 'color-mix(in srgb, var(--ui-warn) 20%, transparent)'
+// A coarse pointer gets a wider reach than the handle shows.
+const SQUARE_HANDLE = `absolute -ml-[5px] -mt-[5px] h-[10px] w-[10px] rounded-sm border border-white bg-accent shadow pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']`
+const ROUND_HANDLE = `absolute -ml-[6px] -mt-[6px] h-[12px] w-[12px] rounded-full border-2 border-accent bg-white shadow pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']`
 
 const HANDLES: [string, number, number][] = [
   ['nw', 0, 0], ['n', 0.5, 0], ['ne', 1, 0], ['e', 1, 0.5],
@@ -153,6 +160,18 @@ type Drag =
   // Shift-drag over the page. A press that never moved is a shift-click on whatever is
   // under it, so both gestures start the same way and part at the end.
   | { mode: 'lasso'; from: Pt; to: Pt }
+  // A gathered set worked on as one, by its frame: moved, scaled by a handle, or turned.
+  | { mode: 'gmove'; from: Pt; origin: GroupShape[]; shapes: GroupShape[] }
+  | { mode: 'gscale'; handle: string; frame: Bbox; origin: GroupShape[]; shapes: GroupShape[] }
+  | { mode: 'gturn'; center: Pt; from: number; turn: number; origin: GroupShape[]; shapes: GroupShape[] }
+
+// One shape of a gathered set. An upright box stays one through a move or a scale, and is
+// saved as a box; a turn makes it an outline.
+interface GroupShape { kind: 'element' | 'line'; id: number; ring: Ring; upright: boolean }
+
+const ringsOf = (shapes: GroupShape[]) => shapes.map((s) => s.ring)
+const reshapedGroup = (origin: GroupShape[], rings: Ring[], turned = false): GroupShape[] =>
+  origin.map((s, i) => ({ ...s, ring: rings[i], upright: s.upright && !turned }))
 
 // A line being drawn with the Line pen: one side first (two clicks, or one drag), then
 // a click for the height. It outlives a single drag, so it is not part of `Drag`.
@@ -1162,6 +1181,42 @@ export function PageViewerPage() {
     if (loaded) pushEdit(moveLine(editDeps(), loaded, poly))
   }
 
+  // Two or more gathered shapes are worked on as one, by a frame around them all.
+  const groupShapes = (): GroupShape[] => {
+    if (mergeSet.size < 2) return []
+    if (mergeKind.current === 'line') {
+      return [...mergeSet].map((id) => findLine(id)).filter((l): l is Line => !!l)
+        .map((l) => ({ kind: 'line', id: l.id, ring: l.polygon, upright: false }))
+    }
+    return [...mergeSet].map((id) => elementById.get(id)).filter((el): el is PageElement => !!el)
+      .map((el) => (outlines && el.polygon
+        ? { kind: 'element', id: el.id, ring: el.polygon, upright: false }
+        : { kind: 'element', id: el.id, ring: boxRing(el.bbox), upright: true }))
+  }
+  // Lines turn, and so do outlines where the layout allows turned shapes; an upright box does not.
+  const groupTurns = mergeKind.current === 'line' || outlines
+
+  const commitGroup = (how: 'gmove' | 'gscale' | 'gturn', shapes: GroupShape[]) => {
+    if (!page) return
+    const verb = { gmove: 'Move', gscale: 'Scale', gturn: 'Turn' }[how]
+    pushEdit(reshapeSetEdit(editDeps(), page, {
+      elements: shapes.filter((s) => s.kind === 'element')
+        .map((s) => (s.upright ? { id: s.id, bbox: frameOf([s.ring]) } : { id: s.id, polygon: s.ring })),
+      lines: shapes.filter((s) => s.kind === 'line').map((s) => ({ id: s.id, polygon: s.ring })),
+    }, `${verb} ${gathered(shapes.length, shapes[0].kind)}`))
+  }
+
+  const beginGroupDrag = (e: React.PointerEvent, pt: Pt, grab: { handle?: string; rotate?: boolean }) => {
+    const origin = groupShapes()
+    if (origin.length < 2) return
+    const frame = frameOf(ringsOf(origin))
+    if (grab.rotate) {
+      const center: Pt = [(frame[0] + frame[2]) / 2, (frame[1] + frame[3]) / 2]
+      beginDrag(e, { mode: 'gturn', center, from: angleAround(center, pt, aspect), turn: 0, origin, shapes: origin })
+    } else if (grab.handle) beginDrag(e, { mode: 'gscale', handle: grab.handle, frame, origin, shapes: origin })
+    else beginDrag(e, { mode: 'gmove', from: pt, origin, shapes: origin })
+  }
+
   // The polygon pen's ring becomes whatever the pen draws: a line, or with a layout class
   // loaded in a polygon dataset, an element of that class.
   const commitRing = (ring: Ring) => (drawingLines ? commitLineCreate(ring) : commitOutlineCreate(ring))
@@ -1526,6 +1581,24 @@ export function PageViewerPage() {
       }
       return { ...d, poly: rotatePoly(d.origin, d.center, turn, aspect) }
     }
+    if (d.mode === 'gmove') {
+      return { ...d, shapes: reshapedGroup(d.origin, moveRings(ringsOf(d.origin), x - d.from[0], y - d.from[1])) }
+    }
+    if (d.mode === 'gscale') {
+      const to = scaledFrame(d.frame, d.handle, [x, y], mods.shift)
+      // Stretched one way only, a turned box leans; where the layout allows turned boxes
+      // but not polygons it is wrapped in the tightest turned box again.
+      const rings = fitRings(ringsOf(d.origin), d.frame, to).map((ring, i) =>
+        d.origin[i].kind === 'line' || withinLevel(elementShape(ring, aspect), shapeLevel)
+          ? ring : reshaped(ring, shapeLevel, aspect))
+      return bigEnough(to) && rings.every(polyBigEnough) ? { ...d, shapes: reshapedGroup(d.origin, rings) } : d
+    }
+    if (d.mode === 'gturn') {
+      const free = angleAround(d.center, [x, y], aspect) - d.from
+      const turn = mods.shift ? Math.round(free / TURN_SNAP_DEG) * TURN_SNAP_DEG : free
+      const rings = turnRings(ringsOf(d.origin), d.center, turn, aspect)
+      return rings ? { ...d, turn, shapes: reshapedGroup(d.origin, rings, true) } : d
+    }
     if (d.mode === 'lside' || d.mode === 'cut' || d.mode === 'lasso') return { ...d, to: [x, y] }
     return { ...d, bbox: orderBbox(d.from[0], d.from[1], x, y) }
   }
@@ -1575,6 +1648,16 @@ export function PageViewerPage() {
         // handle sits a few pixels off the click that selected the line, which would
         // read as a new spot and start the stack over.
         else stepStack(1)
+        return
+      }
+      if (d.mode === 'gmove' || d.mode === 'gscale' || d.mode === 'gturn') {
+        if (d.shapes.some((s, i) => polyChanged(s.ring, d.origin[i].ring))) commitGroup(d.mode, d.shapes)
+        // A press inside the frame that never moved is a click, as it was before there was
+        // a frame: the set lets go, and what is under the pointer is selected.
+        else if (d.mode === 'gmove') {
+          setMergeSet(new Set())
+          selectAt(d.from)
+        }
         return
       }
       if (d.mode === 'lside') {
@@ -2038,7 +2121,8 @@ export function PageViewerPage() {
   const onEditPointerDown = (
     e: React.PointerEvent,
     target?: { kind: 'element'; id: number; corner?: string; bbox: Bbox }
-            | { kind: 'line'; of?: Outlined; id: number; vi?: number; ei?: number; rotate?: boolean; poly: Ring },
+            | { kind: 'line'; of?: Outlined; id: number; vi?: number; ei?: number; rotate?: boolean; poly: Ring }
+            | { kind: 'group'; handle?: string; rotate?: boolean },
   ) => {
     // Active palm rejection: while a stylus or mouse stroke is in progress, ignore stray
     // finger/palm touches so they never steal pan mid-stroke.
@@ -2085,8 +2169,9 @@ export function PageViewerPage() {
     // selecting. Not on a handle, where Shift modifies the drag (angle snapping).
     const mods = mergeModifiers(e, touchModsRef.current)
     const forced = tool === 'draw' && mods.ctrl
-    const onHandle = !forced && target !== undefined && (target.kind === 'element'
-      ? target.corner !== undefined
+    const onHandle = !forced && target !== undefined && (
+      target.kind === 'element' ? target.corner !== undefined
+      : target.kind === 'group' ? target.handle !== undefined || target.rotate === true
       : target.vi !== undefined || target.ei !== undefined || target.rotate === true)
     if ((e.shiftKey || multiToggle) && !onHandle) {
       beginDrag(e, { mode: 'lasso', from: pt, to: pt })
@@ -2098,7 +2183,8 @@ export function PageViewerPage() {
     // things is the select tool's.
     const drawing = tool === 'draw' && !onHandle
     if (target && !drawing) {
-      if (target.kind === 'element') {
+      if (target.kind === 'group') beginGroupDrag(e, pt, target)
+      else if (target.kind === 'element') {
         if (target.corner) beginDrag(e, { mode: 'resize', id: target.id, corner: target.corner, bbox: target.bbox })
         else beginDrag(e, { mode: 'move', id: target.id, from: pt, origin: target.bbox, bbox: target.bbox })
       } else {
@@ -2758,6 +2844,18 @@ export function PageViewerPage() {
       return mid[1] > bounds[1] && mid[1] < bounds[3] ? [[bounds[0], mid[1]], [bounds[2], mid[1]]] : null
     })()
     const inMerge = (kind: 'element' | 'line', id: number) => mergeKind.current === kind && mergeSet.has(id)
+    // Two or more gathered shapes are one selection: each is outlined, and the frame around
+    // them all - not the primary shape's own handles - moves, scales and turns them.
+    const groupDrag = dragView && (dragView.mode === 'gmove' || dragView.mode === 'gscale' || dragView.mode === 'gturn')
+      ? dragView : null
+    const group = groupDrag ? groupDrag.shapes : groupShapes()
+    const grouped = group.length >= 2
+    const groupTurn = groupDrag?.mode === 'gturn' ? groupDrag : null
+    const frame = grouped ? frameOf(ringsOf(groupTurn ? groupTurn.origin : group)) : null
+    const frameRing = frame && (groupTurn ? turnedAbout(boxRing(frame), groupTurn.center, groupTurn.turn, aspect) : boxRing(frame))
+    const frameTurn = frameRing && groupTurns ? rotateHandleAnchor(frameRing, aspect) : null
+    const groupLive = new Map(groupDrag ? groupDrag.shapes.map((s) => [`${s.kind}${s.id}`, s.ring]) : [])
+    const singleShown = handlesShown && !grouped
     return (
       <div
         className="absolute inset-0 select-none"
@@ -2790,8 +2888,9 @@ export function PageViewerPage() {
       >
         <svg viewBox="0 0 1 1" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
           {selectable.map((el) => {
-            const ghost = (!!liveBox || (!!livePoly && livePoly.of === 'element')) && curEl?.id === el.id
-            const sel = selKind === 'element' && el.id === selectedId
+            const ghost = ((!!liveBox || (!!livePoly && livePoly.of === 'element')) && curEl?.id === el.id)
+              || groupLive.has(`element${el.id}`)
+            const sel = (selKind === 'element' && el.id === selectedId) || (grouped && inMerge('element', el.id))
             const lit = el.id === hoveredEl
             const Shape = outlines && el.polygon ? 'polygon' : 'rect'
             return (
@@ -2806,7 +2905,7 @@ export function PageViewerPage() {
                   ? { points: el.polygon!.map(([x, y]) => `${x},${y}`).join(' ') }
                   : { x: el.bbox[0], y: el.bbox[1], width: el.bbox[2] - el.bbox[0], height: el.bbox[3] - el.bbox[1] })}
                 fill={inMerge('element', el.id)
-                  ? 'color-mix(in srgb, var(--ui-warn) 20%, transparent)'
+                  ? (ghost ? 'transparent' : GATHERED_TINT)
                   // A container encloses the rest, so its tint would wash over theirs; the
                   // selected shape stays clear to show the ink its corners are set against.
                   : lit || (showFill && !sel && el.kind !== 'container')
@@ -2839,8 +2938,10 @@ export function PageViewerPage() {
             )
           })}
           {visibleLines.map((l) => {
-            if (selKind === 'line' && l.id === activeLine && !livePoly) return null
-            const ghost = selKind === 'line' && l.id === activeLine
+            const primary = selKind === 'line' && l.id === activeLine && !grouped
+            if (primary && !livePoly) return null
+            const ghost = primary || groupLive.has(`line${l.id}`)
+            const sel = grouped && inMerge('line', l.id)
             const erasable = tool === 'erase' && !readByAPerson(l)
             return (
               <polygon
@@ -2850,10 +2951,10 @@ export function PageViewerPage() {
                 data-merged={inMerge('line', l.id) || undefined}
                 points={pagePoints(l)}
                 fill={inMerge('line', l.id)
-                  ? 'color-mix(in srgb, var(--ui-warn) 20%, transparent)'
+                  ? (ghost ? 'transparent' : GATHERED_TINT)
                   : showFill && !ghost ? lineFill.get(l.id) : 'transparent'}
-                stroke={ghost || erasable ? 'var(--ui-accent)' : 'color-mix(in srgb, var(--ui-accent) 55%, transparent)'}
-                strokeWidth={ghost ? 2.5 : erasable ? 1.5 : 1}
+                stroke={ghost || sel || erasable ? 'var(--ui-accent)' : 'color-mix(in srgb, var(--ui-accent) 55%, transparent)'}
+                strokeWidth={ghost || sel ? 2.5 : erasable ? 1.5 : 1}
                 strokeOpacity={ghost ? 0.4 : 1}
                 strokeDasharray={ghost ? '4 3' : undefined}
                 vectorEffect="non-scaling-stroke"
@@ -2916,7 +3017,7 @@ export function PageViewerPage() {
                       strokeDasharray={closing ? undefined : '5 3'}
                       vectorEffect="non-scaling-stroke" pointerEvents="none" />
           )}
-          {box && (
+          {box && !grouped && (
             /* While lines are being drawn the selected box's body lets the click through:
                a line is drawn inside a box by nature, and the box would otherwise catch
                every stroke aimed at it. Its handles stay live, so it can still be resized. */
@@ -2926,7 +3027,23 @@ export function PageViewerPage() {
                   pointerEvents={drawingLines ? 'none' : undefined}
                   onPointerDown={(e) => onEditPointerDown(e, { kind: 'element', id: curEl!.id, bbox: box })} />
           )}
-          {poly && (
+          {groupDrag?.shapes.map((s) => (
+            <polygon key={`g${s.kind}${s.id}`} data-testid="group-shape" data-kind={s.kind} data-id={s.id}
+                     points={s.ring.map(([x, y]) => `${x},${y}`).join(' ')} fill={GATHERED_TINT}
+                     stroke={s.kind === 'element' ? classColor(elementById.get(s.id)?.class_name ?? '') : 'var(--ui-accent)'}
+                     strokeWidth={2.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />
+          ))}
+          {frameRing && (
+            /* The frame is the set's body: a press inside it moves them all, as a press on a
+               selected box moves that box. Drawing tools reach through it. */
+            <polygon data-testid="group-frame" data-turning={groupTurn ? true : undefined}
+                     points={frameRing.map(([x, y]) => `${x},${y}`).join(' ')} fill="transparent"
+                     stroke="var(--ui-accent)" strokeWidth={1.5} strokeDasharray="6 4"
+                     vectorEffect="non-scaling-stroke" className={tool === 'draw' ? undefined : 'cursor-move'}
+                     pointerEvents={tool === 'draw' ? 'none' : undefined}
+                     onPointerDown={(e) => onEditPointerDown(e, { kind: 'group' })} />
+          )}
+          {poly && !grouped && (
             <polygon data-testid={edited!.of === 'element' ? 'element-outline' : undefined}
                      points={poly.map(([x, y]) => `${x},${y}`).join(' ')} fill="transparent"
                      stroke={edited!.of === 'element' ? classColor(curOutlined!.class_name) : 'var(--ui-accent)'}
@@ -2937,7 +3054,9 @@ export function PageViewerPage() {
           )}
         </svg>
         {showLabels && selectable.map((el) => {
-          const [x, y] = liveBox?.id === el.id ? liveBox.bbox
+          const carried = groupLive.get(`element${el.id}`)
+          const [x, y] = carried ? frameOf([carried])
+            : liveBox?.id === el.id ? liveBox.bbox
             : livePoly?.of === 'element' && livePoly.id === el.id ? [polyMinX(livePoly.poly), polyMinY(livePoly.poly)]
             : el.bbox
           return <RegionLabel key={`t${el.id}`} className={el.class_name} x={x} y={y}
@@ -2990,7 +3109,7 @@ export function PageViewerPage() {
             className="pointer-events-none absolute -ml-[5px] -mt-[5px] h-[10px] w-[10px] rounded-sm border-2 bg-white/70"
           />
         )}
-        {box && handlesShown &&
+        {box && singleShown &&
           HANDLES.map(([corner, fx, fy]) => (
             <span
               key={corner}
@@ -2998,10 +3117,10 @@ export function PageViewerPage() {
               onPointerDown={(e) => onEditPointerDown(e, { kind: 'element', id: curEl!.id, corner, bbox: box })}
               style={{ left: `${(box[0] + (box[2] - box[0]) * fx) * 100}%`,
                        top: `${(box[1] + (box[3] - box[1]) * fy) * 100}%`, cursor: `${corner}-resize` }}
-              className="absolute -ml-[5px] -mt-[5px] h-[10px] w-[10px] rounded-sm border border-white bg-accent shadow pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"
+              className={SQUARE_HANDLE}
             />
           ))}
-        {poly && handlesShown &&
+        {poly && singleShown &&
           poly.map(([x, y], i) => {
             const [bx, by] = poly[(i + 1) % poly.length]
             const alongX = Math.abs(bx - x) >= Math.abs(by - y)
@@ -3016,11 +3135,11 @@ export function PageViewerPage() {
                 onPointerDown={(e) => onEditPointerDown(e, outlineTarget({ ei: i }))}
                 style={{ left: `${((x + bx) / 2) * 100}%`, top: `${((y + by) / 2) * 100}%`,
                          cursor: alongX ? 'ns-resize' : 'ew-resize' }}
-                className="absolute -ml-[5px] -mt-[5px] h-[10px] w-[10px] rounded-sm border border-white bg-accent shadow pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"
+                className={SQUARE_HANDLE}
               />
             )
           })}
-        {poly && handlesShown &&
+        {poly && singleShown &&
           poly.map(([x, y], i) => (
             <span
               key={`v${i}`}
@@ -3041,7 +3160,7 @@ export function PageViewerPage() {
               className="absolute -ml-[5px] -mt-[5px] h-[10px] w-[10px] rounded-full border border-white bg-accent shadow pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"
             />
           ))}
-        {poly && handlesShown && rotateHandle && (
+        {poly && singleShown && rotateHandle && (
           <>
             <span
               className="pointer-events-none absolute h-px origin-left bg-accent"
@@ -3055,7 +3174,7 @@ export function PageViewerPage() {
               style={{ left: `${rotateHandle.at[0] * 100}%`, top: `${rotateHandle.at[1] * 100}%`, cursor: 'grab',
                        touchAction: 'none',
                        transform: `translate(${rotateHandle.dir[0] * ROTATE_HANDLE_PX}px, ${rotateHandle.dir[1] * ROTATE_HANDLE_PX}px)` }}
-              className="absolute -ml-[6px] -mt-[6px] h-[12px] w-[12px] rounded-full border-2 border-accent bg-white shadow pointer-coarse:after:absolute pointer-coarse:after:-inset-2 pointer-coarse:after:content-['']"
+              className={ROUND_HANDLE}
             />
           </>
         )}
@@ -3066,6 +3185,46 @@ export function PageViewerPage() {
             style={{ left: `${turning.center[0] * 100}%`, top: `${turning.center[1] * 100}%` }}
           >
             {quadAngle(turning.poly, aspect).toFixed(1)}°
+          </span>
+        )}
+        {frame && handlesShown && !groupTurn &&
+          HANDLES.map(([handle, fx, fy]) => (
+            <span
+              key={`g${handle}`}
+              data-testid="group-handle"
+              data-handle={handle}
+              title="Drag to scale them all - Shift keeps the proportions"
+              onPointerDown={(e) => onEditPointerDown(e, { kind: 'group', handle })}
+              style={{ left: `${(frame[0] + (frame[2] - frame[0]) * fx) * 100}%`,
+                       top: `${(frame[1] + (frame[3] - frame[1]) * fy) * 100}%`, cursor: `${handle}-resize` }}
+              className={SQUARE_HANDLE}
+            />
+          ))}
+        {frameTurn && handlesShown && (
+          <>
+            <span
+              className="pointer-events-none absolute h-px origin-left bg-accent"
+              style={{ left: `${frameTurn.at[0] * 100}%`, top: `${frameTurn.at[1] * 100}%`,
+                       width: ROTATE_HANDLE_PX, transform: `rotate(${Math.atan2(frameTurn.dir[1], frameTurn.dir[0])}rad)` }}
+            />
+            <span
+              data-testid="group-rotate-handle"
+              title={`Drag to turn them all - Shift snaps to ${TURN_SNAP_DEG}°`}
+              onPointerDown={(e) => onEditPointerDown(e, { kind: 'group', rotate: true })}
+              style={{ left: `${frameTurn.at[0] * 100}%`, top: `${frameTurn.at[1] * 100}%`, cursor: 'grab',
+                       touchAction: 'none',
+                       transform: `translate(${frameTurn.dir[0] * ROTATE_HANDLE_PX}px, ${frameTurn.dir[1] * ROTATE_HANDLE_PX}px)` }}
+              className={ROUND_HANDLE}
+            />
+          </>
+        )}
+        {groupTurn && (
+          <span
+            data-testid="group-angle"
+            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded bg-accent px-1 text-[10px] font-medium text-on-accent tabular-nums"
+            style={{ left: `${groupTurn.center[0] * 100}%`, top: `${groupTurn.center[1] * 100}%` }}
+          >
+            {groupTurn.turn.toFixed(1)}°
           </span>
         )}
       </div>

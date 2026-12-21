@@ -4,7 +4,8 @@ import type { Ring } from '../lib/geometry/core'
 import type { EditContext } from './editQueue'
 import { RevisionBook } from './guardedSave'
 import {
-  deleteRows, drawBox, localSteps, mergeBoxes, mergeLinesEdit, moveLine, patchBox, refile, setPageFlag, splitBox,
+  deleteRows, drawBox, localSteps, mergeBoxes, mergeLinesEdit, moveLine, patchBox, refile, reshapeSetEdit, setPageFlag,
+  splitBox,
 } from './pageEdits'
 
 const quad = (x0: number, y0: number, x1: number, y1: number): Ring => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
@@ -91,6 +92,29 @@ describe('the page editor\'s edits, as shown before the server answers', () => {
     const l = page().elements[0].lines[0]
     const shown = moveLine(deps, l, quad(0.1, 0.6, 0.9, 0.65)).apply(page(), same)
     expect(homes(shown)[10]).toBe(2)
+  })
+
+  it('lines moved together each take their new outline, and are filed where they now lie', () => {
+    const shown = reshapeSetEdit(deps, page(), {
+      elements: [],
+      lines: [{ id: 10, polygon: quad(0.1, 0.55, 0.9, 0.6) }, { id: 30, polygon: quad(0.1, 0.25, 0.9, 0.3) }],
+    }, 'Move 2 lines').apply(page(), same)
+    expect(homes(shown)).toEqual({ 10: 2, 20: 2, 30: 1 })
+    expect(shown.elements.flatMap((el) => el.lines).map((l) => [l.id, l.polygon])).toEqual(expect.arrayContaining([
+      [10, quad(0.1, 0.55, 0.9, 0.6)], [20, quad(0.1, 0.6, 0.9, 0.7)], [30, quad(0.1, 0.25, 0.9, 0.3)],
+    ]))
+  })
+
+  it('boxes moved together take a box or an outline, and every line is filed where it now lies', () => {
+    const outline: Ring = [[0, 0], [1, 0], [1, 0.3], [0, 0.3]]
+    const shown = reshapeSetEdit(deps, page(), {
+      elements: [{ id: 1, polygon: outline }, { id: 2, bbox: [0, 0.82, 1, 0.98] }],
+      lines: [],
+    }, 'Move 2 boxes').apply(page(), same)
+    expect(shown.elements.map((el) => [el.id, el.bbox, el.polygon])).toEqual([
+      [1, [0, 0, 1, 0.3], outline], [2, [0, 0.82, 1, 0.98], null], [3, [0, 0.85, 1, 0.95], null],
+    ])
+    expect(homes(shown)).toEqual({ 10: 1, 20: 3, 30: 2 })
   })
 
   it('a split box keeps its id for the first half and sends each line to the half it sits in', () => {

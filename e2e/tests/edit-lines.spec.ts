@@ -5,7 +5,7 @@ import {
 } from '../helpers/api'
 import { llmReadStatus, startLlmRead } from '../helpers/llm'
 import {
-  LANDSCAPE, type NormPoint, center, clickAt, dragAt, dragPixels, enterEditMode, hoverAt, openViewer,
+  LANDSCAPE, type NormPoint, center, clickAt, dragAt, dragPixels, enterEditMode, hoverAt, openViewer, rotated,
   scanRect, scanZoom, toPixels,
 } from '../helpers/viewer'
 
@@ -29,20 +29,6 @@ interface Element {
 // Angles and right angles only hold in image pixels; normalized page coordinates are
 // stretched by the page's aspect ratio, so every expected quad here is computed there.
 const ASPECT = LANDSCAPE.width / LANDSCAPE.height
-
-/** `poly` turned by `degrees` (clockwise on screen) about the centre of its bounding box. */
-function rotated(poly: NormPoint[], degrees: number): NormPoint[] {
-  const xs = poly.map((p) => p[0] * ASPECT)
-  const ys = poly.map((p) => p[1])
-  const cx = (Math.min(...xs) + Math.max(...xs)) / 2
-  const cy = (Math.min(...ys) + Math.max(...ys)) / 2
-  const rad = (degrees * Math.PI) / 180
-  return poly.map(([x, y]) => {
-    const dx = x * ASPECT - cx
-    const dy = y - cy
-    return [(cx + dx * Math.cos(rad) - dy * Math.sin(rad)) / ASPECT, cy + dx * Math.sin(rad) + dy * Math.cos(rad)]
-  })
-}
 
 const near = (poly: NormPoint[], digits = 2) =>
   poly.map(([x, y]) => [expect.closeTo(x, digits), expect.closeTo(y, digits)])
@@ -398,6 +384,84 @@ test.describe('Scenario: correcting text lines', () => {
     expect((await paragraphLines(jobId, pageId)).map((l) => l.id)).toEqual([first.id, third.id])
     await expect(page.getByTestId('line-poly')).toHaveCount(4)
   })
+})
+
+test.describe('Scenario: working on several lines at once', () => {
+  const outline = (page: import('@playwright/test').Page, line: Line) =>
+    page.locator(`[data-testid="line-poly"][data-id="${line.id}"]`)
+  const frameOf = (polys: NormPoint[][]): [number, number, number, number] => {
+    const points = polys.flat()
+    const xs = points.map((p) => p[0])
+    const ys = points.map((p) => p[1])
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+  }
+  const outlines = async (jobId: string, pageId: number, lines: Line[]) =>
+    Promise.all(lines.map(async (l) => (await lineById(jobId, pageId, l.id)).polygon))
+
+  async function gather(page: import('@playwright/test').Page, [first, ...rest]: Line[]) {
+    await selectLine(page, first)
+    for (const line of rest) await clickAt(page, center(line.polygon), { shift: true })
+    await expect(page.getByTestId('group-frame')).toBeVisible()
+  }
+
+  test('every gathered line is outlined, and a drag inside their frame moves them all in one step',
+    async ({ page }) => {
+      const { jobId, pageId } = await seedEditor(page)
+      const [first, second, third] = await paragraphLines(jobId, pageId)
+      await gather(page, [first, second])
+
+      // Both drawn as the selection, the line left out as before; the frame's handles stand
+      // in for the first line's own, which selecting it showed.
+      await expect(outline(page, first)).toHaveAttribute('stroke-width', '2.5')
+      await expect(outline(page, second)).toHaveAttribute('stroke-width', '2.5')
+      await expect(outline(page, third)).toHaveAttribute('stroke-width', '1')
+      await expect(page.getByTestId('line-vertex-handle')).toHaveCount(0)
+      await expect(page.getByTestId('group-handle')).toHaveCount(8)
+      await expect(page.getByTestId('group-rotate-handle')).toHaveCount(1)
+
+      const grip = center(first.polygon)
+      await dragAt(page, grip, [grip[0] + 0.03, grip[1] + 0.05])
+      const moved = (poly: NormPoint[]) => poly.map(([x, y]): NormPoint => [x + 0.03, y + 0.05])
+      await expect.poll(() => outlines(jobId, pageId, [first, second, third]))
+        .toEqual([near(moved(first.polygon)), near(moved(second.polygon)), third.polygon])
+      await expect(page.getByTestId('group-frame')).toBeVisible()
+
+      await page.keyboard.press('ControlOrMeta+z')
+      await expect.poll(() => outlines(jobId, pageId, [first, second]))
+        .toEqual([first.polygon, second.polygon])
+    })
+
+  test('a side of the frame squeezes the gathered lines, and its turn handle turns them about the frame\'s centre',
+    async ({ page }) => {
+      const { jobId, pageId } = await seedEditor(page)
+      const [first, second] = await paragraphLines(jobId, pageId)
+      await gather(page, [first, second])
+
+      // The right side pulled in to 0.7: every corner keeps its share of the width.
+      const [x0, y0, x1, y1] = frameOf([first.polygon, second.polygon])
+      await dragAt(page, [x1, (y0 + y1) / 2], [0.7, (y0 + y1) / 2])
+      const squeezed = (poly: NormPoint[]) =>
+        poly.map(([x, y]): NormPoint => [x0 + ((x - x0) * (0.7 - x0)) / (x1 - x0), y])
+      await expect.poll(() => outlines(jobId, pageId, [first, second]))
+        .toEqual([near(squeezed(first.polygon)), near(squeezed(second.polygon))])
+
+      // Swung 6 degrees clockwise from straight above the centre; Shift rounds it to 5.
+      const narrow = await outlines(jobId, pageId, [first, second])
+      const frame = frameOf(narrow)
+      const pivot: NormPoint = [(frame[0] + frame[2]) / 2, (frame[1] + frame[3]) / 2]
+      const box = (await page.getByTestId('group-rotate-handle').boundingBox())!
+      const grip = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      const middle = await toPixels(page, pivot)
+      const radius = Math.hypot(grip.x - middle.x, grip.y - middle.y)
+      const theta = ((-90 + 6) * Math.PI) / 180
+      await dragPixels(page, grip, { x: middle.x + radius * Math.cos(theta), y: middle.y + radius * Math.sin(theta) },
+        { shift: true })
+      await expect.poll(() => outlines(jobId, pageId, [first, second]))
+        .toEqual(narrow.map((poly) => near(rotated(poly, 5, pivot), 3)))
+
+      await page.keyboard.press('ControlOrMeta+z')
+      await expect.poll(() => outlines(jobId, pageId, [first, second])).toEqual(narrow)
+    })
 })
 
 test.describe('Scenario: rubbing lines out with the eraser', () => {

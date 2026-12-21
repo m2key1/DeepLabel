@@ -42,7 +42,7 @@ def patch_line(line_id: int, body: LinePatch, conn=Depends(get_db), user: str = 
     page_id = keying.page_of(conn, 'line', line_id)
     if keying.role(conn, page_id, auth['username']):
         return _key(conn, page_id, line_id, body, auth)
-    row = _line_row(conn, line_id)
+    row = line_row(conn, line_id)
     if row is None:
         raise HTTPException(404)
     store.write_lock(conn)
@@ -54,25 +54,15 @@ def patch_line(line_id: int, body: LinePatch, conn=Depends(get_db), user: str = 
         _write_text(conn, row, line_id, body.corrected_text, bool(body.checked), user, body.from_reading)
     elif body.checked is not None:
         store.check_line_as_person(conn, line_id, body.checked)
-    if 'polygon' in fields and body.polygon is not None:
-        # A reshape is usually a box tweak over the same characters, so keep the
-        # existing read and correction; the user re-OCRs explicitly if the box now
-        # covers different text. Re-detection is not triggered - the bbox is unchanged.
-        conn.execute('UPDATE lines SET polygon = ? WHERE id = ?',
-                     (json.dumps(geometry.valid_polygon(body.polygon)), line_id))
+    reshaped = 'polygon' in fields and body.polygon is not None
+    if reshaped:
+        reshape_line(conn, line_id, row, body.polygon)
         geometry.resequence_lines(conn, row['element_id'])
         if geometry.refile_lines(conn, row['page_id'], only={line_id}):
             geometry.resequence_page(conn, row['page_id'])
     if body.orientation is not None:
         conn.execute('UPDATE lines SET orientation = ? WHERE id = ?',
                      (int(body.orientation) % 360, line_id))
-    reshaped = 'polygon' in fields and body.polygon is not None
-    if reshaped:
-        caches.drop_line_crop(conn, line_id)  # the aligned base crop changed: recompute on next view
-    # Auto re-OCR only on a reshape (a rotate is a display override, not new content),
-    # and only untouched lines when the job OCRs; the batch worker picks these up.
-    if reshaped and row['run_ocr'] and not row['checked'] and row['corrected_text'] is None:
-        conn.execute('UPDATE lines SET needs_ocr = 1 WHERE id = ?', (line_id,))
     if body.checked is True:
         conn.execute('UPDATE lines SET needs_ocr = 0 WHERE id = ?', (line_id,))  # review cancels re-OCR
     store.log_line(conn, line_id, user, 'update')
@@ -83,6 +73,19 @@ def patch_line(line_id: int, body: LinePatch, conn=Depends(get_db), user: str = 
     # Checking, editing or reshaping all change the training pair (or whether there is one).
     training.enqueue(line_id)
     return {**serializers.get_line(conn, line_id), 'span': span}
+
+
+def reshape_line(conn, line_id: int, row, polygon: list) -> None:
+    """A line given a new outline by hand. A reshape is usually a box tweak over the same
+    characters, so its read and correction are kept; the user re-OCRs explicitly if it now
+    covers different text. An untouched line of a job that OCRs is read again by the batch
+    worker - only on a reshape: a rotate is a display override, not new content. Refiling
+    and reordering are the caller's, which may be moving several lines at once."""
+    conn.execute('UPDATE lines SET polygon = ? WHERE id = ?',
+                 (json.dumps(geometry.valid_polygon(polygon)), line_id))
+    caches.drop_line_crop(conn, line_id)
+    if row['run_ocr'] and not row['checked'] and row['corrected_text'] is None:
+        conn.execute('UPDATE lines SET needs_ocr = 1 WHERE id = ?', (line_id,))
 
 
 def _key(conn, page_id: int, line_id: int, body: LinePatch, auth: dict) -> dict:
@@ -138,7 +141,7 @@ def set_texts(body: list[LineText], conn=Depends(get_db), user: str = Depends(ge
         chunk = body[start:start + TEXT_WRITE_CHUNK]
         store.write_lock(conn)
         for item in chunk:
-            row = _line_row(conn, item.id)
+            row = line_row(conn, item.id)
             reason = _unwritable(conn, item, row, auth)
             if reason:
                 failed.append({'id': item.id, 'reason': reason})
@@ -157,7 +160,7 @@ def set_texts(body: list[LineText], conn=Depends(get_db), user: str = Depends(ge
     return {'written': written, 'failed': failed}
 
 
-def _line_row(conn, line_id: int):
+def line_row(conn, line_id: int):
     return conn.execute(
         'SELECT l.element_id, l.order_idx, l.polygon, l.text, l.checked, l.corrected_text, '
         'l.corrected_by, l.deleted, e.page_id, j.run_ocr '

@@ -280,6 +280,15 @@ def page_rows(conn, table, ids):
         f'SELECT id, deleted FROM {table} WHERE id IN ({marks})', ids)}
 
 
+WHOLE = [[0, 0], [1, 0], [1, 1], [0, 1]]
+
+
+def outlines(conn, table, ids):
+    marks = ','.join('?' * len(ids))
+    return {r['id']: json.loads(r['polygon']) for r in conn.execute(
+        f'SELECT id, polygon FROM {table} WHERE id IN ({marks})', ids)}
+
+
 def revert(client, page_id, span, direction='undo'):
     return client.post(f'/api/pages/{page_id}/revert', headers=ALICE, json={
         'from_revision': span['from'], 'to_revision': span['to'], 'direction': direction})
@@ -395,6 +404,65 @@ class TestOneRequestPerSet:
             'elements': [], 'lines': [{'id': 3, 'revision': 0}]})
         assert refused.status_code == 400
         assert page_rows(conn, 'lines', [3]) == {3: 0}
+
+    def test_lines_are_reshaped_together_in_one_span(self, stack):
+        client, conn = stack
+        left = [[0.1, 0.1], [0.4, 0.1], [0.4, 0.2], [0.1, 0.2]]
+        right = [[0.5, 0.15], [0.9, 0.15], [0.9, 0.25], [0.7, 0.3], [0.5, 0.25]]
+        done = client.post('/api/pages/1/reshape', headers=ALICE, json={'lines': [
+            {'id': 1, 'revision': 0, 'polygon': left}, {'id': 2, 'revision': 0, 'polygon': right}]})
+        assert done.status_code == 200, done.text
+        assert [line['polygon'] for line in done.json()['lines']] == [left, right]
+        assert outlines(conn, 'lines', [1, 2]) == {1: left, 2: right}
+
+        assert revert(client, 1, done.json()['span']).status_code == 200
+        assert outlines(conn, 'lines', [1, 2]) == {1: WHOLE, 2: WHOLE}
+
+    def test_boxes_are_reshaped_together_and_their_lines_stay_on_the_text(self, stack):
+        client, conn = stack
+        conn.execute("UPDATE elements SET bbox = '[0,0,0.5,0.5]' WHERE id = 1")
+        conn.execute("INSERT INTO elements (id, page_id, order_idx, class_name, bbox, kind) "
+                     "VALUES (9, 1, 1, 'Paragraph', '[0.6,0.6,0.9,0.9]', 'content')")
+        on_text = [[0.1, 0.1], [0.3, 0.1], [0.3, 0.2], [0.1, 0.2]]
+        conn.execute('UPDATE lines SET polygon = ? WHERE id IN (1, 2)', (json.dumps(on_text),))
+        conn.commit()
+        done = client.post('/api/pages/1/reshape', headers=ALICE, json={'elements': [
+            {'id': 1, 'revision': 0, 'bbox': [0.5, 0.5, 1, 1]},
+            {'id': 9, 'revision': 0, 'polygon': [[0, 0], [0.4, 0], [0.3, 0.4]]}]})
+        assert done.status_code == 200, done.text
+
+        rows = {r['id']: (json.loads(r['bbox']), r['polygon'] and json.loads(r['polygon'])) for r in conn.execute(
+            'SELECT id, bbox, polygon FROM elements WHERE id IN (1, 9)')}
+        assert rows == {1: ([0.5, 0.5, 1, 1], None), 9: ([0, 0, 0.4, 0.4], [[0, 0], [0.4, 0], [0.3, 0.4]])}
+        # The lines did not move; the box that moved under them took them in.
+        assert outlines(conn, 'lines', [1, 2]) == {1: on_text, 2: on_text}
+        assert {r['id']: r['element_id'] for r in conn.execute(
+            'SELECT id, element_id FROM lines WHERE id IN (1, 2)')} == {1: 9, 2: 9}
+
+        assert revert(client, 1, done.json()['span']).status_code == 200
+        assert {r['id']: json.loads(r['bbox']) for r in conn.execute(
+            'SELECT id, bbox FROM elements WHERE id IN (1, 9)')} == {1: [0, 0, 0.5, 0.5], 9: [0.6, 0.6, 0.9, 0.9]}
+
+    def test_one_stale_row_refuses_the_whole_reshape(self, stack):
+        client, conn = stack
+        patch_line(client, 2, BOB, corrected_text='Bobs')
+        moved = [[0.1, 0.1], [0.4, 0.1], [0.4, 0.2], [0.1, 0.2]]
+        refused = client.post('/api/pages/1/reshape', headers=ALICE, json={'lines': [
+            {'id': 1, 'revision': 0, 'polygon': moved}, {'id': 2, 'revision': 0, 'polygon': moved}]})
+        assert refused.status_code == 409
+        assert refused.json()['detail']['author'] == 'bob'
+        assert outlines(conn, 'lines', [1, 2]) == {1: WHOLE, 2: WHOLE}
+
+    @pytest.mark.parametrize('rows', [
+        {'lines': [{'id': 1, 'revision': 0}]},
+        {'elements': [{'id': 1, 'revision': 0, 'bbox': [0, 0, 1, 1], 'polygon': WHOLE}]},
+        {'elements': [{'id': 1, 'revision': 0}]},
+        {'lines': [{'id': 3, 'revision': 0, 'polygon': WHOLE}]},
+    ], ids=['a line without an outline', 'a box with both shapes', 'a box with neither', 'a line of another page'])
+    def test_a_reshape_that_does_not_say_one_shape_per_row_of_the_page_is_refused(self, stack, rows):
+        client, conn = stack
+        assert client.post('/api/pages/1/reshape', headers=ALICE, json=rows).status_code == 400
+        assert outlines(conn, 'lines', [1, 2, 3]) == {1: WHOLE, 2: WHOLE, 3: WHOLE}
 
     def test_tile_shapes_are_created_changed_and_deleted_in_one_span(self, stack):
         client, conn = stack

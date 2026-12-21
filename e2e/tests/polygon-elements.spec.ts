@@ -1,7 +1,7 @@
 import { test, expect } from '../helpers/test'
 import { openSettings, saveSettings } from '../helpers/dataset-settings'
 import { backendFetch, getJob, getPageDetail, jobPageIds, seedCompletedJob, uniqueName } from '../helpers/api'
-import { LANDSCAPE, clickAt, dragAt, enterEditMode, openViewer, toPixels } from '../helpers/viewer'
+import { LANDSCAPE, clickAt, dragAt, dragPixels, enterEditMode, openViewer, rotated, toPixels } from '../helpers/viewer'
 
 type Pt = [number, number]
 interface Element { id: number; class_name: string; bbox: number[]; polygon: Pt[] | null }
@@ -117,6 +117,41 @@ test.describe('Scenario: layout elements as outlines', () => {
     const drawn = (await elements(jobId, pageId)).find((e) => e.bbox[0] < 0.05)!
     expect(drawn.class_name).toBe('Header')
     expect(drawn.polygon).toEqual(near(corners))
+  })
+
+  test('gathered outlines turn together about the middle of their frame', async ({ page }) => {
+    const name = uniqueName('Turned outlines')
+    const jobId = await seedCompletedJob(name, 1, LANDSCAPE)
+    const [pageId] = await jobPageIds(jobId)
+    await switchTo(page, name, 'polygon')
+    await expect.poll(async () => (await paragraph(jobId, pageId)).polygon).toEqual(PARAGRAPH)
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    const before = await elements(jobId, pageId)
+    const HEADER: Pt[] = [[0.1, 0.05], [0.9, 0.05], [0.9, 0.15], [0.1, 0.15]]
+    expect(before.map((e) => e.polygon)).toEqual([HEADER, PARAGRAPH])
+
+    await dragAt(page, [0.05, 0.02], [0.95, 0.9], { shift: true })
+    await expect(page.locator('[data-testid="region-box"][data-merged]')).toHaveCount(2)
+
+    // The frame runs from [0.1, 0.05] to [0.9, 0.85]. Its turn handle starts straight above
+    // the middle; swung 6 degrees clockwise, Shift rounds the turn to 5.
+    const pivot: Pt = [0.5, 0.45]
+    const box = (await page.getByTestId('group-rotate-handle').boundingBox())!
+    const grip = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    const middle = await toPixels(page, pivot)
+    const radius = Math.hypot(grip.x - middle.x, grip.y - middle.y)
+    const theta = ((-90 + 6) * Math.PI) / 180
+    await dragPixels(page, grip, { x: middle.x + radius * Math.cos(theta), y: middle.y + radius * Math.sin(theta) },
+      { shift: true })
+    const turned = [rotated(HEADER, 5, pivot), rotated(PARAGRAPH, 5, pivot)]
+    await expect.poll(async () => (await elements(jobId, pageId)).map((e) => e.polygon))
+      .toEqual(turned.map((ring) => ring.map(([x, y]) => [expect.closeTo(x, 3), expect.closeTo(y, 3)])))
+    // Each box is the bounds of its turned outline.
+    const bounds = (ring: Pt[]) => [Math.min(...ring.map((p) => p[0])), Math.min(...ring.map((p) => p[1])),
+      Math.max(...ring.map((p) => p[0])), Math.max(...ring.map((p) => p[1]))]
+    expect((await elements(jobId, pageId)).map((e) => e.bbox))
+      .toEqual(turned.map((ring) => bounds(ring).map((v) => expect.closeTo(v, 3))))
   })
 })
 

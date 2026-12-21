@@ -3292,6 +3292,20 @@ export function deleteSet(pageId: number, rows: { elements: RowAt[]; lines: RowA
   return request(`/api/pages/${pageId}/delete`, json('POST', rows))
 }
 
+/** A box's new upright box or its new outline, or a line's new outline. */
+export interface ShapeAt extends RowAt {
+  bbox?: Bbox
+  polygon?: Ring
+}
+
+/** A gathered set moved, scaled or turned together: one request, one span, so one undo puts
+ *  every one back. A row someone else changed since it was loaded refuses the whole set. */
+export function reshapeSet(pageId: number, shapes: { elements: ShapeAt[]; lines: ShapeAt[] }): Promise<{
+  elements: PageElement[]; lines: Line[]; span: EditSpan
+}> {
+  return request(`/api/pages/${pageId}/reshape`, json('POST', shapes))
+}
+
 export function splitElement(
   elementId: number,
   cut: { cut_x: number } | { cut_y: number },

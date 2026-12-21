@@ -136,6 +136,10 @@ the version in the app's footer opens.
   with both sets of outlines drawn over the scan (#130).
 - A run past its best can be stopped at once, keeping its best epoch as the model, where its
   model backend can do so (DeepOCR) (#125).
+- Two or more selected lines or boxes are outlined alike and framed together: drag inside the
+  frame to move them all, its handles to scale them (Shift keeps the proportions), and its
+  turn handle to turn lines, and boxes where the layout allows turned shapes. One undo step
+  takes it back (#209).
 
 ### Changed
 

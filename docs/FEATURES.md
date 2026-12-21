@@ -438,6 +438,13 @@ Press `e` to edit the page.
   baseline.
 - `s` splits along a stroke drawn across a box or line; `m` merges the selection. Lines merge
   into the tightest outline around them all (their convex hull), started at its top left.
+- Two or more selected lines or boxes are each outlined, and a dashed frame goes around them
+  all. Drag inside the frame to move them together; drag its handles to scale them from the
+  opposite side (Shift keeps the proportions). Lines, and boxes in a dataset above Aligned,
+  also get a turn handle above the frame that turns them about its middle (Shift snaps to
+  5 degrees); upright boxes in an Aligned dataset stay upright. Boxes' lines stay where the
+  text is. A click inside the frame without dragging picks what is under it, as before, and
+  each move, scale or turn is one undo step.
 - **Erase** (Shift+E): sweep away line corners with a brush. Lines you or others have
   checked are skipped unless you hold Shift.
 - Hold Space, Alt or the mouse wheel button for the hand tool; a drawing in progress waits
