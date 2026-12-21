@@ -1,6 +1,6 @@
 import { test, expect } from '../helpers/test'
 import { getPageDetail, jobPageIds, pageLines, seedCompletedJob, seedJobWithoutLayout, uniqueName } from '../helpers/api'
-import { LANDSCAPE, center, clickAt, dragAt, enterEditMode, openViewer } from '../helpers/viewer'
+import { LANDSCAPE, center, clickAt, dragAt, dragPixels, enterEditMode, openViewer, toPixels } from '../helpers/viewer'
 
 interface Element {
   id: number
@@ -453,6 +453,29 @@ test.describe('Scenario: choosing what the pen draws', () => {
     await pill(page, 'Paragraph').click()
     await dragAt(page, [0.03, 0.3], [0.08, 0.55])
     await expect.poll(async () => (await elements(jobId, pageId)).length).toBe(els.length + 1)
+  })
+
+  test('a drag that leaves the scan over the rail is still measured on the scan', async ({ page }) => {
+    // The clean scan is parked out of sight under the rail: the pointer over the rail is over
+    // that scan's box, and must not be measured against it.
+    const { jobId, pageId } = await seedEditor(page)
+    const els = await elements(jobId, pageId)
+    await page.getByTestId('tool-select').click()
+
+    const pad = 0.01
+    const start = await toPixels(page,
+      [Math.max(...els.map((e) => e.bbox[2])) + pad, Math.max(...els.map((e) => e.bbox[3])) + pad])
+    const top = await toPixels(page, [0, Math.min(...els.map((e) => e.bbox[1])) - pad])
+    const pane = (await page.getByTestId('overlay-pane').boundingBox())!
+    const parked = (await page.getByTestId('scan-pane').boundingBox())!
+    const overRail = { x: pane.x - 60, y: top.y }
+    expect(overRail.x).toBeGreaterThan(Math.max(0, parked.x))
+    expect(overRail.x).toBeLessThan(parked.x + parked.width)
+    expect(overRail.y).toBeGreaterThan(parked.y)
+
+    await dragPixels(page, start, overRail)
+
+    await expect(page.locator('[data-testid="region-box"][data-merged]')).toHaveCount(els.length)
   })
 
   test('the selected box is reclassed from its own control', async ({ page }) => {

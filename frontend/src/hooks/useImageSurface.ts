@@ -171,6 +171,25 @@ const deepZoom = (scan: ScanSource) => ({
   },
 })
 
+/** The part of an element's box that is shown: cut down by every ancestor that clips it. */
+function shownBox(el: HTMLElement) {
+  let { left, top, right, bottom } = el.getBoundingClientRect()
+  for (let clip = el.parentElement; clip; clip = clip.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(clip)
+    if (overflowX === 'visible' && overflowY === 'visible') continue
+    const r = clip.getBoundingClientRect()
+    if (overflowX !== 'visible') {
+      left = Math.max(left, r.left)
+      right = Math.min(right, r.right)
+    }
+    if (overflowY !== 'visible') {
+      top = Math.max(top, r.top)
+      bottom = Math.min(bottom, r.bottom)
+    }
+  }
+  return { left, top, right, bottom }
+}
+
 /** One scan shown in one or more panes that zoom and pan as one, drawn by OpenSeadragon so
  *  that tiling, cursor anchoring and the gesture handling are its problem rather than ours.
  *  Each pane carries an overlay box - an absolutely positioned div held exactly over the
@@ -850,9 +869,13 @@ export function useImageSurface(
   // viewer's clean one is parked a thousand pixels off the left of the window. Converting
   // an on-screen point against that pane does not fail, it quietly returns a point from
   // somewhere else on the page.
+  //
+  // And by the part of a pane that is shown, not its whole box: the parked pane keeps a
+  // full-size box, reaching from the edge of the scan out under the rail, and a drag that
+  // leaves the scan there is still on the scan, not on the one nobody can see.
   const paneOver = (clientX: number, clientY: number): Pane | undefined => {
     for (const p of panes.current.values()) {
-      const r = p.host.getBoundingClientRect()
+      const r = shownBox(p.host)
       if (clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) return p
     }
     // Off the pane entirely. That is ordinary here, not a mistake: a drag goes on being

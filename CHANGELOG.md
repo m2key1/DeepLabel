@@ -226,6 +226,8 @@ the version in the app's footer opens.
   come in late, instead of showing that model's backend and defaults (#201).
 - docs/FEATURES.md says that everyone's page table lists every page and whose it is, as it has
   since the role redesign, instead of keeping an Editor to their pages (#200).
+- A drag in the page editor that leaves the scan to the left, over the rail, still selects
+  or draws on the scan instead of jumping to somewhere else on the page (#206).
 - The loupe shows a merged or reshaped line's new crop, and a box its new crop, instead of the
   old one a crop request still under way could leave in the cache (#205).
 - Fixed frontend async races, resource leaks and UI state bugs: workspace settings now send
