@@ -110,7 +110,7 @@ function Graph({ versions, path }: { versions: Version[]; path: Version[] }) {
   )
 }
 
-/** One family's versions as git log --graph draws commits: newest on top, the main line
+/** One family's versions as git log --graph draws commits: newest version on top, the main line
  *  straight down, forks on lanes to the right curving back into what they came from. */
 export function FamilyGraph({ family }: { family: Family }) {
   const nameOf = new Map(family.versions.map((v) => [v.key, v.name]))

@@ -652,7 +652,8 @@ backends up as described in [MODEL-BACKENDS.md](MODEL-BACKENDS.md).
   trained from it. Its page then shows "New version of ..." and "Replaced by ...", and its
   family graph draws the versions alone down the main line, in the accent colour, and every
   fine-tune and run, the default included, on a grey branch off the model it came from. A new
-  version of a fine-tune carries on that fine-tune's branch.
+  version of a fine-tune carries on that fine-tune's branch. The rows go by version, then by
+  date: each version sits just below the fine-tunes and runs that came from it.
   A new version always sits above the one it replaces, even when it was registered earlier.
 - You manage the models your own trainings produced; people with the model-management
   permission manage all of them.

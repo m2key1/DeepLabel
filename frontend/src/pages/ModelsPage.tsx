@@ -228,7 +228,7 @@ export function ModelsPage() {
             <div className="mb-2 flex flex-wrap items-center gap-3">
               <p className="text-xs text-ink-muted">
                 Each family is a model and everything fine-tuned from it, best first. Open one to see its
-                history, newest on top.
+                history, newest version on top.
               </p>
               <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-xs text-ink-muted">
                 <input type="checkbox" data-testid="hide-archived" checked={hideArchived}

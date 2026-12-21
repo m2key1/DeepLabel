@@ -192,6 +192,8 @@ the version in the app's footer opens.
   visibility" (#32).
 - A model family's graph keeps its main line to the family's own versions, in the accent
   colour, and puts every fine-tune on a branch, even the default (#202).
+- A model family's graph lists its rows by version, then by date, so a version's fine-tunes sit
+  just above it whenever they were trained (#207).
 
 ### Fixed
 

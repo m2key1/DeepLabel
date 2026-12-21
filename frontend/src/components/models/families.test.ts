@@ -42,7 +42,7 @@ describe('model families', () => {
     expect(families[0].name).toBe('DeepOCR')
     expect(lanes(families[0])).toEqual({ m4: 1, m3: 0, m2: 0, m1: 0 })
     expect(families[0].versions.map((v) => [v.key, v.parentKey, v.succeeds])).toEqual([
-      ['m4', 'm2', false], ['m3', 'm2', true], ['m2', 'm1', true], ['m1', null, false]])
+      ['m3', 'm2', true], ['m4', 'm2', false], ['m2', 'm1', true], ['m1', null, false]])
     expect(lineage(families[0].versions, 'm3').map((v) => v.key)).toEqual(['m3', 'm2', 'm1'])
   })
 
@@ -53,10 +53,21 @@ describe('model families', () => {
     const [family] = buildFamilies(models, [], [])
 
     const order = family.versions.map((v) => v.key)
-    expect(order).toEqual(['m20', 'm3', 'm19'])
+    expect(order).toEqual(['m3', 'm20', 'm19'])
     expect(family.versions.every((v) => !v.parentKey || order.indexOf(v.key) < order.indexOf(v.parentKey)))
       .toBe(true)
     expect(lanes(family)).toEqual({ m20: 1, m3: 0, m19: 0 })
+  })
+
+  it('lists a newer version with all it carries above an older one, whatever the dates', () => {
+    // v1 (#30) registered after v2 (#3) and fine-tuned last (#31, #32); v2 fine-tuned earlier
+    // (#4, then #5 from #4, then a run from #5).
+    const models = [model(30), model(3, { supersedes: 30 }), model(31, { trained_from: 30 }),
+                    model(32, { trained_from: 30 }), model(4, { trained_from: 3 }), model(5, { trained_from: 4 })]
+    const [family] = buildFamilies(models, [run(6, { base_model_id: 5, status: 'running' })], [])
+
+    expect(family.versions.map((v) => v.key)).toEqual(['r6', 'm5', 'm4', 'm3', 'm32', 'm31', 'm30'])
+    expect(lanes(family)).toEqual({ r6: 1, m5: 1, m4: 1, m3: 0, m32: 1, m31: 2, m30: 0 })
   })
 
   it('keeps the versions on the main line when a fine-tune came later', () => {

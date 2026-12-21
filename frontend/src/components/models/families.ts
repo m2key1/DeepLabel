@@ -133,27 +133,56 @@ function aboveParents(versions: Version[]): Version[] {
   })
 }
 
-/** Lanes as in git log --graph: the family's own versions - the root, then the newest new
- *  version of each on down - run straight; every fine-tune and run starts a branch along its
- *  own newest children, on the lowest lane free over the rows it spans. */
-function assignLanes(versions: Version[], root: Version): void {
+function childrenOf(versions: Version[]): (v: Version) => Version[] {
   const children = new Map<string, Version[]>()
   for (const v of versions) {
     if (v.parentKey) children.set(v.parentKey, [...(children.get(v.parentKey) ?? []), v])
   }
-  const row = new Map(versions.map((v, i) => [v.key, i]))
-  const childrenOf = (v: Version) => children.get(v.key) ?? []
-  const nextVersion = (v: Version) => childrenOf(v).filter((c) => c.succeeds).sort(byNewest)[0]
-  // On a branch too, a new version carries the line on before any fine-tune does.
-  const nextOnBranch = (v: Version) => childrenOf(v).slice()
-    .sort((a, b) => Number(b.succeeds) - Number(a.succeeds) || byNewest(a, b))[0]
-  const chainFrom = (start: Version, next: (v: Version) => Version | undefined) => {
-    const chain = [start]
-    for (let at = next(start); at && !chain.includes(at); at = next(at)) chain.push(at)
-    return chain
-  }
+  return (v) => children.get(v.key) ?? []
+}
 
-  const main = chainFrom(root, nextVersion)
+function chainFrom(start: Version, next: (v: Version) => Version | undefined): Version[] {
+  const chain = [start]
+  for (let at = next(start); at && !chain.includes(at); at = next(at)) chain.push(at)
+  return chain
+}
+
+/** The family's own versions: the root, then the newest new version of each on down. */
+function versionLine(versions: Version[], root: Version): Version[] {
+  const children = childrenOf(versions)
+  return chainFrom(root, (v) => children(v).filter((c) => c.succeeds).sort(byNewest)[0])
+}
+
+/** Version first, then date: each version sits right below everything that descends from it
+ *  without passing a later version, and a newer version's rows come above an older one's
+ *  whatever their dates. Within one version the rows keep the order they came in. */
+function byVersion(versions: Version[], line: Version[]): Version[] {
+  const byKey = new Map(versions.map((v) => [v.key, v]))
+  const step = new Map(line.map((v, i) => [v.key, i]))
+  const versionOf = (v: Version): number => {
+    const seen = new Set<string>()
+    for (let at: Version | undefined = v; at && !seen.has(at.key); at = at.parentKey ? byKey.get(at.parentKey) : undefined) {
+      const i = step.get(at.key)
+      if (i !== undefined) return i
+      seen.add(at.key)
+    }
+    return 0
+  }
+  const came = new Map(versions.map((v, i) => [v.key, i]))
+  return versions.slice().sort((a, b) => versionOf(b) - versionOf(a)
+    || Number(step.has(a.key)) - Number(step.has(b.key))
+    || came.get(a.key)! - came.get(b.key)!)
+}
+
+/** Lanes as in git log --graph: the family's own versions run straight; every fine-tune and
+ *  run starts a branch along its own newest children, on the lowest lane free over the rows
+ *  it spans. */
+function assignLanes(versions: Version[], main: Version[]): void {
+  const children = childrenOf(versions)
+  const row = new Map(versions.map((v, i) => [v.key, i]))
+  // On a branch too, a new version carries the line on before any fine-tune does.
+  const nextOnBranch = (v: Version) => children(v).slice()
+    .sort((a, b) => Number(b.succeeds) - Number(a.succeeds) || byNewest(a, b))[0]
   const placed = new Set(main.map((v) => v.key))
   main.forEach((v) => { v.lane = 0 })
 
@@ -161,7 +190,7 @@ function assignLanes(versions: Version[], root: Version): void {
   const queue = [...main]
   while (queue.length) {
     const parent = queue.shift()!
-    const forks = (children.get(parent.key) ?? []).filter((c) => !placed.has(c.key)).sort(byNewest)
+    const forks = children(parent).filter((c) => !placed.has(c.key)).sort(byNewest)
     for (const fork of forks) {
       const chain = chainFrom(fork, nextOnBranch).filter((v) => !placed.has(v.key))
       const top = Math.min(...chain.map((v) => row.get(v.key)!))
@@ -272,11 +301,13 @@ export function buildFamilies(models: RegistryModel[], trainings: Training[], ev
 
   const families = [...groups.entries()].map(([rootId, all]): Family => {
     const retired = retiredLeaves(all)
-    const versions = aboveParents(hideArchived && retired.size < all.length ? all.filter((v) => !retired.has(v.key)) : all)
+    const dated = aboveParents(hideArchived && retired.size < all.length ? all.filter((v) => !retired.has(v.key)) : all)
+    const line = versionLine(dated, dated.find((v) => v.key === `m${rootId}`) ?? dated[dated.length - 1])
+    const versions = byVersion(dated, line)
     const modelsOnly = versions.filter((v) => v.state === 'model')
     const best = modelsOnly.reduce<Version | null>((top, v) => (better(v.score, top?.score ?? null) ? v : top), null)
     const lead = modelsOnly.find((v) => v.isDefault) ?? best ?? modelsOnly[0]
-    assignLanes(versions, versions.find((v) => v.key === `m${rootId}`) ?? versions[versions.length - 1])
+    assignLanes(versions, line)
     const root = byId.get(rootId)!
     return {
       root,
