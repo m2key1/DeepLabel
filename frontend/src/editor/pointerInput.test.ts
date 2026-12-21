@@ -28,11 +28,11 @@ describe('pointerInput (#84 iPad pencil & palm rejection)', () => {
     expect(isPenEraser({ pointerType: 'pen', button: 0, buttons: 32 })).toBe(true)
     expect(isPenEraser({ pointerType: 'mouse', button: 5, buttons: 32 })).toBe(false)
 
-    expect(mergeModifiers({ shiftKey: false, ctrlKey: false, metaKey: false }, { multi: true, free: false }))
+    expect(mergeModifiers({ shiftKey: false, ctrlKey: false, metaKey: false }, { snap: true, free: false }))
       .toEqual({ shift: true, ctrl: false })
-    expect(mergeModifiers({ shiftKey: false, ctrlKey: false, metaKey: false }, { multi: false, free: true }))
+    expect(mergeModifiers({ shiftKey: false, ctrlKey: false, metaKey: false }, { snap: false, free: true }))
       .toEqual({ shift: false, ctrl: true })
-    expect(mergeModifiers({ shiftKey: true, ctrlKey: false, metaKey: true }, { multi: false, free: false }))
+    expect(mergeModifiers({ shiftKey: true, ctrlKey: false, metaKey: true }, { snap: false, free: false }))
       .toEqual({ shift: true, ctrl: true })
   })
 

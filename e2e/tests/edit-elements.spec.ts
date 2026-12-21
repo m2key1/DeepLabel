@@ -406,6 +406,37 @@ test.describe('Scenario: working on several boxes at once', () => {
       await clickAt(page, center(second.polygon), { shift: true })
       await expect(page.getByTestId('group-rotate-handle')).toHaveCount(1)
     })
+
+  test.describe('on a touch screen', () => {
+    test.use({ hasTouch: true })
+
+    test('Multi gathers boxes and leaves their frame to scale freely, where Snap keeps its proportions', async ({ page }) => {
+      const { jobId, pageId } = await seedEditor(page)
+      const els = await elements(jobId, pageId)
+      const bboxes = async () => (await elements(jobId, pageId)).map((e) => e.bbox)
+      const near = (boxes: number[][]) => boxes.map((box) => box.map((v) => expect.closeTo(v, 2)))
+
+      await page.getByTestId('toggle-multi-select').click()
+      const [from, to] = around(els.map((e) => e.bbox))
+      await dragAt(page, from, to)
+      await expect(merged(page)).toHaveCount(2)
+
+      // Multi still on, the corner pulled to [0.8, 0.8] scales by 7/8 across and 15/16 top
+      // to bottom, as it does without it.
+      await dragAt(page, [0.9, 0.85], [0.8, 0.8])
+      await expect.poll(bboxes).toEqual(near([[0.1, 0.05, 0.8, 0.14375], [0.1, 0.190625, 0.8, 0.8]]))
+
+      await page.keyboard.press('ControlOrMeta+z')
+      await expect.poll(bboxes).toEqual(els.map((e) => e.bbox))
+
+      // Snap stands for Shift: the same pull scales by 15/16 both ways.
+      await page.getByTestId('toggle-multi-select').click()
+      await page.getByTestId('toggle-snap-angle').click()
+      await expect(page.getByTestId('group-handle')).toHaveCount(8)
+      await dragAt(page, [0.9, 0.85], [0.8, 0.8])
+      await expect.poll(bboxes).toEqual(near([[0.1, 0.05, 0.85, 0.14375], [0.1, 0.190625, 0.85, 0.8]]))
+    })
+  })
 })
 
 test.describe('Scenario: choosing what the pen draws', () => {

@@ -65,7 +65,7 @@ import { RunMenu } from '../components/viewer/RunMenu'
 import { LlmReadDialog } from '../components/job/LlmReadDialog'
 import { CopyImageButton } from '../components/CopyImageButton'
 import { ScanSheet } from '../components/viewer/ScanSheet'
-import { useIsPhone } from '../hooks/useMediaQuery'
+import { useHasTouch, useIsPhone } from '../hooks/useMediaQuery'
 import { OrderOverlay } from '../components/viewer/OrderOverlay'
 import { EditorShell } from '../editor/EditorShell'
 import { ObjectList } from '../editor/ObjectList'
@@ -400,8 +400,9 @@ export function PageViewerPage() {
   const [snapToggle, setSnapToggle] = useState(false)
   const [eraseCheckedToggle, setEraseCheckedToggle] = useState(false)
   const [removeVertexMode, setRemoveVertexMode] = useState(false)
-  const touchModsRef = useRef({ multi: false, free: false, snap: false })
-  touchModsRef.current = { multi: multiToggle, free: freeToggle, snap: snapToggle }
+  const touchModsRef = useRef({ free: false, snap: false })
+  touchModsRef.current = { free: freeToggle, snap: snapToggle }
+  const hasTouch = useHasTouch()
   useEffect(() => {
     if (editing) return
     setMultiToggle(false)
@@ -414,6 +415,7 @@ export function PageViewerPage() {
   const handKey = tool === 'hand' || spaceHeld || altHeld
   // The corners clicked so far, first one first. Closed by clicking that first corner again.
   const [polyDraft, setPolyDraft] = useState<Ring | null>(null)
+  const polyFinishable = (polyDraft?.length ?? 0) >= 3
   // How many corners were clicked before a freehand stroke began: those keep their dots
   // while the stroke itself is drawn as a line.
   const [strokeFrom, setStrokeFrom] = useState<number | null>(null)
@@ -3988,68 +3990,74 @@ export function PageViewerPage() {
           capabilities={{ erase: true, detect: false }}
           bindings={{ select: hk.toolSelect, hand: hk.toolHand, draw: hk.toolDraw, erase: hk.toolErase }}
         />
-        <div data-testid="touch-edit-controls" className="flex shrink-0 flex-wrap gap-1">
-          <Toggle
-            on={multiToggle}
-            data-testid="toggle-multi-select"
-            title="Multi-select / lasso without holding Shift"
-            onClick={() => setMultiToggle((v) => !v)}
-            className="flex-1 justify-center text-[11px]"
-          >
-            Multi
-          </Toggle>
-          <Toggle
-            on={freeToggle}
-            data-testid="toggle-free-reshape"
-            title="Free corner/edge drag or draw over selection without holding Ctrl"
-            onClick={() => setFreeToggle((v) => !v)}
-            className="flex-1 justify-center text-[11px]"
-          >
-            Free
-          </Toggle>
-          <Toggle
-            on={snapToggle}
-            data-testid="toggle-snap-angle"
-            title={`Snap rotation angle to ${TURN_SNAP_DEG}° without holding Shift`}
-            onClick={() => setSnapToggle((v) => !v)}
-            className="flex-1 justify-center text-[11px]"
-          >
-            Snap
-          </Toggle>
-          {tool === 'erase' && (
-            <Toggle
-              on={eraseCheckedToggle}
-              data-testid="toggle-erase-checked"
-              title="Erase checked/edited lines without holding Shift"
-              onClick={() => setEraseCheckedToggle((v) => !v)}
-              className="w-full justify-center text-[11px]"
-            >
-              Erase checked
-            </Toggle>
-          )}
-          {((curLine?.polygon.length ?? curOutlined?.polygon?.length ?? 0) > 3) && (
-            <Toggle
-              on={removeVertexMode}
-              data-testid="toggle-remove-vertex"
-              title="Tap any corner to remove it without right-clicking"
-              onClick={() => setRemoveVertexMode((v) => !v)}
-              className="w-full justify-center text-[11px]"
-            >
-              Remove corner
-            </Toggle>
-          )}
-          {polyDraft && polyDraft.length >= 3 && (
-            <Button
-              size="xs"
-              variant="primary"
-              data-testid="finish-poly-draft"
-              onClick={() => finishPolyDraft()}
-              className="w-full"
-            >
-              Finish shape
-            </Button>
-          )}
-        </div>
+        {(hasTouch || polyFinishable) && (
+          <div data-testid="touch-edit-controls" className="flex shrink-0 flex-wrap gap-1">
+            {hasTouch && (
+              <>
+                <Toggle
+                  on={multiToggle}
+                  data-testid="toggle-multi-select"
+                  title="Multi-select / lasso without holding Shift"
+                  onClick={() => setMultiToggle((v) => !v)}
+                  className="flex-1 justify-center text-[11px]"
+                >
+                  Multi
+                </Toggle>
+                <Toggle
+                  on={freeToggle}
+                  data-testid="toggle-free-reshape"
+                  title="Free corner/edge drag or draw over selection without holding Ctrl"
+                  onClick={() => setFreeToggle((v) => !v)}
+                  className="flex-1 justify-center text-[11px]"
+                >
+                  Free
+                </Toggle>
+                <Toggle
+                  on={snapToggle}
+                  data-testid="toggle-snap-angle"
+                  title={`Snap turns to ${TURN_SNAP_DEG}° steps and keep proportions when scaling, without holding Shift`}
+                  onClick={() => setSnapToggle((v) => !v)}
+                  className="flex-1 justify-center text-[11px]"
+                >
+                  Snap
+                </Toggle>
+                {tool === 'erase' && (
+                  <Toggle
+                    on={eraseCheckedToggle}
+                    data-testid="toggle-erase-checked"
+                    title="Erase checked/edited lines without holding Shift"
+                    onClick={() => setEraseCheckedToggle((v) => !v)}
+                    className="w-full justify-center text-[11px]"
+                  >
+                    Erase checked
+                  </Toggle>
+                )}
+                {((curLine?.polygon.length ?? curOutlined?.polygon?.length ?? 0) > 3) && (
+                  <Toggle
+                    on={removeVertexMode}
+                    data-testid="toggle-remove-vertex"
+                    title="Tap any corner to remove it without right-clicking"
+                    onClick={() => setRemoveVertexMode((v) => !v)}
+                    className="w-full justify-center text-[11px]"
+                  >
+                    Remove corner
+                  </Toggle>
+                )}
+              </>
+            )}
+            {polyFinishable && (
+              <Button
+                size="xs"
+                variant="primary"
+                data-testid="finish-poly-draft"
+                onClick={() => finishPolyDraft()}
+                className="w-full"
+              >
+                Finish shape
+              </Button>
+            )}
+          </div>
+        )}
         {tool === 'erase' && <BrushPanel radius={brushRadius} onRadius={setBrushRadius} />}
         {/* One row, which the class lists below would otherwise squeeze when the rail is full. */}
         {penGroup('Lines', [[LINE_CLASS, null]], 'shrink-0')}

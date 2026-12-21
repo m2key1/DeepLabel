@@ -1,6 +1,6 @@
 import { test, expect } from '../helpers/test'
 import { getPageDetail, jobPageIds, seedCompletedJob, uniqueName } from '../helpers/api'
-import { LANDSCAPE, enterEditMode, openViewer } from '../helpers/viewer'
+import { LANDSCAPE, center, clickAt, enterEditMode, openViewer } from '../helpers/viewer'
 import { openTileEditor, seedMapJob, tileIds, tileRegions } from '../helpers/map'
 
 /** Dispatch a real PointerEvent sequence with the requested pointerType ('pen' | 'touch' | 'mouse')
@@ -45,11 +45,15 @@ async function pointerStroke(
 }
 
 test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
+  test.use({ hasTouch: true })
+
   test('Page viewer: touch pans instead of drawing, pen draws with palm rejection, and on-screen controls work', async ({ page }) => {
     const jobId = await seedCompletedJob(uniqueName('iPad Page Editor'), 1, LANDSCAPE)
     const [pageId] = await jobPageIds(jobId)
     await openViewer(page, jobId, pageId)
     await enterEditMode(page)
+    await expect(page.getByTestId('toggle-multi-select')).toBeVisible()
+    await expect(page.getByTestId('toggle-snap-angle')).toBeVisible()
 
     const initialCount = (await getPageDetail(jobId, pageId)).elements.length
     await page.locator('[data-testid="pen-pill"][data-class="Paragraph"]').click()
@@ -78,6 +82,8 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     await expect(page.getByTestId('element-handle')).toHaveCount(0)
     await page.getByTestId('toggle-free-reshape').click()
     await expect(page.getByTestId('element-handle')).toHaveCount(8)
+    await page.getByTestId('tool-erase').click()
+    await expect(page.getByTestId('toggle-erase-checked')).toBeVisible()
 
     // 4. Polygon line drawn by pen taps + Finish shape button (no right-click or double-click).
     const linesBefore = (await getPageDetail(jobId, pageId)).elements.reduce((n, e) => n + e.lines.length, 0)
@@ -146,5 +152,53 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     const vBox = (await page.getByTestId('vertex-handle').first().boundingBox())!
     await pointerStroke(page, [[vBox.x + vBox.width / 2, vBox.y + vBox.height / 2]], 'pen')
     await expect.poll(async () => (await tileRegions(jobId, tileId))[0].points.length).toBe(4)
+  })
+})
+
+test.describe('Without a touch screen', () => {
+  test('the page editor offers no stand-ins for keys, and Finish shape still ends an outline', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('Desktop Page Editor'), 1, LANDSCAPE)
+    const [pageId] = await jobPageIds(jobId)
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    const lineCount = async () => (await getPageDetail(jobId, pageId)).elements.reduce((n, e) => n + e.lines.length, 0)
+
+    await expect(page.getByTestId('tool-select')).toBeVisible()
+    for (const toggle of ['toggle-multi-select', 'toggle-free-reshape', 'toggle-snap-angle']) {
+      await expect(page.getByTestId(toggle)).toHaveCount(0)
+    }
+    await page.getByTestId('tool-erase').click()
+    await expect(page.getByTestId('tool-erase')).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByTestId('toggle-erase-checked')).toHaveCount(0)
+
+    await page.getByTestId('tool-select').click()
+    const [line] = (await getPageDetail(jobId, pageId)).elements[1].lines
+    await clickAt(page, center(line.polygon))
+    await expect(page.getByTestId('line-vertex-handle')).toHaveCount(4)
+    await expect(page.getByTestId('toggle-remove-vertex')).toHaveCount(0)
+
+    const before = await lineCount()
+    await page.getByTestId('line-pen-polygon').click()
+    for (const pt of [[0.15, 0.75], [0.35, 0.75], [0.35, 0.85], [0.15, 0.85]] as const) await clickAt(page, pt)
+    await page.getByTestId('finish-poly-draft').click()
+    await expect.poll(lineCount).toBe(before + 1)
+  })
+
+  test('the tile editor offers no stand-ins for keys, and Finish shape still ends a shape', async ({ page }) => {
+    const jobId = await seedMapJob(uniqueName('Desktop Tile Editor'))
+    const [tileId] = await tileIds(jobId)
+    await openTileEditor(page, jobId, tileId)
+    const box = (await page.getByTestId('tile-canvas').boundingBox())!
+
+    for (const [x, y] of [[0.2, 0.2], [0.6, 0.2], [0.6, 0.6]]) await page.mouse.click(box.x + x * box.width, box.y + y * box.height)
+    await expect(page.getByTestId('draft-dot')).toHaveCount(3)
+    await page.getByTestId('tile-finish-draft').click()
+    await expect.poll(async () => (await tileRegions(jobId, tileId)).map((r) => r.points.length)).toEqual([3])
+
+    await page.getByTestId('tool-select').click()
+    await expect(page.getByTestId('vertex-handle')).toHaveCount(3)
+    for (const control of ['tile-toggle-multi', 'tile-add-vertex', 'tile-remove-vertex']) {
+      await expect(page.getByTestId(control)).toHaveCount(0)
+    }
   })
 })

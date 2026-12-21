@@ -44,6 +44,9 @@ the version in the app's footer opens.
   datasets, page assignments, deletions, discarding checked lines on a re-run and reverting
   others' or check-changing runs. Loosening a restrictive rights statement or changing data use
   on someone else's dataset requires the dataset owner or an admin (#176).
+- The editors' on-screen stand-ins for keys and right-clicks (Multi, Free, Snap, Erase checked,
+  the corner toggles) show only on a touch screen, and Multi no longer changes a drag: Snap
+  alone stands for Shift there, snapping turns and keeping a scaled frame's proportions (#212).
 
 ### Added
 

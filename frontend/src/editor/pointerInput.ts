@@ -12,11 +12,9 @@ export interface ModifierLike {
 }
 
 export interface TouchModifierToggles {
-  /** Replaces Shift for multi-select / lasso / angle-snap without a hardware keyboard. */
-  multi?: boolean
   /** Replaces Ctrl / Meta for free corner/edge reshaping or forced draw over a selection. */
   free?: boolean
-  /** Replaces Shift for angle snapping when rotating. */
+  /** Replaces Shift in a drag: turns snap to whole steps and scaling keeps proportions. */
   snap?: boolean
 }
 
@@ -52,7 +50,7 @@ export function isPenEraser(e: PointerLike): boolean {
  *  depends on a physical keyboard. */
 export function mergeModifiers(e: ModifierLike, toggles: TouchModifierToggles): { shift: boolean; ctrl: boolean } {
   return {
-    shift: Boolean(e.shiftKey || toggles.multi || toggles.snap),
+    shift: Boolean(e.shiftKey || toggles.snap),
     ctrl: Boolean(e.ctrlKey || e.metaKey || toggles.free),
   }
 }

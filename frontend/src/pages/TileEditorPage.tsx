@@ -16,6 +16,7 @@ import {
 } from '../lib/geometry/region'
 import type { EdgeHit } from '../lib/geometry/region'
 import { useImageSurface } from '../hooks/useImageSurface'
+import { useHasTouch } from '../hooks/useMediaQuery'
 import { usePointerDrag } from '../hooks/usePointerDrag'
 import { useEditHistory } from '../editor/useEditHistory'
 import { RevisionBook } from '../editor/guardedSave'
@@ -239,6 +240,7 @@ export function TileEditorPage() {
   // Touch/stylus equivalents for Shift (multi-pick/gather), double-click (add corner),
   // and right-click (remove corner).
   const [multiToggle, setMultiToggle] = useState(false)
+  const hasTouch = useHasTouch()
   const [vertexMode, setVertexMode] = useState<'drag' | 'add' | 'remove'>('drag')
   const lastPointerTypeRef = useRef<string>('mouse')
   const insertVertexAtCursorRef = useRef<(e: { stopPropagation(): void; clientX: number; clientY: number }) => void>(
@@ -2087,9 +2089,9 @@ export function TileEditorPage() {
             detectDisabled={detectUnavailable}
             readOnly={readOnly}
           />
-          {!readOnly && (tool === 'select' || (draft && draft.pts.length >= (isRingDraft(draft) ? 3 : 2)) || (areaDraft && areaDraft.length >= 3)) && (
+          {!readOnly && ((hasTouch && tool === 'select') || (draft && draft.pts.length >= (isRingDraft(draft) ? 3 : 2)) || (areaDraft && areaDraft.length >= 3)) && (
             <div data-testid="tile-touch-controls" data-editor-control="true" className="flex shrink-0 flex-wrap gap-1">
-              {tool === 'select' && (
+              {hasTouch && tool === 'select' && (
                 <>
                   <Toggle
                     on={multiToggle}

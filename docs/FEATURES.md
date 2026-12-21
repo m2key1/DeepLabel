@@ -1012,9 +1012,12 @@ in Authentik, which nobody has to see or visit.
   and touch input: fingers always pan and pinch-zoom/rotate the scan, while the stylus draws,
   selects, reshapes and erases directly (only panning when the Hand tool is active) with
   palm rejection during active strokes, stylus eraser-end support and high-frequency coalesced
-  freehand sampling. On-screen rail toggles replace keyboard-only and right-click gestures
-  (**Multi**, **Free**, **Snap**, **Erase checked**, **Add corner**, **Remove corner** and
-  **Finish shape**), and the character keyboard responds to touch and stylus taps.
+  freehand sampling. On a touch screen, rail toggles stand in for keys and right-clicks:
+  **Multi** for Shift when picking shapes or drawing a lasso, **Free** for Ctrl, **Snap** for
+  Shift in a drag (turns snap to 5° steps, scaling keeps proportions), **Erase checked**,
+  **Add corner** and **Remove corner**. A device without a touch screen shows none of them.
+  **Finish shape** ends an outline on every device, and the character keyboard responds to
+  touch and stylus taps.
 
 ## Keyboard shortcuts
 
