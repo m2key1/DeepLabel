@@ -196,9 +196,12 @@ test.describe('Scenario: the model\'s own read stays one click away', () => {
         shown = text
       }
 
+      // Taking a reading says it is the right text, so the line is checked with it.
       await offered.getByTestId('accept-candidate').click()
       await expect.poll(() => settled(jobId, pageId, header.id))
-        .toEqual({ corrected_text: 'Sample Header line 1', checked: false, check_source: null })
+        .toEqual({ corrected_text: 'Sample Header line 1', checked: true, check_source: null })
+      await expect(page.getByTestId('line-row').filter({ hasText: 'Sample Header line 1' })
+        .getByRole('checkbox')).toBeChecked()
       // What the line says is the line, and is not offered again.
       await expect(page.getByTestId('line-row').filter({ hasText: 'Sample Header line 1' }))
         .toHaveCount(1)
@@ -277,7 +280,7 @@ test.describe('Scenario: a corrected line is cut in two', () => {
 
     await humanRow.getByTestId('accept-candidate').click()
     await expect.poll(() => settled(jobId, pageId, first.id))
-      .toEqual({ corrected_text: 'Corrected by hand', checked: false, check_source: null })
+      .toEqual({ corrected_text: 'Corrected by hand', checked: true, check_source: null })
   })
 })
 
@@ -307,7 +310,7 @@ test.describe('Scenario: a typed correction displaced by a model\'s reading', ()
 
       await offered.filter({ hasText: TYPO_READING }).getByTestId('accept-candidate').click()
       await expect.poll(() => settled(jobId, pageId, disputed.id))
-        .toEqual({ corrected_text: TYPO_READING, checked: false, check_source: null })
+        .toEqual({ corrected_text: TYPO_READING, checked: true, check_source: null })
 
       // Oracle: the pool now holds what was typed, on this line, under the person's name.
       await expect.poll(async () =>
@@ -327,7 +330,7 @@ test.describe('Scenario: a typed correction displaced by a model\'s reading', ()
       // Taking it back is the same gesture, and lands the line where the person left it.
       await typed.getByTestId('accept-candidate').click()
       await expect.poll(() => settled(jobId, pageId, disputed.id))
-        .toEqual({ corrected_text: 'Typed by hand', checked: false, check_source: null })
+        .toEqual({ corrected_text: 'Typed by hand', checked: true, check_source: null })
       await expect(typed).toHaveCount(0)
       await expect(offered.filter({ hasText: TYPO_READING })).toHaveCount(1)
     })
@@ -368,7 +371,7 @@ test.describe('Scenario: a typed correction reverted to the OCR text', () => {
 
       await typed.getByTestId('accept-candidate').click()
       await expect.poll(() => settled(jobId, pageId, header.id))
-        .toEqual({ corrected_text: 'Typed by hand', checked: false, check_source: null })
+        .toEqual({ corrected_text: 'Typed by hand', checked: true, check_source: null })
       await expect(typed).toHaveCount(0)
       await expect(offered.filter({ hasText: 'Sample Header line 1' })).toHaveCount(1)
     })

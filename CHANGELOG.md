@@ -194,6 +194,8 @@ the version in the app's footer opens.
   colour, and puts every fine-tune on a branch, even the default (#202).
 - A model family's graph lists its rows by version, then by date, so a version's fine-tunes sit
   just above it whenever they were trained (#207).
+- Taking a reading offered under a line also checks the line, in the same save; a keyer still
+  takes only the text (#204).
 
 ### Fixed
 

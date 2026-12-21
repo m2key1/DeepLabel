@@ -3186,14 +3186,20 @@ export function setPageReadingOrder(pageId: number, structure: string): Promise<
   return request(`/api/pages/${pageId}`, json('PATCH', { reading_order: structure }))
 }
 
-/** `revision` is the token the edit was based on; the server refuses with 409 if someone saved since.
- *  `fromReading` says the text was taken from a reading on offer, so a typed correction it
- *  displaces is offered back under the person's name rather than lost. */
+export interface TextSave {
+  /** The text was taken from a reading on offer, so a typed correction it displaces is
+   *  offered back under the person's name rather than lost. */
+  fromReading?: boolean
+  /** Checks the line in the same save; new text is unchecked otherwise. */
+  checked?: boolean
+}
+
+/** `revision` is the token the edit was based on; the server refuses with 409 if someone saved since. */
 export function patchLine(
-  lineId: number, correctedText: string | null, revision?: number, fromReading = false,
+  lineId: number, correctedText: string | null, revision?: number, { fromReading = false, checked = false }: TextSave = {},
 ): Promise<Spanned<Line>> {
   return request(`/api/lines/${lineId}`,
-    json('PATCH', { corrected_text: correctedText, revision, from_reading: fromReading }))
+    json('PATCH', { corrected_text: correctedText, revision, from_reading: fromReading, checked }))
 }
 
 /** The line comes back with the box it now sits in: moved onto another box, it is filed there. */

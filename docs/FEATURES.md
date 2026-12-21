@@ -473,7 +473,8 @@ Press `e` to edit the page.
 - **Review** on the dataset page walks the flagged, low-confidence lines of the whole dataset.
 - Every reading held for a line - the OCR model's, a language model's, an aligned
   transcription, an earlier correction - is listed under it. Click one to make it the
-  line's text. The reading it replaces stays in the list, so nothing is lost.
+  line's text and check the line in the same save (a keyer gets only the text). The reading
+  it replaces stays in the list, so nothing is lost.
 - The readings a line already uses are listed too, marked "in use". Any reading can be
   released back to the page's unmatched readings from there, and a language model's
   reading deleted with its trash can.

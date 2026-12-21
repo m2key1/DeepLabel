@@ -32,7 +32,7 @@ import {
 } from '../api'
 import type {
   Bbox, EditSpan, JobDetail, Line, LineCandidate, LlmReadStatus, PageDetail, PageElement,
-  PagePhase, RegistryModel, ReviewQueue, RevertResult,
+  PagePhase, RegistryModel, ReviewQueue, RevertResult, TextSave,
 } from '../api'
 import { NoteTag } from '../components/NoteTag'
 import { TestDataChip, TestPageSwitch } from '../components/TestPage'
@@ -2259,12 +2259,12 @@ export function PageViewerPage() {
   // in the response, so offer the choice instead of silently overwriting either. What was
   // stored comes back, so whatever follows the save works on the line as it now is.
   const saveText = (
-    line: Line, text: string | null, revision: number, fromReading = false,
+    line: Line, text: string | null, revision: number, how: TextSave = {},
   ): Promise<Line | null> => lineQueue(line.id, async () => {
     try {
       // A line drawn a moment ago is saved under the id the server gives it.
       const id = await edits.whenReal(line.id)
-      const saved = await patchLine(id, text, book.of('line', id, revision), fromReading)
+      const saved = await patchLine(id, text, book.of('line', id, revision), how)
       book.note('line', id, saved.revision)
       applyLine(saved)
       setConflict(null)
@@ -3434,13 +3434,13 @@ export function PageViewerPage() {
     [candidates],
   )
 
-  // Choosing a reading is the same as typing it - the correction becomes yours, checked,
-  // and a clash with someone else's edit is offered rather than overwritten. A reading from
-  // the pool displacing typed text has that text offered back; the model's own read is the
-  // line's and not a reading taken, so putting it back offers nothing.
+  // Choosing a reading says it is the right text - the correction becomes yours, checked if
+  // you may check lines, and a clash with someone else's edit is offered rather than
+  // overwritten. A reading from the pool displacing typed text has that text offered back;
+  // the model's own read is the line's and not a reading taken, so putting it back offers nothing.
   const acceptCandidate = async (line: Line, candidate: LineCandidate) => {
     const fromPool = candidate.id !== MACHINE_ID
-    const saved = await saveText(line, candidate.text, line.revision, fromPool)
+    const saved = await saveText(line, candidate.text, line.revision, { fromReading: fromPool, checked: canCheck })
     if (saved && fromPool) await reloadCandidates()
   }
 
@@ -3639,7 +3639,7 @@ export function PageViewerPage() {
       // Putting a reading on a line says it belongs there, so the line takes it - unless
       // somebody has already reviewed that line, which is not this gesture's to undo.
       const onto = lineId === null ? undefined : pageLines.find((l) => l.id === lineId)
-      if (onto && !onto.checked) await saveText(onto, candidate.text, onto.revision, true)
+      if (onto && !onto.checked) await saveText(onto, candidate.text, onto.revision, { fromReading: true })
       await Promise.all([reloadPage(), reloadCandidates()])
     } catch (e) {
       setError((e as Error).message)
