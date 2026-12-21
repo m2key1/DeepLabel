@@ -466,8 +466,8 @@ def _purge_targets(conn, job_id: str) -> list[dict]:
         owned = source.is_absolute() and source.resolve().is_relative_to(job_dir)
         rend_dir = config.job_dir(job_id) / 'renditions'
         files = [rend_dir / f"{page['id']}_{kind}.jpg" for kind in ('thumb', 'screen')]
-        files += [config.job_dir(job_id) / 'crops' / f"element_{e['id']}.jpg"
-                  for e in conn.execute('SELECT id FROM elements WHERE page_id = ?', (page['id'],))]
+        files += [crop for e in conn.execute('SELECT id FROM elements WHERE page_id = ?', (page['id'],))
+                  for crop in caches.element_crop_files(job_id, e['id'])]
         if owned:
             files.append(source)
         # The deep-zoom pyramid is hundreds of small files and the largest thing a page

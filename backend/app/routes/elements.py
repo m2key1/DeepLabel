@@ -415,7 +415,7 @@ def element_crop(element_id: int, conn=Depends(get_db), auth: dict = Depends(cur
         (element_id,)).fetchone()
     if row is None:
         raise HTTPException(404)
-    cache = config.job_dir(row['job_id']) / 'crops' / f'element_{element_id}.jpg'
+    cache = caches.element_crop_path(row['job_id'], element_id, row['bbox'])
     if not cache.exists():
         if not Path(row['source_file']).exists():
             raise HTTPException(404, 'source image missing')
@@ -426,4 +426,7 @@ def element_crop(element_id: int, conn=Depends(get_db), auth: dict = Depends(cur
             crop = img.crop((round(bbox[0] * img.width), round(bbox[1] * img.height),
                              round(bbox[2] * img.width), round(bbox[3] * img.height)))
             crop.save(cache, quality=90)
+        for stale in caches.element_crop_files(row['job_id'], element_id):
+            if stale != cache:
+                stale.unlink(missing_ok=True)
     return FileResponse(cache, media_type='image/jpeg', headers=IMMUTABLE_CACHE)

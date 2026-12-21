@@ -1,11 +1,13 @@
 """Splitting a text line along a drawn cut, and what a split or merge leaves behind:
 the loupe reads a cached crop per line id, so a line whose polygon changed must drop it."""
+import io
 import json
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
-from app import caches, config, store
+from app import caches, config, linecrop, store
 from app.deps import get_db
 from app.main import app
 
@@ -41,8 +43,9 @@ def stack(tmp_path, monkeypatch):
     conn.close()
 
 
-def cached_crop(line_id: int):
-    crop = caches.line_crop_path('j', line_id)
+def cached_crop(conn, line_id: int):
+    polygon = conn.execute('SELECT polygon FROM lines WHERE id = ?', (line_id,)).fetchone()['polygon']
+    crop = caches.line_crop_path('j', line_id, polygon)
     crop.parent.mkdir(parents=True, exist_ok=True)
     crop.write_bytes(b'stale')
     return crop
@@ -110,15 +113,42 @@ class TestDrawnCut:
 
 class TestStaleCrops:
     def test_a_split_drops_the_cached_crop_of_the_line_that_shrank(self, stack):
-        client, _ = stack
-        crop = cached_crop(1)
+        client, conn = stack
+        crop = cached_crop(conn, 1)
         res = client.post('/api/lines/1/split', json={'cut_line': [[0.33, 0.5], [0.33, 1.0]]}, headers=EDITOR)
         assert res.status_code == 200, res.text
         assert not crop.exists()
 
+    def test_a_crop_cut_from_a_shape_the_merge_replaced_is_never_served_for_the_merged_line(
+            self, stack, tmp_path, monkeypatch):
+        # The editor shows a merge at once and asks for the kept line's crop under its old
+        # revision; that cut can still be under way when the merge lands and clears the cache.
+        client, conn = stack
+        scan = tmp_path / 'scan.png'
+        Image.new('RGB', (400, 200), 'white').save(scan)
+        conn.execute('UPDATE pages SET source_file = ?', (str(scan),))
+        conn.commit()
+        open_scan = Image.open
+
+        def merge_mid_cut(path):
+            monkeypatch.setattr('app.routes.lines.Image.open', open_scan)
+            merged = client.post('/api/lines/merge', json={'ids': [1, 2]}, headers=EDITOR)
+            assert merged.status_code == 200, merged.text
+            return open_scan(path)
+
+        monkeypatch.setattr('app.routes.lines.Image.open', merge_mid_cut)
+        assert client.get('/api/lines/2/crop', headers=EDITOR).status_code == 200
+
+        crop = client.get('/api/lines/2/crop?b=after-the-merge', headers=EDITOR)
+
+        polygon = json.loads(conn.execute('SELECT polygon FROM lines WHERE id = 2').fetchone()['polygon'])
+        with open_scan(scan) as img:
+            expected = linecrop.crop_line(img.convert('RGB'), [[x * 400, y * 200] for x, y in polygon]).size
+        assert Image.open(io.BytesIO(crop.content)).size == expected
+
     def test_a_merge_drops_the_cached_crop_of_the_line_that_grew(self, stack):
-        client, _ = stack
-        crop = cached_crop(2)
+        client, conn = stack
+        crop = cached_crop(conn, 2)
         res = client.post('/api/lines/merge', json={'ids': [1, 2]}, headers=EDITOR)
         assert res.status_code == 200, res.text
         assert res.json()['id'] == 2

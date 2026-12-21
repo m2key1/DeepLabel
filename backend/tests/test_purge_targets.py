@@ -1,6 +1,6 @@
 import pytest
 
-from app import store
+from app import caches, store
 from app.routes import pages as pages_route
 
 
@@ -125,3 +125,20 @@ def test_a_page_whose_only_leftover_is_its_pyramid_is_still_a_target(job):
 
     assert [t['page_id'] for t in targets] == [1]
     assert pages_route._purge_manifest(targets)['bytes'] == 128
+
+
+def test_a_box_crop_counts_under_the_old_name_and_the_shape_named_one(job):
+    conn, job_path = job
+    scan = job_path / 'uploads' / 'scan.jpg'
+    scan.write_bytes(b'x' * 1024)
+    add_deleted_page(conn, 4, scan)
+    conn.execute("INSERT INTO elements (id, page_id, order_idx, class_name, bbox) VALUES (9, 4, 0, 'Paragraph', '[0,0,1,1]')")
+    conn.commit()
+    crops = job_path / 'crops'
+    crops.mkdir()
+    (crops / 'element_9.jpg').write_bytes(b'x' * 128)
+    caches.element_crop_path('job1', 9, '[0,0,1,1]').write_bytes(b'x' * 64)
+    (crops / 'element_90_abc.jpg').write_bytes(b'x' * 32)
+
+    manifest = pages_route._purge_manifest(pages_route._purge_targets(conn, 'job1'))
+    assert manifest == {'pages': 1, 'files': 3, 'bytes': 1216, 'external_sources': 0}

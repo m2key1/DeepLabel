@@ -2,13 +2,14 @@
 move lines between boxes. A split or a merge that loses a line loses transcription work, so
 where every line ends up is the assertion, not how many boxes came back.
 """
+import io
 import json
 
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import candidates, layout_shapes, store
+from app import caches, candidates, layout_shapes, store
 from app.deps import get_db
 from app.main import app
 
@@ -519,19 +520,36 @@ class TestTheCrop:
         assert response.status_code == 200
         assert response.headers['content-type'] == 'image/jpeg'
 
-    def test_it_is_kept_so_the_second_look_costs_nothing(self, client, tmp_path):
+    def test_it_is_kept_so_the_second_look_costs_nothing(self, client):
         client.get('/api/elements/1/crop', headers=ALICE)
 
-        assert (tmp_path / 'jobs' / 'j1' / 'crops' / 'element_1.jpg').exists()
+        assert caches.element_crop_files('j1', 1) == [caches.element_crop_path('j1', 1, '[0.0,0.0,1.0,0.5]')]
 
-    def test_moving_the_box_throws_the_stale_crop_away(self, client, tmp_path):
+    def test_moving_the_box_throws_the_stale_crop_away(self, client):
         client.get('/api/elements/1/crop', headers=ALICE)
-        cached = tmp_path / 'jobs' / 'j1' / 'crops' / 'element_1.jpg'
-        assert cached.exists()
+        assert len(caches.element_crop_files('j1', 1)) == 1
 
         client.patch('/api/elements/1', json={'bbox': [0.1, 0.1, 0.9, 0.4]}, headers=ALICE)
 
-        assert not cached.exists()
+        assert caches.element_crop_files('j1', 1) == []
+
+    def test_a_crop_cut_from_where_the_box_was_is_never_served_once_it_moved(self, client, monkeypatch):
+        # The editor shows a move at once and asks for the crop under the old place; that cut
+        # can still be under way when the move lands and clears the cache.
+        open_scan = Image.open
+
+        def move_mid_cut(path):
+            monkeypatch.setattr('app.routes.elements.Image.open', open_scan)
+            moved = client.patch('/api/elements/1', json={'bbox': [0.1, 0.1, 0.9, 0.4]}, headers=ALICE)
+            assert moved.status_code == 200, moved.text
+            return open_scan(path)
+
+        monkeypatch.setattr('app.routes.elements.Image.open', move_mid_cut)
+        assert client.get('/api/elements/1/crop', headers=ALICE).status_code == 200
+
+        crop = client.get('/api/elements/1/crop?b=0.10000_0.10000_0.90000_0.40000', headers=ALICE)
+
+        assert Image.open(io.BytesIO(crop.content)).size == (320, 60)
 
     def test_a_scan_that_is_gone_says_so_rather_than_serving_nothing(self, client, scan):
         scan.unlink()

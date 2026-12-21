@@ -141,7 +141,7 @@ class TestUndo:
     def test_a_reshape_goes_back_to_the_polygon_it_had(self, stack):
         client, conn = stack
         span = patch_line(client, 1, polygon=RESHAPED).json()['span']
-        crop = caches.line_crop_path('j', 1)
+        crop = caches.line_crop_path('j', 1, line(conn, 1)['polygon'])
         crop.parent.mkdir(parents=True)
         crop.write_bytes(b'stale')
 

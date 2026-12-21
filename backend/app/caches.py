@@ -1,3 +1,4 @@
+import hashlib
 import json
 import threading
 import time
@@ -217,12 +218,29 @@ def forget_progress():
     _progress.clear()
 
 
+def shape_tag(shape: str) -> str:
+    """Names a crop after the shape it was cut from. A cut already under way when a reshape
+    clears the cache lands under the old shape's name, so it is never served for the new one."""
+    return hashlib.sha256(shape.encode()).hexdigest()[:12]
+
+
+def element_crop_path(job_id: str, element_id: int, bbox: str) -> Path:
+    return config.job_dir(job_id) / 'crops' / f'element_{element_id}_{shape_tag(bbox)}.jpg'
+
+
+def element_crop_files(job_id: str, element_id: int) -> list[Path]:
+    """This box's crops of every shape, and the one named before crops carried their shape."""
+    crops = config.job_dir(job_id) / 'crops'
+    return sorted([*crops.glob(f'element_{element_id}.jpg'), *crops.glob(f'element_{element_id}_*.jpg')])
+
+
 def drop_element_crop(conn, element_id: int):
     row = conn.execute(
         'SELECT p.job_id FROM elements e JOIN pages p ON e.page_id = p.id WHERE e.id = ?',
         (element_id,)).fetchone()
     if row is not None:
-        (config.job_dir(row['job_id']) / 'crops' / f'element_{element_id}.jpg').unlink(missing_ok=True)
+        for path in element_crop_files(row['job_id'], element_id):
+            path.unlink(missing_ok=True)
 
 
 def line_crop_recipe() -> str:
@@ -232,12 +250,12 @@ def line_crop_recipe() -> str:
     return linecrop.RECIPE
 
 
-def line_crop_path(job_id: str, line_id: int) -> Path:
-    return config.job_dir(job_id) / 'crops' / f'line_{line_id}_{line_crop_recipe()}.jpg'
+def line_crop_path(job_id: str, line_id: int, polygon: str) -> Path:
+    return config.job_dir(job_id) / 'crops' / f'line_{line_id}_{line_crop_recipe()}_{shape_tag(polygon)}.jpg'
 
 
 def line_crop_files(job_id: str, line_id: int) -> list[Path]:
-    """This line's crop under every recipe, so one cut by an older rule is not left behind."""
+    """This line's crops under every recipe and shape, so none cut before is left behind."""
     return sorted((config.job_dir(job_id) / 'crops').glob(f'line_{line_id}_*.jpg'))
 
 

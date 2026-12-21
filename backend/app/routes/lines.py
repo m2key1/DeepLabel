@@ -482,14 +482,14 @@ def line_crop(line_id: int, conn=Depends(get_db), auth: dict = Depends(current_u
     """The deskewed line crop the OCR model reads."""
     require_line_access(conn, line_id, auth)
     # The exact image OCR reads. Callers append ?b=<recipe>_<revision> to bust the browser's
-    # copy; on disk it is kept under the recipe it was cut with, and a reshape drops it.
+    # copy; on disk it is kept under the recipe and the shape it was cut from.
     row = conn.execute(
         'SELECT l.polygon, l.orientation, p.source_file, p.job_id '
         'FROM lines l JOIN elements e ON l.element_id = e.id JOIN pages p ON e.page_id = p.id '
         'WHERE l.id = ?', (line_id,)).fetchone()
     if row is None:
         raise HTTPException(404)
-    cache = caches.line_crop_path(row['job_id'], line_id)
+    cache = caches.line_crop_path(row['job_id'], line_id, row['polygon'])
     if not cache.exists():
         if not Path(row['source_file']).exists():
             raise HTTPException(404, 'source image missing')

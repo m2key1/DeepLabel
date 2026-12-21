@@ -705,15 +705,15 @@ class TestTheCrop:
 
         assert response.status_code == 200
         assert response.headers['content-type'] == 'image/jpeg'
-        assert caches.line_crop_path('j1', 1).exists()
+        assert len(caches.line_crop_files('j1', 1)) == 1
 
     def test_reshaping_the_line_throws_the_stale_crop_away(self, client, tmp_path):
         client.get('/api/lines/1/crop', headers=ALICE)
-        cached = caches.line_crop_path('j1', 1)
+        assert len(caches.line_crop_files('j1', 1)) == 1
 
         client.patch('/api/lines/1', json={'polygon': quad(0.1, 0.10, 0.5, 0.20)}, headers=ALICE)
 
-        assert not cached.exists()
+        assert caches.line_crop_files('j1', 1) == []
 
     def test_a_scan_that_is_gone_says_so(self, client, scan):
         scan.unlink()
