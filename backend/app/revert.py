@@ -20,11 +20,6 @@ class Empty(Exception):
     """Nothing in the span touched this page."""
 
 
-TABLES = {'line': 'lines', 'element': 'elements', 'region': 'regions', 'page': 'pages'}
-SNAPSHOTS = {'line': store.snapshot_line, 'element': store.snapshot_element, 'region': store.snapshot_region}
-# A line's place in its element follows from the geometry of its neighbours, and is
-# never restored: a sibling's edit moving it is no edit of this line.
-DERIVED_FIELDS = {'line': {'id', 'order_idx'}, 'element': {'id'}, 'region': {'id'}}
 # A check approves the text the line held when it was given, and is never carried onto other text.
 REVIEWED_FIELDS = {'line': ('text', 'corrected_text'), 'element': (), 'region': ()}
 # The page's own reading order is the one thing about the page row a span takes back.
@@ -122,18 +117,18 @@ def _snapshot_of(conn, revision: int) -> dict:
 
 def _snapshot_at(conn, kind: str, target_id: int, cut: int) -> dict | None:
     """How the row stood at the cut, or None where it did not exist yet. An origin is
-    how the row stood before its first logged write, so it answers for any cut before
-    it - a system write inside an edit takes its origin there and no earlier."""
+    how the row stood before the logged write after it, so the row's first revision
+    after the cut answers for it when it is one - a system write inside an edit takes
+    its origin there, and a row a change that logs nothing rewrote takes one there."""
+    following = conn.execute(
+        'SELECT snapshot, action FROM revisions WHERE target_type = ? AND target_id = ? AND id > ? '
+        'ORDER BY id LIMIT 1', (kind, target_id, cut)).fetchone()
+    if following is not None and following['action'] == 'origin':
+        return json.loads(following['snapshot'])
     row = conn.execute(
         'SELECT snapshot FROM revisions WHERE target_type = ? AND target_id = ? AND id <= ? '
         'ORDER BY id DESC LIMIT 1', (kind, target_id, cut)).fetchone()
-    if row is None:
-        row = conn.execute(
-            "SELECT snapshot, action FROM revisions WHERE target_type = ? AND target_id = ? "
-            'ORDER BY id LIMIT 1', (kind, target_id)).fetchone()
-        if row is None or row['action'] != 'origin':
-            return None
-    return json.loads(row['snapshot'])
+    return json.loads(row['snapshot']) if row is not None else None
 
 
 def _goal(conn, kind: str, target_id: int, from_rev: int, to_rev: int, direction: str) -> dict | None:
@@ -145,15 +140,15 @@ def _goal(conn, kind: str, target_id: int, from_rev: int, to_rev: int, direction
     with it."""
     before, after = _snapshot_at(conn, kind, target_id, from_rev), _snapshot_at(conn, kind, target_id, to_rev)
     expected, goal = (after, before) if direction == 'undo' else (before, after)
-    current = conn.execute(f'SELECT * FROM {TABLES[kind]} WHERE id = ?', (target_id,)).fetchone()
+    current = conn.execute(f'SELECT * FROM {store.TABLES[kind]} WHERE id = ?', (target_id,)).fetchone()
     if current is None or expected is None:
         return goal
-    now = SNAPSHOTS[kind](current)
+    now = store.SNAPSHOTS[kind](current)
     edited = _edited_by_people_since(conn, kind, target_id, to_rev, after)
     rewrites_reviewed_text = any((goal or {}).get(f) != expected.get(f) for f in REVIEWED_FIELDS[kind])
     goal = dict(goal) if goal is not None else None
     for field in now:
-        if field in DERIVED_FIELDS[kind] or now[field] == expected.get(field) or field not in edited:
+        if field in store.DERIVED_FIELDS[kind] or now[field] == expected.get(field) or field not in edited:
             continue
         if field == 'checked' and rewrites_reviewed_text:
             raise Conflict(conflict_detail(conn, edited[field], 'it was checked since'))
@@ -225,7 +220,7 @@ def _apply(conn, goals, user) -> dict:
     touched = {'lines': set(), 'elements': set(), 'reverted_elements': set(), 'regions': set(), 'pages': set(),
                'drop_line_crops': [], 'drop_element_crops': []}
     for kind, target_id, snap in goals:
-        current = conn.execute(f'SELECT * FROM {TABLES[kind]} WHERE id = ?', (target_id,)).fetchone()
+        current = conn.execute(f'SELECT * FROM {store.TABLES[kind]} WHERE id = ?', (target_id,)).fetchone()
         if current is None:
             continue  # purged from the database since; nothing left to put back
         if kind == 'line':
@@ -370,7 +365,7 @@ def _since_run(conn, kind: str, target_id: int, first: int, run_id: int, user: s
             'LEFT JOIN runs ru ON ru.id = r.run_id '
             'WHERE r.target_type = ? AND r.target_id = ? AND r.id > ? ORDER BY r.id', (kind, target_id, first)):
         snapshot = _whole(kind, json.loads(r['snapshot']))
-        changed = {f for f, v in snapshot.items() if v != previous.get(f)} - DERIVED_FIELDS[kind]
+        changed = {f for f, v in snapshot.items() if v != previous.get(f)} - store.DERIVED_FIELDS[kind]
         if r['run_id'] == run_id:
             pass
         elif r['run_id'] is not None and r['reverted_at'] is None:
@@ -412,10 +407,10 @@ def plan_run_revert(conn, run_id: int, user: str) -> tuple[dict, list]:
             continue
         for person in by_others:
             others.setdefault(person, _no_rows())[noun] += 1
-        current = conn.execute(f'SELECT * FROM {TABLES[kind]} WHERE id = ?', (target['id'],)).fetchone()
+        current = conn.execute(f'SELECT * FROM {store.TABLES[kind]} WHERE id = ?', (target['id'],)).fetchone()
         if by_others or current is None or _on_a_deleted_page(conn, kind, target['id']):
             continue
-        now = SNAPSHOTS[kind](current)
+        now = store.SNAPSHOTS[kind](current)
         before = _whole(kind, _snapshot_at(conn, kind, target['id'], target['first'] - 1))
         if before is None:
             goal = now if mine else None
@@ -429,7 +424,7 @@ def plan_run_revert(conn, run_id: int, user: str) -> tuple[dict, list]:
             if not now['deleted']:
                 preview['remove'][noun] += 1
                 goals.append((kind, target['id'], None))
-        elif any(goal[f] != now.get(f) for f in goal if f not in DERIVED_FIELDS[kind]):
+        elif any(goal[f] != now.get(f) for f in goal if f not in store.DERIVED_FIELDS[kind]):
             preview['restore'][noun] += 1
             goals.append((kind, target['id'], goal))
     # A box the revert would take off keeps standing while a line it holds stays: the line
@@ -476,7 +471,7 @@ def _goals_change_checked(conn, goals) -> bool:
     for kind, target_id, snap in goals:
         if kind not in ('line', 'element', 'region'):
             continue
-        row = conn.execute(f'SELECT checked, deleted FROM {TABLES[kind]} WHERE id = ?', (target_id,)).fetchone()
+        row = conn.execute(f'SELECT checked, deleted FROM {store.TABLES[kind]} WHERE id = ?', (target_id,)).fetchone()
         if row is None:
             continue
         cur_checked = bool(row['checked']) and not bool(row['deleted'])

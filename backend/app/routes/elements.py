@@ -258,16 +258,14 @@ def reshape_set(page_id: int, body: SetReshape, conn=Depends(get_db), user: str 
     mark = store.begin_span(conn)
     for s in body.elements:
         reshape_element(conn, s.id, bbox=s.bbox, polygon=s.polygon)
+        store.log_element(conn, s.id, user, 'update')
     for s in body.lines:
         reshape_line(conn, s.id, line_row(conn, s.id), s.polygon)
+        store.log_line(conn, s.id, user, 'update')
     for element_id in {homes[s.id] for s in body.lines}:
         geometry.resequence_lines(conn, element_id)
     geometry.refile_lines(conn, page_id, only=None if body.elements else {s.id for s in body.lines})
     geometry.resequence_page(conn, page_id)
-    for s in body.elements:
-        store.log_element(conn, s.id, user, 'update')
-    for s in body.lines:
-        store.log_line(conn, s.id, user, 'update')
     span = store.end_span(conn, mark)
     conn.commit()
     if body.lines:

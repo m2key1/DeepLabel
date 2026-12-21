@@ -1884,6 +1884,13 @@ def snapshot_region(row: sqlite3.Row) -> dict:
             'checked': bool(row['checked']), 'deleted': bool(row['deleted'])}
 
 
+TABLES = {'line': 'lines', 'element': 'elements', 'region': 'regions', 'page': 'pages'}
+SNAPSHOTS = {'line': snapshot_line, 'element': snapshot_element, 'region': snapshot_region}
+# A line's place in its element follows from the geometry of its neighbours, and is
+# never restored: a sibling's edit moving it is no edit of this line.
+DERIVED_FIELDS = {'line': {'id', 'order_idx'}, 'element': {'id'}, 'region': {'id'}}
+
+
 # The tab whose request is being served, set once per request by the web layer so that
 # every revision the request logs carries it without each caller passing it down.
 revision_client: ContextVar[str | None] = ContextVar('revision_client', default=None)
@@ -2062,10 +2069,23 @@ _LOG = {'line': log_line, 'element': log_element, 'region': log_region}
 
 
 def ensure_origin(conn: sqlite3.Connection, target_type: str, target_id: int, author: str) -> None:
-    """A row the pipeline wrote has no history. Snapshot it as it stands before the
-    first logged write, or that write could never be taken back."""
-    if latest_revision(conn, target_type, target_id) == 0:
-        _LOG[target_type](conn, target_id, author, 'origin')
+    """Snapshot a row as it stands before a logged write wherever its history does not
+    say so - a row the pipeline wrote has none, and a change that logs nothing (a
+    dataset's layout switch, a page turn) leaves its newest revision behind - or that
+    write could never be taken back to it. Refiling and renumbering take origins of the
+    rows they touch, so an edit logs its own writes before either runs."""
+    newest = conn.execute('SELECT snapshot FROM revisions WHERE target_type = ? AND target_id = ? '
+                          'ORDER BY id DESC LIMIT 1', (target_type, target_id)).fetchone()
+    if newest is not None:
+        row = conn.execute(f'SELECT * FROM {TABLES[target_type]} WHERE id = ?', (target_id,)).fetchone()
+        if row is None or _restorable(target_type, json.loads(newest['snapshot'])) == _restorable(
+                target_type, SNAPSHOTS[target_type](row)):
+            return
+    _LOG[target_type](conn, target_id, author, 'origin')
+
+
+def _restorable(target_type: str, snapshot: dict) -> dict:
+    return {field: value for field, value in snapshot.items() if field not in DERIVED_FIELDS[target_type]}
 
 
 def job_revision(conn: sqlite3.Connection, job_id: str) -> int:

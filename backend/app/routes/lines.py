@@ -57,15 +57,16 @@ def patch_line(line_id: int, body: LinePatch, conn=Depends(get_db), user: str = 
     reshaped = 'polygon' in fields and body.polygon is not None
     if reshaped:
         reshape_line(conn, line_id, row, body.polygon)
-        geometry.resequence_lines(conn, row['element_id'])
-        if geometry.refile_lines(conn, row['page_id'], only={line_id}):
-            geometry.resequence_page(conn, row['page_id'])
     if body.orientation is not None:
         conn.execute('UPDATE lines SET orientation = ? WHERE id = ?',
                      (int(body.orientation) % 360, line_id))
     if body.checked is True:
         conn.execute('UPDATE lines SET needs_ocr = 0 WHERE id = ?', (line_id,))  # review cancels re-OCR
     store.log_line(conn, line_id, user, 'update')
+    if reshaped:
+        geometry.resequence_lines(conn, row['element_id'])
+        if geometry.refile_lines(conn, row['page_id'], only={line_id}):
+            geometry.resequence_page(conn, row['page_id'])
     span = store.end_span(conn, mark)
     conn.commit()
     if reshaped:

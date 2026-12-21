@@ -4,6 +4,7 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app import caches, candidates, revert as revert_module, store
 from app.deps import get_db
@@ -460,6 +461,64 @@ class TestYourOwnLaterEdits:
         assert undo(client, 1, reshape).status_code == 200
 
         assert (json.loads(line(conn, 1)['polygon']), line(conn, 1)['checked']) == (LINE_1, 1)
+
+
+class TestAfterARewriteThatLogsNothing:
+    """A dataset's layout switch and a page turn rewrite every row without a revision, so
+    a detected row's newest revision no longer says how it stands."""
+
+    def test_undo_after_raising_the_layout_shape_keeps_the_outline_the_raise_gave(self, stack):
+        client, conn = stack
+        store.log_element(conn, 1, 'model:layout', 'create')
+        conn.commit()
+        assert client.patch('/api/jobs/j', json={'layout_shape': 'polygon'}, headers=ALICE).status_code == 200
+        span = client.patch('/api/elements/1', headers=ALICE,
+                            json={'polygon': [[0, 0], [1, 0], [1, 0.4], [0, 0.4]]}).json()['span']
+
+        assert undo(client, 1, span).status_code == 200
+
+        row = element(conn, 1)
+        outline = json.loads(row['polygon']) if row['polygon'] else None
+        assert (json.loads(row['bbox']), outline) == ([0, 0, 1, 0.5], [[0, 0], [1, 0], [1, 0.5], [0, 0.5]])
+        assert actions(conn, 'element', 1) == ['create', 'origin', 'update', 'revert']
+
+    def test_undo_after_a_page_turn_keeps_the_box_on_the_turned_scan(self, stack, tmp_path, monkeypatch):
+        client, conn = stack
+        monkeypatch.setattr('app.config.BLOBS_DIR', tmp_path / 'blobs')
+        scan = tmp_path / 'p1.png'
+        Image.new('RGB', (80, 40), 'white').save(scan)
+        conn.execute("UPDATE pages SET source_file = ?, content_hash = 'scan', width = 80, height = 40 WHERE id = 1",
+                     (str(scan),))
+        store.log_element(conn, 1, 'model:layout', 'create')
+        store.log_element(conn, 3, 'model:layout', 'create')
+        conn.commit()
+        assert client.post('/api/pages/1/turn', json={'degrees': 180}, headers=ALICE).status_code == 200
+        assert json.loads(element(conn, 1)['bbox']) == [0, 0.5, 1, 1]
+        # The edited box now reads after the other one, so the edit renumbers that one too.
+        span = client.patch('/api/elements/1', json={'bbox': [0, 0.6, 1, 1]}, headers=ALICE).json()['span']
+
+        assert undo(client, 1, span).status_code == 200
+
+        assert {i: json.loads(element(conn, i)['bbox']) for i in (1, 3)} == {1: [0, 0.5, 1, 1], 3: [0, 0, 1, 0.5]}
+
+    def test_a_line_reshaped_into_another_box_comes_back_to_its_own_with_its_outline(self, stack):
+        client, conn = stack
+        span = patch_line(client, 1, polygon=[[0, 0.6], [1, 0.6], [1, 0.7], [0, 0.7]]).json()['span']
+        assert line(conn, 1)['element_id'] == 3
+
+        assert undo(client, 1, span).status_code == 200
+
+        assert (json.loads(line(conn, 1)['polygon']), line(conn, 1)['element_id']) == (LINE_1, 1)
+
+    def test_a_line_only_renumbered_among_its_neighbours_logs_no_second_origin(self, stack):
+        client, conn = stack
+        patch_line(client, 1, corrected_text='First')
+        conn.execute('UPDATE lines SET order_idx = 5 WHERE id = 1')
+        conn.commit()
+
+        patch_line(client, 1, corrected_text='First line')
+
+        assert actions(conn, 'line', 1) == ['origin', 'update', 'update']
 
 
 class TestCheckingAnElement:

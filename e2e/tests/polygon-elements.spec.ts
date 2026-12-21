@@ -152,6 +152,11 @@ test.describe('Scenario: layout elements as outlines', () => {
       Math.max(...ring.map((p) => p[0])), Math.max(...ring.map((p) => p[1]))]
     expect((await elements(jobId, pageId)).map((e) => e.bbox))
       .toEqual(turned.map((ring) => bounds(ring).map((v) => expect.closeTo(v, 3))))
+
+    // One step takes the turn back to the outlines the switch to polygons gave.
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(async () => (await elements(jobId, pageId)).map((e) => e.polygon)).toEqual([HEADER, PARAGRAPH])
+    expect((await elements(jobId, pageId)).map((e) => e.bbox)).toEqual(before.map((e) => e.bbox))
   })
 })
 
