@@ -54,6 +54,9 @@ test.describe('Scenario: a model gets a new version', () => {
       await expect(versionRow(olderId).getByTestId('version-parent')).toHaveText('root')
       await expect(family.locator(`[data-testid="graph-dot"][data-version="m${newerId}"]`)).toHaveAttribute('data-lane', '0')
       await expect(family.locator(`[data-testid="graph-dot"][data-version="m${olderId}"]`)).toHaveAttribute('data-lane', '0')
+      await expect(family.getByTestId('graph-branch')).toHaveCount(1)
+      await expect(family.getByTestId('graph-branch')).toHaveAttribute('data-version', `m${olderId}`)
+      await expect(family.getByTestId('graph-branch')).toHaveAttribute('data-kind', 'main')
 
       await page.goto(`/jobs/${jobId}`)
       const dialog = page.getByRole('dialog', { name: `Newer models for ${name}` })

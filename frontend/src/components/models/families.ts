@@ -133,28 +133,27 @@ function aboveParents(versions: Version[]): Version[] {
   })
 }
 
-/** Lanes as in git log --graph: the lead's line - its ancestors, then its newest child on
- *  down - runs straight; every other child starts a branch along its own newest children,
- *  on the lowest lane free over the rows it spans. */
-function assignLanes(versions: Version[], lead: Version): void {
+/** Lanes as in git log --graph: the family's own versions - the root, then the newest new
+ *  version of each on down - run straight; every fine-tune and run starts a branch along its
+ *  own newest children, on the lowest lane free over the rows it spans. */
+function assignLanes(versions: Version[], root: Version): void {
   const children = new Map<string, Version[]>()
   for (const v of versions) {
     if (v.parentKey) children.set(v.parentKey, [...(children.get(v.parentKey) ?? []), v])
   }
-  const byKey = new Map(versions.map((v) => [v.key, v]))
   const row = new Map(versions.map((v, i) => [v.key, i]))
-  // A new version carries a line on before any fine-tune does.
-  const newestChild = (v: Version) => (children.get(v.key) ?? []).slice()
+  const childrenOf = (v: Version) => children.get(v.key) ?? []
+  const nextVersion = (v: Version) => childrenOf(v).filter((c) => c.succeeds).sort(byNewest)[0]
+  // On a branch too, a new version carries the line on before any fine-tune does.
+  const nextOnBranch = (v: Version) => childrenOf(v).slice()
     .sort((a, b) => Number(b.succeeds) - Number(a.succeeds) || byNewest(a, b))[0]
-  const chainFrom = (start: Version) => {
+  const chainFrom = (start: Version, next: (v: Version) => Version | undefined) => {
     const chain = [start]
-    for (let next = newestChild(start); next; next = newestChild(next)) chain.push(next)
+    for (let at = next(start); at && !chain.includes(at); at = next(at)) chain.push(at)
     return chain
   }
 
-  const main: Version[] = []
-  for (let v: Version | undefined = lead; v; v = v.parentKey ? byKey.get(v.parentKey) : undefined) main.unshift(v)
-  main.push(...chainFrom(lead).slice(1))
+  const main = chainFrom(root, nextVersion)
   const placed = new Set(main.map((v) => v.key))
   main.forEach((v) => { v.lane = 0 })
 
@@ -164,7 +163,7 @@ function assignLanes(versions: Version[], lead: Version): void {
     const parent = queue.shift()!
     const forks = (children.get(parent.key) ?? []).filter((c) => !placed.has(c.key)).sort(byNewest)
     for (const fork of forks) {
-      const chain = chainFrom(fork).filter((v) => !placed.has(v.key))
+      const chain = chainFrom(fork, nextOnBranch).filter((v) => !placed.has(v.key))
       const top = Math.min(...chain.map((v) => row.get(v.key)!))
       const bottom = row.get(parent.key)!
       let lane = 1
@@ -207,10 +206,10 @@ export function buildFamilies(models: RegistryModel[], trainings: Training[], ev
                               hideArchived = false): Family[] {
   const runByModel = new Map(trainings.filter((t) => t.model_id !== null).map((t) => [t.model_id!, t]))
   const byId = new Map(models.map((m) => [m.id, m]))
-  // Trained from a model, it descends from that one; otherwise it continues the line of the
-  // model it is the new version of.
+  // The new version of a model continues that model's line, whatever it was trained from;
+  // otherwise a model descends from the one it was trained from.
   const parentOf = (model: RegistryModel): number | null =>
-    [model.trained_from, model.supersedes].find((id) => id !== null && byId.has(id)) ?? null
+    [model.supersedes, model.trained_from].find((id) => id !== null && byId.has(id)) ?? null
   const rootOf = (model: RegistryModel): RegistryModel => {
     const seen = new Set<number>()
     let current = model
@@ -229,7 +228,7 @@ export function buildFamilies(models: RegistryModel[], trainings: Training[], ev
       model,
       run,
       parentKey: parent !== null ? `m${parent}` : null,
-      succeeds: parent !== null && parent !== model.trained_from,
+      succeeds: parent !== null && parent === model.supersedes,
       ref: shortHash(model) ?? `#${model.id}`,
       name: model.name,
       createdAt: model.created_at,
@@ -277,7 +276,7 @@ export function buildFamilies(models: RegistryModel[], trainings: Training[], ev
     const modelsOnly = versions.filter((v) => v.state === 'model')
     const best = modelsOnly.reduce<Version | null>((top, v) => (better(v.score, top?.score ?? null) ? v : top), null)
     const lead = modelsOnly.find((v) => v.isDefault) ?? best ?? modelsOnly[0]
-    assignLanes(versions, lead)
+    assignLanes(versions, versions.find((v) => v.key === `m${rootId}`) ?? versions[versions.length - 1])
     const root = byId.get(rootId)!
     return {
       root,

@@ -56,7 +56,7 @@ describe('model families', () => {
     expect(order).toEqual(['m20', 'm3', 'm19'])
     expect(family.versions.every((v) => !v.parentKey || order.indexOf(v.key) < order.indexOf(v.parentKey)))
       .toBe(true)
-    expect(lanes(family)).toEqual({ m20: 0, m3: 1, m19: 0 })
+    expect(lanes(family)).toEqual({ m20: 1, m3: 0, m19: 0 })
   })
 
   it('keeps the versions on the main line when a fine-tune came later', () => {
@@ -72,25 +72,65 @@ describe('model families', () => {
     expect(family.name).toBe('DeepOCR')
   })
 
-  it('runs the default line straight and gives each fork its own lane', () => {
-    // 1 -> 2 -> 3 (default) -> 7; 2 -> 4 -> 5 forks first, from lower down, so 3 -> 6 takes
-    // the next lane over the rows the two share.
+  it('gives each line of fine-tunes its own lane off the root, the default among them', () => {
+    // 1 -> 2 -> 4 -> 5 follows each newest fine-tune; 2 -> 3 (default) -> 7 and 3 -> 6 fork
+    // from it, each on the next lane free over the rows it spans.
     const models = [model(1), model(2, { trained_from: 1 }), model(3, { trained_from: 2, is_default: true }),
                     model(4, { trained_from: 2 }), model(5, { trained_from: 4 }), model(6, { trained_from: 3 }),
                     model(7, { trained_from: 3 })]
     const [family] = buildFamilies(models, [], [])
 
     expect(family.lead.key).toBe('m3')
-    expect(lanes(family)).toEqual({ m7: 0, m6: 2, m5: 1, m4: 1, m3: 0, m2: 0, m1: 0 })
+    expect(lanes(family)).toEqual({ m7: 2, m6: 3, m5: 1, m4: 1, m3: 2, m2: 1, m1: 0 })
   })
 
   it('reuses a lane once the fork on it has rejoined its parent', () => {
-    const models = [model(1, { is_default: true }), model(2, { trained_from: 1 }), model(3, { trained_from: 1 }),
+    const models = [model(1, { is_default: true }), model(2, { trained_from: 1 }), model(3, { supersedes: 1 }),
                     model(4, { trained_from: 3 })]
     const [family] = buildFamilies(models, [], [])
 
-    // m4 continues m3 on the main line from m1; m2 is the only fork.
-    expect(lanes(family)).toEqual({ m4: 0, m3: 0, m2: 1, m1: 0 })
+    // m2 forks from m1 below m3; m4 forks from m3 above it, on the lane m2 has left.
+    expect(lanes(family)).toEqual({ m4: 1, m3: 0, m2: 1, m1: 0 })
+  })
+
+  it('keeps a fine-tune of the newest version off the main column', () => {
+    const models = [model(1), model(2, { supersedes: 1, is_default: true }), model(3, { trained_from: 2 })]
+    const [family] = buildFamilies(models, [], [])
+
+    expect(lanes(family)).toEqual({ m3: 1, m2: 0, m1: 0 })
+  })
+
+  it('keeps a fine-tuned default on its branch, the versions on the main column', () => {
+    const models = [model(1), model(2, { trained_from: 1, is_default: true }), model(3, { supersedes: 1 })]
+    const [family] = buildFamilies(models, [], [])
+
+    expect(lanes(family)).toEqual({ m3: 0, m2: 1, m1: 0 })
+    expect(family.lead.key).toBe('m2')
+    expect(family.versions.filter((v) => v.isDefault).map((v) => v.key)).toEqual(['m2'])
+  })
+
+  it('hangs a new version trained from a fine-tune on the version it follows', () => {
+    const models = [model(1), model(2, { supersedes: 1 }), model(3, { trained_from: 2 }),
+                    model(4, { trained_from: 3, supersedes: 2 })]
+    const [family] = buildFamilies(models, [], [])
+
+    expect(family.versions.map((v) => [v.key, v.parentKey, v.succeeds])).toEqual([
+      ['m4', 'm2', true], ['m3', 'm2', false], ['m2', 'm1', true], ['m1', null, false]])
+    expect(lanes(family)).toEqual({ m4: 0, m3: 1, m2: 0, m1: 0 })
+  })
+
+  it('carries a fine-tune\'s branch on with the new version of it', () => {
+    const models = [model(1), model(2, { trained_from: 1 }), model(3, { supersedes: 2 })]
+    const [family] = buildFamilies(models, [], [])
+
+    expect(lanes(family)).toEqual({ m3: 1, m2: 1, m1: 0 })
+  })
+
+  it('branches a run in progress off the newest version', () => {
+    const models = [model(1), model(2, { supersedes: 1, is_default: true })]
+    const [family] = buildFamilies(models, [run(5, { base_model_id: 2, status: 'running' })], [])
+
+    expect(lanes(family)).toEqual({ r5: 1, m2: 0, m1: 0 })
   })
 
   it('scores a version by its own test set, else its valid split, and says which', () => {

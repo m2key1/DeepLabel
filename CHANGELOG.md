@@ -190,6 +190,8 @@ the version in the app's footer opens.
 - Log out ends the Authentik session as well (#66).
 - New API tokens last a year by default (#34); "Opening a page" settings are now "Default
   visibility" (#32).
+- A model family's graph keeps its main line to the family's own versions, in the accent
+  colour, and puts every fine-tune on a branch, even the default (#202).
 
 ### Fixed
 

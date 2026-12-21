@@ -36,6 +36,10 @@ function Tags({ version }: { version: Version }) {
   )
 }
 
+type BranchKind = 'main' | 'fork' | 'retired'
+
+const BRANCH_STROKE: Record<BranchKind, string> = { main: 'stroke-accent', fork: 'stroke-ink-subtle', retired: 'stroke-line' }
+
 function Graph({ versions, path }: { versions: Version[]; path: Version[] }) {
   const lanes = [...new Set(versions.map((v) => v.lane))].sort((a, b) => a - b)
   const column = new Map(lanes.map((lane, i) => [lane, i]))
@@ -60,24 +64,25 @@ function Graph({ versions, path }: { versions: Version[]; path: Version[] }) {
   const branches = new Map<string, Version[]>()
   for (const v of versions) branches.set(baseOf(v), [...(branches.get(baseOf(v)) ?? []), v])
 
-  const paths: { key: string; d: string; retired: boolean }[] = []
+  const paths: { key: string; d: string; kind: BranchKind }[] = []
   for (const [base, members] of branches) {
-    const retired = members.every((v) => v.archived)
+    const kind = members.every((v) => v.archived) ? 'retired' : members[0].lane === 0 ? 'main' : 'fork'
     const top = members[0]
     const bottom = members[members.length - 1]
     const parent = bottom.parentKey ? byKey.get(bottom.parentKey) : undefined
     if (!parent) {
-      if (members.length > 1) paths.push({ key: base, d: `M ${x(top)} ${y(top)} V ${y(bottom)}`, retired })
+      if (members.length > 1) paths.push({ key: base, d: `M ${x(top)} ${y(top)} V ${y(bottom)}`, kind })
       continue
     }
-    paths.push({ key: base, d: edge(top, parent), retired })
+    paths.push({ key: base, d: edge(top, parent), kind })
   }
 
   return (
     <svg aria-hidden width={width} height={versions.length * ROW} className="shrink-0 overflow-visible">
       {paths.map((p) => (
-        <path key={p.key} d={p.d} fill="none" strokeWidth={2}
-              className={`transition-opacity ${p.retired ? 'stroke-line' : 'stroke-accent/60'} ${lit ? 'opacity-25' : ''}`} />
+        <path key={p.key} data-testid="graph-branch" data-version={p.key} data-kind={p.kind} d={p.d} fill="none"
+              strokeWidth={p.kind === 'main' ? 2.5 : 2}
+              className={`transition-opacity ${BRANCH_STROKE[p.kind]} ${lit ? 'opacity-25' : ''}`} />
       ))}
       {path.slice(0, -1).map((v, i) => (
         <path key={`lit-${v.key}`} data-testid="graph-path" data-version={v.key} d={edge(v, path[i + 1])}
@@ -87,7 +92,8 @@ function Graph({ versions, path }: { versions: Version[]; path: Version[] }) {
         const hovered = lit && v.key === path[0].key
         const r = v.isDefault || hovered ? 7 : v.archived ? 4 : 5
         const fill = v.isDefault || hovered ? 'fill-accent' : v.archived ? 'fill-line' : 'fill-surface'
-        const stroke = v.state === 'failed' ? 'stroke-danger' : v.archived ? 'stroke-line' : 'stroke-accent'
+        const stroke = v.state === 'failed' ? 'stroke-danger' : v.archived ? 'stroke-line'
+          : v.lane === 0 ? 'stroke-accent' : 'stroke-ink-subtle'
         return (
           <g key={v.key} data-testid="graph-dot" data-version={v.key} data-lane={v.lane}
              data-on-path={lit ? onPath.has(v.key) : undefined} data-hovered={hovered || undefined}

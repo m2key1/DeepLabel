@@ -1238,14 +1238,16 @@ test.describe('Scenario: a family of fine-tunes', () => {
     await expect(family.getByTestId('version-row')).toHaveCount(0)
     await family.getByTestId('family-toggle').click()
 
-    // Newest on top, the root at the bottom of the main line, one fine-tune forked beside it.
+    // Newest on top, the root alone on the main line, each fine-tune on a branch of its own.
     await expect(family.getByTestId('version-row')).toHaveCount(3)
     expect(await family.getByTestId('version-row').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-version'))))
       .toEqual([`m${second}`, `m${first}`, `m${root}`])
-    const lanes = await family.getByTestId('graph-dot').evaluateAll((dots) =>
-      Object.fromEntries(dots.map((d) => [d.getAttribute('data-version'), d.getAttribute('data-lane')])))
-    expect(lanes[`m${root}`]).toBe('0')
-    expect([lanes[`m${first}`], lanes[`m${second}`]].sort()).toEqual(['0', '1'])
+    expect(await family.getByTestId('graph-dot').evaluateAll((dots) =>
+      Object.fromEntries(dots.map((d) => [d.getAttribute('data-version'), d.getAttribute('data-lane')]))))
+      .toEqual({ [`m${second}`]: '1', [`m${first}`]: '2', [`m${root}`]: '0' })
+    expect(await family.getByTestId('graph-branch').evaluateAll((lines) =>
+      Object.fromEntries(lines.map((l) => [l.getAttribute('data-version'), l.getAttribute('data-kind')]))))
+      .toEqual({ [`m${second}`]: 'fork', [`m${first}`]: 'fork' })
 
     // Hovering a version lights its way back to the root and leaves the sibling fork out.
     await family.locator(`[data-testid="version-row"][data-version="m${second}"]`).hover()

@@ -644,7 +644,9 @@ backends up as described in [MODEL-BACKENDS.md](MODEL-BACKENDS.md).
   again whenever it starts.
 - Mark a model as the **new version of** another under **Edit**, even when it was not
   trained from it. Its page then shows "New version of ..." and "Replaced by ...", and its
-  family graph draws the versions as one line, each fine-tune branching off its own version.
+  family graph draws the versions alone down the main line, in the accent colour, and every
+  fine-tune and run, the default included, on a grey branch off the model it came from. A new
+  version of a fine-tune carries on that fine-tune's branch.
   A new version always sits above the one it replaces, even when it was registered earlier.
 - You manage the models your own trainings produced; people with the model-management
   permission manage all of them.
