@@ -349,7 +349,7 @@ def _kept_lines(conn, page_id: int):
         (page_id,)).fetchall()
 
 
-def _insert_among(conn, job_id: str, author: str, element_id: int, polygons: list, kept: list) -> int:
+def _insert_among(conn, author: str, element_id: int, polygons: list, kept: list) -> int:
     """Insert detected lines into an element in reading order among the lines it keeps.
     A kept line's place alone is derived and goes unlogged, as resequence_lines leaves it.
     Returns how many went in."""
@@ -359,10 +359,7 @@ def _insert_among(conn, job_id: str, author: str, element_id: int, polygons: lis
         if line is None:
             cur = conn.execute('INSERT INTO lines (element_id, order_idx, polygon) VALUES (?,?,?)',
                                (element_id, order_idx, json.dumps(poly)))
-            store.log_revision(conn, 'line', cur.lastrowid, job_id, author, 'create',
-                               {'id': cur.lastrowid, 'element_id': element_id, 'order_idx': order_idx,
-                                'polygon': poly, 'text': None, 'corrected_text': None,
-                                'confidence': None, 'checked': False})
+            store.log_line(conn, cur.lastrowid, author, 'create')
         elif line['order_idx'] != order_idx:
             conn.execute('UPDATE lines SET order_idx = ? WHERE id = ?', (order_idx, line['id']))
     return len(polygons)
@@ -413,7 +410,7 @@ def phase_lines(conn, job_id: str, stage, line_mode: str):
 
     def insert_lines(element_id, polygons, kept=()):
         nonlocal total_lines
-        total_lines += _insert_among(conn, job_id, stage.author, element_id, polygons, kept)
+        total_lines += _insert_among(conn, stage.author, element_id, polygons, kept)
 
     for page in pages:
         img = open_rgb(page['source_file'])
@@ -516,7 +513,7 @@ def phase_relines(conn, job_id: str, stage, stale):
             for line_id in replaced:
                 store.log_line(conn, line_id, stage.author, 'delete')
             fresh = geometry.uncovered(polygons, kept_polygons)
-            _insert_among(conn, job_id, stage.author, element['id'], fresh, kept)
+            _insert_among(conn, stage.author, element['id'], fresh, kept)
             conn.execute('UPDATE elements SET lines_bbox = bbox WHERE id = ?', (element['id'],))
         counts = candidates.rematch_page(conn, page_id)
         if counts['restored']:

@@ -102,7 +102,8 @@ import {
   REVIEW_THRESHOLDS, classColor, classInk, confBadgeClass, getElementPenShapes, getHiddenClasses, setClassColors, getLinePenShape,
   getOcrFrac, setElementPenShapes,
   getPenClass, clampKeyboardSize, clampLoupeHeight, getKeyboardPlace, getKeyboardSize, getLoupeHeight,
-  getReadingsFrac, getReadingsOpen, isBusy, setReadingsOpen, setHiddenClasses, setLoupeHeight,
+  getReadingsFrac, getReadingsOpen, isBusy, setReadingsOpen, getGroupHiddenClasses, setGroupHiddenClasses,
+  setHiddenClasses, setLoupeHeight,
   setKeyboardPlace, setKeyboardSize, setLinePenShape, setOcrFrac, setPenClass, setReadingsFrac, setReviewConf,
 } from '../util'
 import type { LinePenShape } from '../util'
@@ -184,6 +185,11 @@ const CLOSE_SLOP_PX = 12
 const FREEHAND_STEP_PX = 3
 const FREEHAND_TOLERANCE_PX = 2
 const BRUSH_KEY = 'deeplabel.viewer.brushRadius'
+const FILL_KEY = 'deeplabel.viewer.fill'
+// Two tints taken in turn, so lines that touch still read as two. Neither is the accent or
+// the warning colour, which mean hovered and gathered.
+const LINE_FILLS = ['var(--ui-series-1)', 'var(--ui-series-5)']
+  .map((colour) => `color-mix(in srgb, ${colour} 25%, transparent)`)
 // What the brush has reached during one sweep, so the whole sweep persists at once and
 // undoes in one step.
 interface EraseStroke {
@@ -325,6 +331,11 @@ export function PageViewerPage() {
   const [showLabels, setShowLabels] = useState(pageOverlays.labels)
   const [showConfidence, setShowConfidence] = useState(pageOverlays.confidence)
   const [showOrder, setShowOrder] = useState(pageOverlays.order)
+  // Tints every shape on the scan, in the view and in edit mode alike.
+  const [showFill, setShowFill] = useState(() => localStorage.getItem(FILL_KEY) === '1')
+  useEffect(() => {
+    localStorage.setItem(FILL_KEY, showFill ? '1' : '0')
+  }, [showFill])
   const [sortMode, setSortMode] = useState<SortMode>('reading')
   const [lineSort, setLineSort] = useState<'reading' | 'line' | 'min' | 'avg'>('reading')
   const [editingId, setEditingId] = useState<number | null>(null)
@@ -398,6 +409,8 @@ export function PageViewerPage() {
   // what the tool does, this says what it just did.
   const [erasedNotice, setErasedNotice] = useState<Notice | null>(null)
   const [hidden, setHidden] = useState<Set<string>>(() => getHiddenClasses())
+  // Which of those a category's eye hid, so showing the category brings back only them.
+  const [hiddenByGroup, setHiddenByGroup] = useState<Set<string>>(() => getGroupHiddenClasses())
   const [ocrFrac, setOcrFracState] = useState(getOcrFrac)
   const [readingsFrac, setReadingsFracState] = useState(getReadingsFrac)
   const [readingsOpen, setReadingsOpenState] = useState(getReadingsOpen)
@@ -632,6 +645,11 @@ export function PageViewerPage() {
       .sort((a, b) => a.order_idx - b.order_idx)
       .flatMap((e) => [...e.lines].sort((a, b) => a.order_idx - b.order_idx))
   }, [page])
+  // By place on the whole page, so hiding lines or opening one box recolours nothing.
+  const lineFill = useMemo(
+    () => new Map(pageLines.map((l, i) => [l.id, LINE_FILLS[i % LINE_FILLS.length]])),
+    [pageLines],
+  )
   // How far the OCR fell from what people settled on, over the lines they have checked
   // off - the same set a training snapshot is cut from, so the page says what it is about
   // to contribute. Recomputed from the lines in hand, so a correction moves it at once.
@@ -1292,14 +1310,21 @@ export function PageViewerPage() {
     if (penClass !== className || tool !== 'draw') pickClass(className)
   }
 
+  const saveHidden = (next: Set<string>, nextByGroup: Set<string>) => {
+    setHidden(next)
+    setHiddenClasses(next)
+    setHiddenByGroup(nextByGroup)
+    setGroupHiddenClasses(nextByGroup)
+  }
+
   const toggleHidden = (name: string) => {
-    setHidden((prev) => {
-      const next = new Set(prev)
-      if (next.has(name)) next.delete(name)
-      else next.add(name)
-      setHiddenClasses(next)
-      return next
-    })
+    const next = new Set(hidden)
+    if (next.has(name)) next.delete(name)
+    else next.add(name)
+    // Its own eye has spoken, so the class no longer follows its category.
+    const byGroup = new Set(hiddenByGroup)
+    byGroup.delete(name)
+    saveHidden(next, byGroup)
   }
 
   // Edit mode's Layout button speaks for every layout class's eye at once: the dataset's
@@ -1310,16 +1335,26 @@ export function PageViewerPage() {
     [layoutClasses, page])
   const layoutShown = layoutClassNames.some((c) => !hidden.has(c))
 
-  const toggleLayoutClasses = () => {
-    setHidden((prev) => {
-      const next = new Set(prev)
-      for (const c of layoutClassNames) {
-        if (layoutShown) next.add(c)
-        else next.delete(c)
+  // Several classes as one: hidden while any of them is shown. Showing them again leaves
+  // hidden what its own eye had hidden before - unless that is all of them, when the click
+  // would otherwise do nothing.
+  const toggleClasses = (names: readonly string[]) => {
+    const next = new Set(hidden)
+    const byGroup = new Set(hiddenByGroup)
+    const shown = names.filter((c) => !hidden.has(c))
+    if (shown.length > 0) {
+      for (const c of shown) {
+        next.add(c)
+        byGroup.add(c)
       }
-      setHiddenClasses(next)
-      return next
-    })
+    } else {
+      const followed = names.filter((c) => byGroup.has(c))
+      for (const c of followed.length > 0 ? followed : names) {
+        next.delete(c)
+        byGroup.delete(c)
+      }
+    }
+    saveHidden(next, byGroup)
   }
 
   const toggleHiddenElement = (id: number) => {
@@ -2747,10 +2782,6 @@ export function PageViewerPage() {
           if (lineDraft || boxDraft || polyDraft) setDrawCursor(pt)
         }}
         onPointerLeave={() => setBrushAt(null)}
-        onDoubleClick={(e) => {
-          e.stopPropagation()
-          if (polyDraft) finishPolyDraft(true)
-        }}
         onContextMenu={(e) => {
           if (!polyDraft) return
           e.preventDefault()
@@ -2776,7 +2807,10 @@ export function PageViewerPage() {
                   : { x: el.bbox[0], y: el.bbox[1], width: el.bbox[2] - el.bbox[0], height: el.bbox[3] - el.bbox[1] })}
                 fill={inMerge('element', el.id)
                   ? 'color-mix(in srgb, var(--ui-warn) 20%, transparent)'
-                  : lit ? classColor(el.class_name, 0.15) : 'transparent'}
+                  // A container encloses the rest, so its tint would wash over theirs; the
+                  // selected shape stays clear to show the ink its corners are set against.
+                  : lit || (showFill && !sel && el.kind !== 'container')
+                    ? classColor(el.class_name, lit && showFill ? 0.3 : 0.15) : 'transparent'}
                 stroke={classColor(el.class_name)}
                 strokeWidth={sel || lit ? 2.5 : 1.25}
                 strokeOpacity={ghost ? 0.4 : 1}
@@ -2815,7 +2849,9 @@ export function PageViewerPage() {
                 data-id={l.id}
                 data-merged={inMerge('line', l.id) || undefined}
                 points={pagePoints(l)}
-                fill={inMerge('line', l.id) ? 'color-mix(in srgb, var(--ui-warn) 20%, transparent)' : 'transparent'}
+                fill={inMerge('line', l.id)
+                  ? 'color-mix(in srgb, var(--ui-warn) 20%, transparent)'
+                  : showFill && !ghost ? lineFill.get(l.id) : 'transparent'}
                 stroke={ghost || erasable ? 'var(--ui-accent)' : 'color-mix(in srgb, var(--ui-accent) 55%, transparent)'}
                 strokeWidth={ghost ? 2.5 : erasable ? 1.5 : 1}
                 strokeOpacity={ghost ? 0.4 : 1}
@@ -3076,7 +3112,9 @@ export function PageViewerPage() {
             {...(Shape === 'polygon'
               ? { points: el.polygon!.map(([x, y]) => `${x},${y}`).join(' ') }
               : { x: el.bbox[0], y: el.bbox[1], width: el.bbox[2] - el.bbox[0], height: el.bbox[3] - el.bbox[1] })}
-            fill={showConfidence ? confStroke(elMinConf(el)) : 'transparent'}
+            data-testid="view-box"
+            fill={showConfidence ? confStroke(elMinConf(el))
+              : showFill ? classColor(el.class_name, 0.15) : 'transparent'}
             fillOpacity={showConfidence ? 0.12 : undefined}
             stroke={showConfidence ? confStroke(elMinConf(el)) : classColor(el.class_name)}
             strokeWidth={1.25}
@@ -3087,7 +3125,7 @@ export function PageViewerPage() {
         })}
       </svg>
     ),
-    [shownContainers, shownElements, showConfidence, overlayClick, overlayOver, outlines],
+    [shownContainers, shownElements, showConfidence, showFill, overlayClick, overlayOver, outlines],
   )
 
   const contextLabels = useMemo(
@@ -3117,7 +3155,8 @@ export function PageViewerPage() {
             y={el.bbox[1]}
             width={el.bbox[2] - el.bbox[0]}
             height={el.bbox[3] - el.bbox[1]}
-            fill={showConfidence ? confStroke(elMinConf(el)) : classColor(el.class_name, 0.15)}
+            fill={showConfidence ? confStroke(elMinConf(el))
+              : showFill && el.id !== hoveredEl ? 'none' : classColor(el.class_name, 0.15)}
             fillOpacity={showConfidence ? 0.3 : undefined}
             stroke={showConfidence ? confStroke(elMinConf(el)) : classColor(el.class_name)}
             strokeWidth={2.5}
@@ -3193,11 +3232,19 @@ export function PageViewerPage() {
       {lines.map((line) => {
         const hot = hoveredLine === line.id || activeLine === line.id
         const heat = showConfidence && line.conf_profile
+        const tint = (percent: number) => `color-mix(in srgb, var(--ui-accent) ${percent}%, transparent)`
+        // 'transparent', not 'none': the inside of a line has to keep taking the pointer.
+        const fill = heat ? `url(#${prefix}-${line.id})`
+          : showFill && !showConfidence
+            ? activeLine === line.id ? 'transparent' : hot ? tint(45) : lineFill.get(line.id)
+            : tint(hot ? 25 : 6)
         return (
           <polygon
             key={line.id}
             points={pointsFn(line)}
-            fill={heat ? `url(#${prefix}-${line.id})` : hot ? 'color-mix(in srgb, var(--ui-accent) 25%, transparent)' : 'color-mix(in srgb, var(--ui-accent) 6%, transparent)'}
+            data-testid="view-line"
+            data-id={line.id}
+            fill={fill}
             fillOpacity={heat ? (hot ? 0.7 : 0.45) : undefined}
             stroke={showConfidence ? confStroke(line.confidence) : hot ? 'var(--ui-accent)' : 'color-mix(in srgb, var(--ui-accent) 90%, transparent)'}
             strokeWidth={hot ? 2.5 : 1.5}
@@ -3650,6 +3697,7 @@ export function PageViewerPage() {
         selected={curLine ? LINE_CLASS : curEl?.class_name ?? null}
         onPick={(key) => pickClass(String(key))}
         onToggleHidden={(key) => toggleHidden(String(key))}
+        onToggleAll={() => toggleClasses(items.map(([name]) => name))}
         extra={(pen) => pen.key === LINE_CLASS ? (
           <ButtonGroup aria-label="Line pen shape">
             {shapeToggle('box', 'Draw lines as a box', 'Box: three clicks - the start of the line, its end, then its height', <TurnedBoxIcon />)}
@@ -4080,7 +4128,7 @@ export function PageViewerPage() {
             {!textOnly && <ButtonGroup aria-label="Show on the scan">
               {editing ? (
                 <>
-                  <GroupButton on={layoutShown} onClick={toggleLayoutClasses}>Layout</GroupButton>
+                  <GroupButton on={layoutShown} onClick={() => toggleClasses(layoutClassNames)}>Layout</GroupButton>
                   <GroupButton on={!hidden.has(LINE_CLASS)} onClick={() => toggleHidden(LINE_CLASS)}>Lines</GroupButton>
                 </>
               ) : (
@@ -4089,6 +4137,8 @@ export function PageViewerPage() {
                   <GroupButton on={showLinePolys} onClick={toggleLinePolys}>Lines</GroupButton>
                 </>
               )}
+              <GroupButton on={showFill} title="Tint the shapes on the scan"
+                           onClick={() => setShowFill((v) => !v)}>Fill</GroupButton>
               <GroupButton on={showLabels} onClick={() => setShowLabels((v) => !v)}>Labels</GroupButton>
               <GroupButton on={showConfidence && !editing} disabled={editing}
                            title={editing ? 'Not shown while editing' : undefined}
@@ -4364,7 +4414,15 @@ export function PageViewerPage() {
                   className="absolute right-1.5 top-1.5 z-20 pointer-coarse:right-4"
                 />
               )}
-              <div ref={overlayBoxRef} data-testid="overlay-box" className={overlayBoxClass}>
+              {/* The double-click is heard here and not on the edit layer inside: the pen's
+                  presses are captured on this box, and a captured press sends its click and
+                  dblclick to the element that captured it, never to what lies within. */}
+              <div
+                ref={overlayBoxRef}
+                data-testid="overlay-box"
+                className={overlayBoxClass}
+                onDoubleClick={editing && polyDraft ? () => finishPolyDraft(true) : undefined}
+              >
                 {page && (
                   <>
                   {editing ? (

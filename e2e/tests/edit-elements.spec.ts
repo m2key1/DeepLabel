@@ -279,6 +279,70 @@ test.describe('Scenario: working on several boxes at once', () => {
       .toHaveCount(0)
   })
 
+  test('the eye beside a heading hides and shows its whole category', async ({ page }) => {
+    const { jobId, pageId } = await seedEditor(page)
+    const els = await elements(jobId, pageId)
+    const boxes = page.getByTestId('region-box')
+    await expect(boxes).toHaveCount(els.length)
+
+    // One class already hidden: the heading hides the rest rather than flipping each, and
+    // showing the category again leaves that class hidden, also after a reload.
+    await page.getByRole('button', { name: `Hide ${paragraph(els).class_name}`, exact: true }).click()
+    await expect(boxes).toHaveCount(els.length - 1)
+    await page.getByRole('button', { name: 'Hide all Content' }).click()
+    await expect(boxes).toHaveCount(0)
+    // The other categories keep their own eye.
+    await expect(page.getByRole('button', { name: 'Hide all Lines' })).toBeVisible()
+
+    await page.reload()
+    await enterEditMode(page)
+    await page.getByRole('button', { name: 'Show Content', exact: true }).click()
+    await expect(boxes).toHaveCount(els.length - 1)
+    await page.getByRole('button', { name: `Show ${paragraph(els).class_name}`, exact: true }).click()
+    await expect(boxes).toHaveCount(els.length)
+
+    // A region hidden from the list stays hidden through the same round trip.
+    await page.getByRole('button', { name: 'Hide Paragraph 2' }).click()
+    await page.getByRole('button', { name: 'Hide all Content' }).click()
+    await expect(boxes).toHaveCount(0)
+    await page.getByRole('button', { name: 'Show Content', exact: true }).click()
+    await expect(boxes).toHaveCount(els.length - 1)
+  })
+
+  test('Fill tints the boxes and lines, and leaves the selected one clear', async ({ page }) => {
+    const { jobId, pageId } = await seedEditor(page)
+    const els = await elements(jobId, pageId)
+    const box = page.locator(`[data-testid="region-box"][data-id="${paragraph(els).id}"]`)
+    const lines = page.getByTestId('line-poly')
+    const fills = () => lines.evaluateAll((all) => all.map((l) => l.getAttribute('fill')))
+    const fill = page.getByRole('button', { name: 'Fill', exact: true })
+    await expect(lines).not.toHaveCount(0)
+    await page.mouse.move(0, 0)
+    expect(new Set(await fills())).toEqual(new Set(['transparent']))
+    await expect(box).toHaveAttribute('fill', 'transparent')
+
+    await fill.click()
+    await expect(box).not.toHaveAttribute('fill', 'transparent')
+    const tinted = await fills()
+    expect(tinted).not.toContain('transparent')
+    // Neighbours in reading order never share a tint.
+    expect(tinted.length).toBeGreaterThan(1)
+    tinted.slice(1).forEach((f, i) => expect(f).not.toBe(tinted[i]))
+
+    // Remembered, and shared with the view.
+    await page.reload()
+    await expect(page.getByTestId('view-box').first()).not.toHaveAttribute('fill', 'transparent')
+    await enterEditMode(page)
+    await expect(box).not.toHaveAttribute('fill', 'transparent')
+
+    await clickAt(page, PARAGRAPH_GAP)
+    await page.mouse.move(0, 0)
+    await expect(box).toHaveAttribute('fill', 'transparent')
+
+    await fill.click()
+    expect(new Set(await fills())).toEqual(new Set(['transparent']))
+  })
+
   test('the gathered set is deleted in one go', async ({ page }) => {
     const { jobId, pageId } = await seedEditor(page)
     const els = await elements(jobId, pageId)

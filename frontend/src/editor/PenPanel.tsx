@@ -11,11 +11,13 @@ export interface PenRow extends Pen {
  *  on the first nine. Which class the selected shape has is a second question, answered
  *  beside the first: that row carries a stripe, whatever pen is loaded. A map dataset
  *  owns its classes and may recolour, add and remove them here; a scan's layout classes
- *  are fixed, and get an eye to hide them instead. */
+ *  are fixed, and get an eye to hide them instead - one per class, and one beside the
+ *  heading for all of them at once. */
 export function PenPanel({
-  heading = 'Classes', pens, active, selected = null, onPick, onToggleHidden, editable, extra, ranking, className = '',
+  heading = 'Classes', pens, active, selected = null, onPick, onToggleHidden, onToggleAll, editable, extra, ranking,
+  className = '',
 }: {
-  heading?: ReactNode
+  heading?: string
   className?: string
   pens: PenRow[]
   active: Pen['key'] | null
@@ -23,6 +25,8 @@ export function PenPanel({
   selected?: Pen['key'] | null
   onPick: (key: Pen['key']) => void
   onToggleHidden?: (key: Pen['key']) => void
+  /** The heading's eye: hides every class listed here, or brings them back once none is left. */
+  onToggleAll?: () => void
   editable?: {
     onRecolor: (key: Pen['key'], hex: string) => void
     onRemove: (pen: PenRow) => void
@@ -36,12 +40,26 @@ export function PenPanel({
     onMove?: (key: Pen['key'], step: -1 | 1) => void
   }
 }) {
+  const allHidden = pens.every((pen) => pen.hidden)
   return (
     // However many classes there are - there is no limit - they take the room they need
     // up to a share of the rail and scroll beyond it, so the list and the panels below
     // stay within reach.
     <div className={`flex min-h-0 flex-col ${className}`.trim()} style={{ maxHeight: '40%' }}>
-      <p className="mb-1 shrink-0 text-[10px] font-medium uppercase tracking-wide text-ink-subtle">{heading}</p>
+      {/* Padded and bordered as the rows are, so the heading's eye stands over theirs. */}
+      <div className="mb-1 flex shrink-0 items-center justify-between border-r border-transparent pr-1.5">
+        <p className="text-[10px] font-medium uppercase tracking-wide text-ink-subtle">{heading}</p>
+        {onToggleAll && pens.length > 0 && (
+          <button
+            onClick={onToggleAll}
+            title={allHidden ? 'show' : 'hide all'}
+            aria-label={`${allHidden ? 'Show' : 'Hide all'} ${heading}`}
+            className={`shrink-0 text-ink-subtle hover:text-ink ${allHidden ? 'opacity-40' : ''}`}
+          >
+            <EyeIcon off={allHidden} />
+          </button>
+        )}
+      </div>
       <div data-testid="class-list" className="min-h-0 space-y-1 overflow-y-auto">
         {pens.map((pen) => {
           const on = pen.key === active
