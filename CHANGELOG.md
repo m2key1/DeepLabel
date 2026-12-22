@@ -23,6 +23,8 @@ the version in the app's footer opens.
   Members dialog with a single-use 7-day set-password link (capped at 20 active links per member
   and never issuing reset links for existing accounts). New Members now start without local GPU
   training until granted by an Admin; existing accounts keep their training grants on migration.
+  Upgrading needs one step by hand: former Managers and Viewers keep their role on what is shared
+  with them once `app.carry_roles` has run, see Upgrading in docs/DEPLOYMENT.md (#216).
 - Cluster training: each person now trains under their own cluster login using a generated
   personal ed25519 SSH key and cluster username under Settings -> Cluster (SLURM), unlocks
   their own second-factor session, and picks their billing account from their own `sacctmgr`

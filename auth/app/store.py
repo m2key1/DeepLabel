@@ -1,6 +1,7 @@
 import json
 import math
 import sqlite3
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -13,6 +14,9 @@ CREATE TABLE IF NOT EXISTS users (
     email TEXT NOT NULL DEFAULT '',
     display_name TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL DEFAULT 'member',
+    -- The role from before accounts were only Admin or Member, which the backend carries over
+    -- to what is shared with the person (app/former_roles.py). NULL for an account made since.
+    former_role TEXT,
     active INTEGER NOT NULL DEFAULT 1,
     -- Training is granted per person and per target, because the two cost different
     -- things: the local GPU is one card everyone shares, the cluster is someone's
@@ -289,6 +293,8 @@ def connect(db_path: Path) -> sqlite3.Connection:
         # file on disk and versions the URL, so a new picture is a new address and nothing
         # has to ask a cache to forget the old one.
         conn.execute("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
+    if 'former_role' not in columns:
+        conn.execute('ALTER TABLE users ADD COLUMN former_role TEXT')
     if conn.execute('PRAGMA user_version').fetchone()[0] < TRAINING_OVERRIDES_MOVED:
         _move_training_overrides_to_columns(conn)
         conn.execute(f'PRAGMA user_version = {TRAINING_OVERRIDES_MOVED}')
@@ -299,10 +305,11 @@ def connect(db_path: Path) -> sqlite3.Connection:
         conn.execute("UPDATE invitations SET role = 'manager' WHERE role = 'member'")
         conn.execute(f'PRAGMA user_version = {ROLES_RENAMED}')
     if conn.execute('PRAGMA user_version').fetchone()[0] < GLOBAL_ROLES_SIMPLIFIED:
-        viewers = [r['username'] or r['subject'] for r in conn.execute(
-            "SELECT username, subject FROM users WHERE role = 'viewer'").fetchall()]
-        if viewers:
-            print(f"AUTH: migrated legacy viewer accounts to member: {', '.join(viewers)}", flush=True)
+        if conn.execute("SELECT 1 FROM users WHERE role IN ('manager', 'viewer')").fetchone():
+            print('AUTH: accounts are now Admin or Member. Until app.carry_roles has run in the backend, former '
+                  'Managers and Viewers are Editors on what is shared with them - see Upgrading in '
+                  'docs/DEPLOYMENT.md', file=sys.stderr, flush=True)
+        conn.execute('UPDATE users SET former_role = role WHERE former_role IS NULL')
         # Legacy viewers never held active training grants; zero their dormant columns
         # before switching them to member so they do not inherit local training.
         conn.execute("UPDATE users SET train_local = 0, train_cluster = 0 WHERE role = 'viewer'")

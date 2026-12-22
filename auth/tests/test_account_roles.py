@@ -1,11 +1,12 @@
 """Global account roles: Admin and Member. Resource roles (Manager, Editor, Viewer)
 live per workspace and per dataset in the backend."""
+import json
 import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import auth, config, store
+from app import auth, config, former_roles, store
 
 
 @pytest.fixture
@@ -88,6 +89,28 @@ def test_legacy_roles_migrate_to_member_preserving_real_training_grants(tmp_path
     assert store.effective_caps(rows['vera']) == {'invite'}
     assert conn.execute("SELECT role FROM invitations WHERE email = 'new@example.org'").fetchone()[0] == 'member'
     conn.close()
+
+
+def test_the_former_roles_survive_the_move_and_are_printed_for_the_backend(tmp_path, monkeypatch, capsys):
+    path = tmp_path / 'old.db'
+    conn = store.connect(path)
+    conn.execute('ALTER TABLE users DROP COLUMN former_role')
+    conn.executemany('INSERT INTO users (subject, username, role) VALUES (?, ?, ?)', [
+        ('sub-ad', 'root', 'admin'), ('sub-a', 'ann', 'annotator'), ('sub-m', 'mia', 'manager'),
+        ('sub-r', 'ron', 'reviewer'), ('sub-v', '', 'viewer')])
+    conn.execute('PRAGMA user_version = 2')
+    conn.commit()
+    conn.close()
+    conn = store.connect(path)
+    store.upsert_user(conn, 'sub-new', 'nina', 'member')
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(config, 'DB_PATH', path)
+    former_roles.main()
+    # An account without a username goes by its subject, as it does towards the backend.
+    assert json.loads(capsys.readouterr().out) == {
+        'root': 'admin', 'ann': 'annotator', 'mia': 'manager', 'ron': 'reviewer', 'sub-v': 'viewer'}
 
 
 @pytest.mark.parametrize('legacy_role', ['manager', 'reviewer', 'annotator', 'viewer'])

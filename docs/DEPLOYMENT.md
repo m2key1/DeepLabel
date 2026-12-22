@@ -76,6 +76,23 @@ configured with the `SLURM_*` variables and one cluster image per model backend
 Map tiling and pre-annotation are optional (`MAPSEG_*`); without them, map datasets are
 annotation-only.
 
+## Upgrading
+
+Back up `app.db` and `auth.db` first; the new version migrates both as it starts.
+
+An account's role used to say what the person may do everywhere: Manager, Reviewer, Annotator or
+Viewer, and before that Member or Viewer. Accounts are now Admin or Member, and those rights are
+set per workspace and per dataset. Until they are carried over, everyone but the owner is an
+Editor on what is shared with them, former Viewers too. So start the auth service and the
+backend, run this once, and only then start the frontend. The second command only lists who
+gets which role; `--apply` gives it to them. Annotators and Reviewers stay Editors:
+
+```bash
+docker exec deeplabel-auth python -m app.former_roles > former-roles.json
+docker exec -i deeplabel-backend python -m app.carry_roles < former-roles.json
+docker exec -i deeplabel-backend python -m app.carry_roles --apply < former-roles.json
+```
+
 Datasets created before the Automatic OCR decoding existed keep the decode they stored, so
 those following the default OCR model go on reading the next default with it. After a
 backup, move them onto Automatic - the first command only counts, `--apply` moves them;
