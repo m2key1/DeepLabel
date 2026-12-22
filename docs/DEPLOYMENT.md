@@ -85,13 +85,18 @@ Viewer, and before that Member or Viewer. Accounts are now Admin or Member, and 
 set per workspace and per dataset. Until they are carried over, everyone but the owner is an
 Editor on what is shared with them, former Viewers too. So start the auth service and the
 backend, run this once, and only then start the frontend. The second command only lists who
-gets which role; `--apply` gives it to them. Annotators and Reviewers stay Editors:
+gets which role; `--apply` gives it to them. Former Viewers become Viewers, former Managers and
+0.1.0's Members become Managers, and Annotators and Reviewers stay Editors:
 
 ```bash
 docker exec deeplabel-auth python -m app.former_roles > former-roles.json
 docker exec -i deeplabel-backend python -m app.carry_roles < former-roles.json
 docker exec -i deeplabel-backend python -m app.carry_roles --apply < former-roles.json
 ```
+
+LLM connections to a private or internal address, such as a vLLM or Ollama server on your own
+network, are refused unless `LLM_ALLOWED_HOSTS` in `.env` names their host. Set it before starting
+the new version.
 
 Datasets created before the Automatic OCR decoding existed keep the decode they stored, so
 those following the default OCR model go on reading the next default with it. After a

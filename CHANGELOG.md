@@ -8,48 +8,6 @@ the version in the app's footer opens.
 
 ## [Unreleased]
 
-### Changed
-
-- Permissions model: simplified global account roles to **Admin** and **Member** (replacing the
-  five global roles) and moved access control to per-workspace and per-dataset roles (**Manager**,
-  **Editor**, **Viewer**). Workspace roles cascade to their datasets and can be overridden up or
-  down per dataset (or reset back to the workspace role). Sandbox datasets can now be shared
-  directly with people without exposing the Sandbox itself. Creating or moving datasets in a
-  workspace requires Workspace Owner or Manager; deleting a workspace, transferring ownership,
-  and loosening restrictive rights or data-use switches stay Owner/Admin-only. On double-keyed
-  pages, keyers cannot settle or sign off their own page (a Manager, Admin, or independent third
-  Editor reviews). Owners and co-Managers with the **Invite people** capability (enabled by
-  default for Members, revocable by Admins) can invite new users by email directly inside the
-  Members dialog with a single-use 7-day set-password link (capped at 20 active links per member
-  and never issuing reset links for existing accounts). New Members now start without local GPU
-  training until granted by an Admin; existing accounts keep their training grants on migration.
-  Upgrading needs one step by hand: former Managers and Viewers keep their role on what is shared
-  with them once `app.carry_roles` has run, see Upgrading in docs/DEPLOYMENT.md (#216).
-- Cluster training: each person now trains under their own cluster login using a generated
-  personal ed25519 SSH key and cluster username under Settings -> Cluster (SLURM), unlocks
-  their own second-factor session, and picks their billing account from their own `sacctmgr`
-  associations. Runs store their submitter's cluster login; if the owner's session drops while
-  a job is running, it stays active showing "waiting for <owner> to reconnect" with an unlock
-  banner and catches up automatically on reconnect. Only the owner can cancel a cluster run.
-  Also hardened SLURM polling against empty `sacct` output, transient active states, per-job
-  timeouts, cancel/delete races, and zombie SSH processes (#10).
-- LLM prompts: retired per-model prompts from the active hierarchy (existing ones stay visible
-  read-only to copy or clear), added inline image placement and drag-and-drop chips to dataset
-  prompts, added reference image captions and reordering, added a Dataset's prompt / Your prompt
-  switch in the transcribe dialog (remembered per dataset), and recorded the exact prompt text,
-  source and version on each reading (#35).
-- Account roles: Annotators and Reviewers can now run and re-run models (without discarding
-  checked lines), cancel runs, run and remove LLM/ground-truth readings (scoped strictly to the
-  current dataset), manage reference documents, edit dataset settings, page types, layout
-  classes and test pages, export, evaluate, train (with a training grant) and revert runs they
-  started themselves when no checked lines change. Managers keep members, workspaces, moving
-  datasets, page assignments, deletions, discarding checked lines on a re-run and reverting
-  others' or check-changing runs. Loosening a restrictive rights statement or changing data use
-  on someone else's dataset requires the dataset owner or an admin (#176).
-- The editors' on-screen stand-ins for keys and right-clicks (Multi, Free, Snap, Erase checked,
-  the corner toggles) show only on a touch screen, and Multi no longer changes a drag: Snap
-  alone stands for Shift there, snapping turns and keeping a scaled frame's proportions (#212).
-
 ### Added
 
 - **Try again** on a failed dataset and **Continue** on a cancelled one, beside Run and as a
@@ -65,14 +23,14 @@ the version in the app's footer opens.
   click or keyboard shortcut, with per-dataset classes seeded from a built-in TEI/BIO template,
   automatic offset realignment (and review flagging) on line edits, LLM page pre-tagging with
   confirm/correct workflow, and TEI XML, JSON and BIO/CoNLL exports (#38).
-- Assigning pages: a Manager hands a dataset's pages or ranges to its people, the page table
-  shows and filters whose each page is, an Annotator's table keeps to their own pages and the
-  unassigned ones, and Next in the page viewer goes to your next page (#137).
-- Handing in and signing off: an assignee hands their page in, a Reviewer signs off a page whose
-  lines are all checked or sends it back with a note, an unchecked line takes a sign-off back,
-  and an OCR run can train only on signed-off pages (#36).
+- Assigning pages: a Manager hands a dataset's pages or ranges to its people, the page table shows
+  and filters whose each page is, and Next in the page viewer goes to your next page (#137).
+- Handing in and signing off: an assignee hands their page in, and an Editor or a Manager signs off
+  a page whose lines are all checked or sends it back with a note. An unchecked line takes a
+  sign-off back, and an OCR run can train only on signed-off pages (#36).
 - Double-keying: with a dataset's switch on, two people type each page without seeing each other's
-  text, the lines they typed alike are checked, and a Reviewer settles the rest from both versions (#37).
+  text, the lines they typed alike are checked, and an Editor or a Manager who did not type the
+  page settles the rest from both versions (#37).
 - An admin's invitation, and the approval of a sign-up, put the person into workspaces at once (#134).
 - Transfer ownership of a dataset, or of a workspace with the datasets its owner made in it (#79).
 - Nested folders sort a workspace's datasets, in the list and the rail, without changing who sees them (#133).
@@ -107,7 +65,7 @@ the version in the app's footer opens.
   requests can be queued and fetched later (#96), lines can carry their confidence bands (#97),
   layout regions can be found first (#98), and a request's pages can be kept as a dataset (#99).
   Each account's reading is counted, with an optional monthly cap (#94); a token can be limited to
-  chosen models (#110), and an admin can grant a viewer recognition alone (#113).
+  chosen models (#110), and an admin allows it person by person (#113).
 - A Try page to read your own scans with any model (#95): the text beside the scan and as tall as
   it, following the hovered line (#119), what a scan is waiting on (#108), TIFF scans (#118), a
   choice of reading order (#120), and new scans shown at once (#121).
@@ -148,6 +106,44 @@ the version in the app's footer opens.
 
 ### Changed
 
+- Accounts are only **Admin** or **Member** now, and what a Member may do is set per workspace and
+  per dataset (#131, #176). A **Viewer** reads. An **Editor** also corrects and checks lines, signs
+  pages off, adds pages, changes the dataset's settings, runs models and language models, exports,
+  and trains where an admin has allowed it. A **Manager** also manages the people, assigns pages,
+  moves and deletes, and may discard checked lines on a re-run. Deleting a workspace, handing one
+  or a dataset over, and loosening restrictive rights or data use stay with the owner or an admin.
+- **Upgrading needs two steps by hand**, described under Upgrading in docs/DEPLOYMENT.md. Everyone
+  but the owner is an Editor on what is shared with them until `app.carry_roles` has run: it keeps
+  former Viewers as Viewers and makes 0.1.0's Members Managers there, as they were (#216). An LLM
+  connection to a private address is refused until `LLM_ALLOWED_HOSTS` names its host (#178).
+- Every dataset sits in a workspace, open to its members, or in its creator's private Sandbox, from
+  where it can still be shared with single people (#131). A person's role in a workspace holds for
+  its datasets, and a dataset can make an exception for them. New job asks which workspace a
+  dataset is made in, and a + on each workspace starts one there. Nobody sees a workspace they do
+  not belong to: a dataset given to them on its own is listed under Shared with you. Only an empty
+  workspace is deleted, and admins' visits to a dataset are no longer recorded.
+- A Members dialog replaces Share (#132): it lists a workspace's or a dataset's people with their
+  roles, adds someone by typing their name and saves each change at once. Its owner and Managers
+  can also invite someone new there by email, with a link that works once within 7 days, unless an
+  admin has taken **Invite people** from them.
+- A new Member trains on the local GPU only once an admin allows it; existing accounts keep the
+  training they had.
+- Cluster training: each person now trains under their own cluster login using a generated
+  personal ed25519 SSH key and cluster username under Settings -> Cluster (SLURM), unlocks
+  their own second-factor session, and picks their billing account from their own `sacctmgr`
+  associations. Runs store their submitter's cluster login; if the owner's session drops while
+  a job is running, it stays active showing "waiting for <owner> to reconnect" with an unlock
+  banner and catches up automatically on reconnect. Only the owner can cancel a cluster run.
+  Also hardened SLURM polling against empty `sacct` output, transient active states, per-job
+  timeouts, cancel/delete races, and zombie SSH processes (#10).
+- LLM prompts: retired per-model prompts from the active hierarchy (existing ones stay visible
+  read-only to copy or clear), added inline image placement and drag-and-drop chips to dataset
+  prompts, added reference image captions and reordering, added a Dataset's prompt / Your prompt
+  switch in the transcribe dialog (remembered per dataset), and recorded the exact prompt text,
+  source and version on each reading (#35).
+- The editors' on-screen stand-ins for keys and right-clicks (Multi, Free, Snap, Erase checked,
+  the corner toggles) show only on a touch screen, and Multi no longer changes a drag: Snap
+  alone stands for Shift there, snapping turns and keeping a scaled frame's proportions (#212).
 - The owner's word that training on restricted material is permitted lapses when the dataset is
   transferred, and is asked again for a restricting statement it did not cover (#168).
 - A step switched on after some pages went through without it is offered on just those pages,
@@ -174,18 +170,6 @@ the version in the app's footer opens.
   and the training form warns when a long run has no early stopping (#125).
 - Line crops are cut plainly, without painting out what lies outside the outline (#129).
 - Models that fit on the card stay loaded together instead of being swapped for every page (#128).
-- Every account has one role, as in Label Studio: Admin, Manager, Reviewer, Annotator or Viewer
-  (#131). Annotators correct and add pages, Reviewers also check, Managers also run models, change
-  settings, export and delete; whoever made a dataset manages it. Members become Managers. Running
-  layout, lines and OCR, discarding checked work and deleting are no longer granted per person.
-- Every dataset sits in a workspace, open to its members, or in its creator's private Sandbox (#131).
-  A workspace's Managers manage its people; only an empty workspace is deleted; admins' visits to
-  a dataset are no longer recorded. New job asks which workspace a dataset is made in, and a + on
-  each workspace starts one there. Nobody sees a workspace they do not belong to: a dataset given
-  to them on its own is listed under Shared with you.
-- A Members dialog replaces Share, as in Label Studio (#132): it lists a workspace's or a
-  dataset's people with their roles, adds someone by typing their name and saves each change at
-  once. On one dataset it makes an Annotator a Reviewer, or a Reviewer an Annotator.
 - Line corrections are saved unchecked; checking is a step of its own.
 - The page editor: labels on every box in edit mode (#77), lines that stay in the box they lie in
   (#71), a class pressed over gathered shapes draws a tight box (#74), Ctrl draws over a selected
@@ -223,9 +207,6 @@ the version in the app's footer opens.
   its action (#189).
 - Retrying a failed training checks the caller's role on its datasets again, as starting one
   does, so someone removed from a dataset can no longer train on it through a retry (#191).
-- Refusals, tooltips and labels name the roles a person can be given: running models is refused
-  as taking an Editor, not an Annotator or a Manager, and lines, pages and tiles wait for an
-  Editor rather than a Reviewer (#193).
 - Rerun is offered only to someone granted hardware to train on, and the training form says
   so and keeps Next disabled for someone without (#196).
 - On a narrow screen a long workspace name is cut short, whole on hover, instead of running
@@ -235,8 +216,6 @@ the version in the app's footer opens.
   server error (#198).
 - The training form keeps to the base model you picked when the settings of the one before it
   come in late, instead of showing that model's backend and defaults (#201).
-- docs/FEATURES.md says that everyone's page table lists every page and whose it is, as it has
-  since the role redesign, instead of keeping an Editor to their pages (#200).
 - A drag in the page editor that leaves the scan to the left, over the rail, still selects
   or draws on the scan instead of jumping to somewhere else on the page (#206).
 - The loupe shows a merged or reshaped line's new crop, and a box its new crop, instead of the

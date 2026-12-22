@@ -53,22 +53,26 @@ A dataset made over the API lands in your private Sandbox, which nobody else see
 to instead; `GET /api/groups` lists them, your Sandbox among them (`sandbox_of`). A dataset of a
 workspace you do not belong to, given to you on its own, comes with `group_id: null`.
 
-A workspace's Managers set its members with `PUT /api/groups/{id}/share`
-(`{"usernames": [...]}`), and with `PUT /api/jobs/{id}/share` the people given one dataset on
-its own and the roles set on it: `{"usernames": ["rita"], "roles": {"lena": "reviewer"}}` makes
-Lena, an Annotator, a Reviewer on that dataset alone; leaving `roles` out keeps the roles already
-set. A dataset carries its `roles` in the same shape. `GET /api/users/names` lists the accounts
-to choose from, with their roles, and as `invited` the people invited who have not signed in yet.
+A workspace's Managers set its members with `PUT /api/groups/{id}/share`:
+`{"usernames": ["ben", "lena"], "roles": {"lena": "viewer"}}`, where a role is `viewer`, `editor` or
+`manager`. The list is the whole membership and must hold the owner; someone without a role in it
+keeps theirs, or starts as an Editor. `PUT /api/jobs/{id}/share` does the same for one dataset:
+`usernames` are the people given it on its own, and a role for someone who only belongs to its
+workspace is an exception on that dataset. `{"usernames": ["rita"], "roles": {"lena": "manager"}}`
+gives it to Rita as an Editor and makes Lena, a Viewer in the workspace, a Manager there. Sending
+`roles` replaces all the exceptions, and leaving it out keeps them. A dataset and a workspace carry
+their `roles` in the same shape. `GET /api/users/names` lists the accounts to choose from, and as
+`invited` the people invited who have not signed in yet.
 
 An admin adds someone to workspaces at once with `POST /api/people/{username}/workspaces`
-(`{"group_ids": [3, 7]}`), which answers with the workspaces `added` and the ids `missing` (gone,
-or a Sandbox); an invitation's answer names the account it made as `username`. A dataset's owner
-or an admin hands it over with `POST /api/jobs/{id}/transfer` (`{"to": "ben"}`), and a workspace's
-owner or an admin with `POST /api/groups/{id}/transfer` (`{"to": "ben", "datasets": true}`), which
-takes along the datasets the previous owner made in it unless `datasets` is false. Neither is
-offered for a Sandbox. The backend does not know the accounts, so neither checks that `to` names
-an active account that may own anything: take it from `GET /api/users/names`, which lists the
-active accounts, leaving out Viewers as the dialog does.
+(`{"group_ids": [3, 7], "roles": {"7": "viewer"}}`, an Editor where no role is given), which answers
+with the workspaces `added` and the ids `missing` (gone, or a Sandbox); an invitation's answer names
+the account it made as `username`. A dataset's owner or an admin hands it over with `POST
+/api/jobs/{id}/transfer` (`{"to": "ben"}`), and a workspace's owner or an admin with `POST
+/api/groups/{id}/transfer` (`{"to": "ben", "datasets": true}`), which takes along the datasets the
+previous owner made in it unless `datasets` is false. Neither is offered for a Sandbox. The backend
+does not know the accounts, so neither checks that `to` names an active account: take it from `GET
+/api/users/names`, which lists the active ones.
 
 A workspace's folders come with it in `GET /api/groups` as `folders` (`id`, `name`, `parent_id`).
 Its Managers make one with `POST /api/groups/{id}/folders` (`{"name": "Taufbücher", "parent_id":
@@ -98,14 +102,14 @@ them back. Deleted, duplicate and unreadable pages in a range are passed by. The
 and the pages nobody has. Each page in `/page-rows` and in the dataset's page list carries its
 `assignee`, and `/page-rows` filters on `mine`, `unassigned` and `assigned:<username>`.
 
-A page's assignee hands it in with `POST /api/pages/{id}/hand-in` and takes that back with
-`DELETE`. A Reviewer answers with `PUT /api/pages/{id}/review`: `{"verdict": "signed_off"}`, which
+A page's assignee hands it in with `POST /api/pages/{id}/hand-in` and takes that back with `DELETE`.
+An Editor or a Manager answers with `PUT /api/pages/{id}/review`: `{"verdict": "signed_off"}`, which
 needs every line on the page checked, or `{"verdict": "sent_back", "note": "..."}` for a page
 someone has; `DELETE /api/pages/{id}/review` takes either back. Each answers with the page's
 `review` - `state` (`handed_in`, `signed_off`, `sent_back` or null), `by`, `at` and a send-back's
 `note` - which the page itself carries too. A line losing its check takes a sign-off back.
-`/page-rows` carries each page's `review` and `review_note` and filters on `handed-in`,
-`sent-back` and `signed-off`. A training's `signed_off_only` keeps an OCR run to signed-off pages.
+`/page-rows` carries each page's `review` and `review_note` and filters on `handed-in`, `sent-back`
+and `signed-off`. A training's `signed_off_only` keeps an OCR run to signed-off pages.
 
 `PUT /api/jobs/{id}/keying` with `{"double_keying": true, "from_empty": false}` has two people key
 each page, blind to each other; a dataset carries `double_keying` and `keying_from_empty`. Its
@@ -114,8 +118,9 @@ assignments then take a `second_keyer`, whoever keeps a page keeps their hand-in
 apart from the line and served to them alone, until the page is signed off; any other write of
 theirs to the page answers 403. The page carries `keying` - `keyers`, `handed_in`, `from_empty` and
 `open` while it is being keyed. The second keyer's hand-in compares the two: lines typed alike are
-checked with `check_source` `keyed`, and the rest offered as readings for the Reviewer. A page one
-keyer has handed in is `partly_handed_in`, which `/page-rows` filters on as `partly-handed-in`.
+checked with `check_source` `keyed`, and the rest offered as readings for the Editor or Manager who
+settles them, which neither keyer may. A page one keyer has handed in is `partly_handed_in`, which
+`/page-rows` filters on as `partly-handed-in`.
 
 `POST /api/lines/texts` corrects many lines in one request (up to 5000), each as a single
 edit would; the lines it could not write come back with the reason:
@@ -133,14 +138,15 @@ thing to paste into a notebook or a CI job. Managing tokens and administering ac
 
 ## Recognition
 
-Scans in, lines and text out, without a dataset: nothing of a request is stored unless it
-asks to keep its pages, or is async and waits on disk for its turn. It needs the **recognize** permission, which admins have and grant
-per person - to a viewer too, since it writes nothing. A token made with the access **Recognition only** reaches these routes and
-nothing else, which makes it the one to give a service outside; a read-only token may call
-them too, as they write nothing, but cannot keep. Such a token can be limited to some models: `GET
-/api/recognize` then lists those alone, marking as default the deployment's own where the list
-has it and the first of that kind on the list where not, a request naming no model reads with
-those, and one naming a model off the list is answered `400` as if there were no such model.
+Scans in, lines and text out, without a dataset: nothing of a request is stored unless it asks to
+keep its pages, or is async and waits on disk for its turn. It needs the **recognize** permission,
+which admins have and grant per person, whatever their roles on datasets, since it writes nothing. A
+token made with the access **Recognition only** reaches these routes and nothing else, which makes
+it the one to give a service outside; a read-only token may call them too, as they write nothing,
+but cannot keep. Such a token can be limited to some models: `GET /api/recognize` then lists those
+alone, marking as default the deployment's own where the list has it and the first of that kind on
+the list where not, a request naming no model reads with those, and one naming a model off the list
+is answered `400` as if there were no such model.
 
 - `POST /api/recognize/pages` - whole pages as `files` parts. Each comes back with the
   lines found on it, in reading order, each with its text, confidence and outline in pixels
