@@ -239,6 +239,9 @@ the version in the app's footer opens.
   or draws on the scan instead of jumping to somewhere else on the page (#206).
 - The loupe shows a merged or reshaped line's new crop, and a box its new crop, instead of the
   old one a crop request still under way could leave in the cache (#205).
+- On a tablet the editors' rail is wider, so class names show in full beside its larger buttons.
+  On any touch screen its class lists scroll with it instead of in boxes a row or two tall, and
+  the list of regions is always about six rows tall (#213).
 - Undo after raising a dataset's layout shape keeps each box's outline, and undo after turning
   a page keeps the box on the turned scan, instead of bringing back how it was first detected
   (#210, #211).

@@ -43,8 +43,9 @@ function RowLabel({ row, active }: { row: ObjectLineRow; active: boolean }) {
 const nameOf = (row: ObjectLineRow) => (row.index !== undefined ? `${row.label} ${row.index}` : row.label)
 
 /** The list of what is on the page - layout regions on a scan, shapes on a tile - that
- *  both editors keep in their rail. It is the rail's one scroller, so it never pushes the
- *  panels below it off the screen however long it gets. */
+ *  both editors keep in their rail. It scrolls in a box of its own - six rows tall under a
+ *  finger, where the rail scrolls too - so it never pushes the panels below it out of
+ *  reach however long it gets. */
 export function ObjectList({
   heading, count, items, selectedId, selectedLineId = null, hoveredId = null, grouping, onSelect, onSelectLine,
   onHover, onToggleHidden, unassigned, empty,
@@ -86,11 +87,18 @@ export function ObjectList({
     const selector = selectedLineId !== null
       ? `[data-line-id="${selectedLineId}"]`
       : selectedId !== null ? `[data-region-id="${selectedId}"]` : null
-    if (selector) listRef.current?.querySelector(selector)?.scrollIntoView({ block: 'nearest' })
+    const list = listRef.current
+    const row = selector && list?.querySelector(selector)
+    if (!list || !row) return
+    // Not scrollIntoView: that scrolls the rail as well, and takes the tools out of view.
+    const box = list.getBoundingClientRect()
+    const { top, bottom } = row.getBoundingClientRect()
+    if (top < box.top) list.scrollTop -= box.top - top
+    else if (bottom > box.bottom) list.scrollTop += bottom - box.bottom
   }, [selectedId, selectedLineId, grouping?.value])
 
   return (
-    <div className="flex min-h-[7rem] min-w-0 flex-1 flex-col">
+    <div className="flex min-h-[7rem] min-w-0 flex-1 flex-col pointer-coarse:flex-none">
       <div className="mb-1 flex shrink-0 items-baseline gap-1">
         <span className="text-[10px] font-medium uppercase tracking-wide text-ink-subtle">{heading}</span>
         {count !== undefined && (
@@ -113,7 +121,7 @@ export function ObjectList({
       <div
         ref={listRef}
         data-testid="region-list"
-        className="min-h-0 flex-1 space-y-px overflow-y-auto rounded border border-line p-0.5"
+        className="min-h-0 flex-1 space-y-px overflow-y-auto rounded border border-line p-0.5 pointer-coarse:h-75 pointer-coarse:flex-none"
       >
         {items.length === 0 && <p className="px-1 py-2 text-[11px] text-ink-subtle">{empty}</p>}
         {groups.map(({ label, items: rows }) => (

@@ -39,8 +39,9 @@ export function EditorShell({ header, headerTestId, rail, wideRail = false, canv
         {rail && (
           // min-h-0 as well as overflow: a flex child's minimum height is its content by
           // default, so without it the rail grows to fit and every overflow inside it is
-          // moot - which is how a long list once painted over the panels below it.
-          <aside className={`flex min-h-0 ${wideRail ? 'w-64' : 'w-56'} shrink-0 flex-col gap-3 overflow-y-auto border-r border-line p-3`}>
+          // moot - which is how a long list once painted over the panels below it. Wider
+          // where a finger's 44px buttons would leave a row's name no room, from a tablet up.
+          <aside className={`flex min-h-0 ${wideRail ? 'w-64 pointer-coarse:md:w-84' : 'w-56 pointer-coarse:md:w-72'} shrink-0 flex-col gap-3 overflow-y-auto border-r border-line p-3`}>
             {rail}
           </aside>
         )}

@@ -44,8 +44,9 @@ export function PenPanel({
   return (
     // However many classes there are - there is no limit - they take the room they need
     // up to a share of the rail and scroll beyond it, so the list and the panels below
-    // stay within reach.
-    <div className={`flex min-h-0 flex-col ${className}`.trim()} style={{ maxHeight: '40%' }}>
+    // stay within reach. Under a finger they show whole and the rail scrolls instead: at
+    // 44px a row, a share of the rail is a row or two.
+    <div className={`flex max-h-[40%] min-h-0 flex-col pointer-coarse:max-h-none pointer-coarse:shrink-0 ${className}`.trim()}>
       {/* Padded and bordered as the rows are, so the heading's eye stands over theirs. */}
       <div className="mb-1 flex shrink-0 items-center justify-between border-r border-transparent pr-1.5">
         <p className="text-[10px] font-medium uppercase tracking-wide text-ink-subtle">{heading}</p>

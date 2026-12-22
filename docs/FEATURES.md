@@ -1007,6 +1007,9 @@ in Authentik, which nobody has to see or visit.
 - On a touch screen every button, tab and switch is at least 44 px, checkboxes are larger,
   and the splitters and the transcript's page spine take a tap well beside them. With a
   mouse the layout is as dense as before.
+- On a tablet the editors' rail is wider, so a class's name fits beside its buttons. The class
+  lists show every class and scroll with the rail; the list of regions scrolls in its own box,
+  about six rows tall, and follows what is selected on the scan.
 - On a tablet, tapping a transcript line outlines it on the scan, as hovering does.
 - On an iPad with an Apple Pencil (or any stylus), the page and tile editors separate stylus
   and touch input: fingers always pan and pinch-zoom/rotate the scan, while the stylus draws,
