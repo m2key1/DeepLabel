@@ -646,6 +646,8 @@ export interface PageLine {
   /** Who last read the line, e.g. 'model:ocr@<model name>'. */
   text_author: string
   polygon: number[][]
+  /** Quarter turns applied to the crop, in degrees. */
+  orientation: number
 }
 
 export async function pageLines(jobId: string, pageId: number): Promise<PageLine[]> {

@@ -70,8 +70,9 @@ export function LineLoupe({ line, editing, showConfidence, orientation, onRotate
       : null
   const said = complaints(plan, targetHeight, maxWidth)
   const quarter = orientation % 180 === 90 // rotated to portrait: fit its width to the box height
-  const rotBtn =
-    'flex h-8 w-8 items-center justify-center rounded-md border border-line-strong bg-surface/90 text-xl leading-none text-ink shadow-sm hover:border-accent hover:text-accent-ink'
+  const button = 'flex h-8 w-8 items-center justify-center rounded-md border leading-none shadow-sm'
+  const resting = 'border-line-strong bg-surface/90 text-ink hover:border-accent hover:text-accent-ink'
+  const rotBtn = `${button} ${resting} text-xl`
 
   return (
     <div className="mb-3 shrink-0">
@@ -115,46 +116,46 @@ export function LineLoupe({ line, editing, showConfidence, orientation, onRotate
                 ))}
               </div>
             )}
-            {targetHeight !== null && (
-              <button
-                type="button"
-                data-testid="loupe-true-scale"
-                aria-pressed={trueScale}
-                title={`Show it at the ${targetHeight}px the model resizes it to, rather than fitted to this box`}
-                onClick={() => setTrueScale((was) => !was)}
-                className={`absolute bottom-1 right-1.5 rounded px-1.5 py-0.5 text-[11px] font-medium shadow-sm ${
-                  trueScale
-                    ? 'bg-accent text-on-accent'
-                    : 'bg-surface/90 text-ink-muted'
-                }`}
-              >
-                1:1
-              </button>
-            )}
-            {canEdit && (
-              <div className="absolute right-1.5 top-1.5 flex gap-1">
+            {/* One row: the loupe can be too short for one button above another. */}
+            <div className="absolute right-1.5 top-1.5 flex gap-1">
+              {targetHeight !== null && (
                 <button
                   type="button"
-                  onClick={() => onRotate(-1)}
-                  aria-label="Rotate counter-clockwise"
-                  data-testid="line-rotate-ccw"
-                  title={`Rotate counter-clockwise (${comboLabel(hk.rotateCcw)})`}
-                  className={rotBtn}
+                  data-testid="loupe-true-scale"
+                  aria-pressed={trueScale}
+                  title={`Show it at the ${targetHeight}px the model resizes it to, rather than fitted to this box`}
+                  onClick={() => setTrueScale((was) => !was)}
+                  className={`${button} text-[11px] font-medium ${
+                    trueScale ? 'border-accent bg-accent text-on-accent' : resting}`}
                 >
-                  ⟲
+                  1:1
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onRotate(1)}
-                  aria-label="Rotate clockwise"
-                  data-testid="line-rotate-cw"
-                  title={`Rotate clockwise (${comboLabel(hk.rotateCw)})`}
-                  className={rotBtn}
-                >
-                  ⟳
-                </button>
-              </div>
-            )}
+              )}
+              {canEdit && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onRotate(-1)}
+                    aria-label="Rotate counter-clockwise"
+                    data-testid="line-rotate-ccw"
+                    title={`Rotate counter-clockwise (${comboLabel(hk.rotateCcw)})`}
+                    className={rotBtn}
+                  >
+                    ⟲
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRotate(1)}
+                    aria-label="Rotate clockwise"
+                    data-testid="line-rotate-cw"
+                    title={`Rotate clockwise (${comboLabel(hk.rotateCw)})`}
+                    className={rotBtn}
+                  >
+                    ⟳
+                  </button>
+                </>
+              )}
+            </div>
           </>
         ) : (
           <div className="flex h-full items-center justify-center">
