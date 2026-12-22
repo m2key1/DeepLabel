@@ -355,6 +355,8 @@ the version in the app's footer opens.
   Reset zoom button (#116).
 - The editors keep their place in a narrow window (#109), and a hint cut short there shows in full
   on hover (#111).
+- In a window narrower than 1024 px the editors' header takes two rows, so the note and the Test
+  page switch are no longer cut off (#217).
 - A taken dataset name is refused on the first step of New job.
 - Unlocking the cluster works again after the backend restarts: the connection left over from
   before the restart no longer blocks the new one (#172).

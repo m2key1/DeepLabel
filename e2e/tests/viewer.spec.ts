@@ -651,23 +651,48 @@ test.describe('Scenario: reading a processed page', () => {
   })
 
   // The bar used to wrap: a long filename, or a pill naming the models a read is out with,
-  // added a row and pushed the scan itself down the screen.
-  test('the top bar keeps its height when there is not room for everything on it',
-    async ({ page }) => {
-      const { jobId, pageIds } = await seedViewer(1)
-      await openViewer(page, jobId, pageIds[0])
+  // added a row and pushed the scan itself down the screen. How many rows it has is a matter
+  // of the window's width alone.
+  test('the top bar is one row, and two in a narrow window however much is on it', async ({ page }) => {
+    const { jobId, pageIds } = await seedViewer(1)
+    await openViewer(page, jobId, pageIds[0])
+    const header = page.getByTestId('viewer-header')
+    const run = page.getByTestId('run-menu')
+    const toggle = page.getByTestId('page-test-toggle')
+    const measure = async (width: number) => {
+      await page.setViewportSize({ width, height: 900 })
+      const [bar, runBox, toggleBox] = [(await header.boundingBox())!, (await run.boundingBox())!, (await toggle.boundingBox())!]
+      return { height: bar.height, rows: runBox.y >= toggleBox.y + toggleBox.height ? 2 : 1 }
+    }
 
-      const header = page.getByTestId('viewer-header')
-      const roomy = (await header.boundingBox())!
+    const wide = await measure(1440)
+    expect(wide.rows).toBe(1)
+    expect(await measure(1024)).toEqual(wide)
+    const narrow = await measure(1023)
+    expect(narrow.rows).toBe(2)
+    expect(narrow.height).toBeGreaterThan(wide.height)
+    // Too narrow even for the buttons alone, which scroll along their row.
+    expect(await measure(640)).toEqual(narrow)
+  })
 
-      await page.setViewportSize({ width: 640, height: 900 })
-      const cramped = (await header.boundingBox())!
-      expect(cramped.height).toBe(roomy.height)
-      // Narrower, but still one row - and the controls are what kept their size, so the
-      // bar is still usable at the width that used to break it.
-      expect(cramped.width).toBeLessThan(roomy.width)
-      await expect(page.getByTestId('run-menu')).toBeVisible()
-    })
+  test('in a narrow window nothing in the top bar is hidden', async ({ page }) => {
+    const { jobId, pageIds } = await seedViewer(1)
+    await openViewer(page, jobId, pageIds[0])
+    const header = page.getByTestId('viewer-header')
+    // How much of each row is scrolled out of sight.
+    const hidden = () => header.evaluate((el) => [...el.children].map((row) => row.scrollWidth - row.clientWidth))
+
+    for (const width of [1023, 900, 768]) {
+      await page.setViewportSize({ width, height: 900 })
+      expect(await hidden(), `at ${width} px`).toEqual([0, 0])
+      await expect(header.getByText('scan_1.png'), `at ${width} px`).toBeInViewport({ ratio: 1 })
+    }
+    // Presence: the measure does see a row that is too long.
+    await page.setViewportSize({ width: 640, height: 900 })
+    const [first, second] = await hidden()
+    expect(first).toBe(0)
+    expect(second).toBeGreaterThan(0)
+  })
 
   // A line too long to fit at full height used to run off the side of the loupe and have
   // to be scrolled. It is fitted to the width instead, padded above and below.

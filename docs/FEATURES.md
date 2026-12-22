@@ -991,8 +991,9 @@ in Authentik, which nobody has to see or visit.
   button. The menu holds Queue (with what is running and queued), Models, Admin, New job,
   your profile and the theme.
 - A phone is a narrow touch screen. A narrow window on a computer gets the menu and the
-  fitting below, but keeps the scan beside the text. In the editors, controls that do not
-  fit the header scroll along it, and the editor itself stays in place.
+  fitting below, but keeps the scan beside the text. In the editors, the header takes two
+  rows in a window narrower than 1024 px, with the buttons under the page's name; what still
+  does not fit a row scrolls along it, and the editor itself stays in place.
 - Below a tablet's width, on a phone or in a narrow window, the workspaces slide in from
   the left with the button at the list's edge, and slide out again once one is picked.
 - Below a tablet's width your profile's sections are picked from one menu on top, with Log
