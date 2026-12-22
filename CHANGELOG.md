@@ -241,6 +241,8 @@ the version in the app's footer opens.
   old one a crop request still under way could leave in the cache (#205).
 - The loupe's 1:1 button sits in one row with the turn buttons instead of half under them on a
   touch screen (#214).
+- The loupe's notes, such as "upscaled 2.3x", have a nearly solid background, so they stay
+  readable over the scan in dark mode (#215).
 - On a tablet the editors' rail is wider, so class names show in full beside its larger buttons.
   On any touch screen its class lists scroll with it instead of in boxes a row or two tall, and
   the list of regions is always about six rows tall (#213).

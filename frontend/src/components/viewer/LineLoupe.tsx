@@ -110,7 +110,7 @@ export function LineLoupe({ line, editing, showConfidence, orientation, onRotate
                    className="pointer-events-none absolute bottom-1 left-1.5 flex flex-wrap gap-1">
                 {said.map((what) => (
                   <span key={what}
-                        className="rounded bg-warn/20 px-1.5 py-0.5 text-[11px] font-medium text-warn shadow-sm">
+                        className="rounded border border-warn/50 bg-surface/90 px-1.5 py-0.5 text-[11px] font-medium text-warn shadow-sm">
                     {what}
                   </span>
                 ))}
