@@ -40,7 +40,7 @@ export function Tabs<T extends string>({ items, active, onSelect, label, classNa
   }
   return (
     <div ref={strip} role="tablist" aria-label={label} onKeyDown={move}
-         className={`flex gap-1 border-b border-line ${className}`.trim()}>
+         className={`flex gap-1 border-b border-line phone:gap-0 phone:overflow-x-auto phone:no-scrollbar ${className}`.trim()}>
       {items.map((item) => {
         const on = item.id === active
         return (
@@ -53,7 +53,7 @@ export function Tabs<T extends string>({ items, active, onSelect, label, classNa
             aria-controls={panelId(item.id)}
             tabIndex={on ? 0 : -1}
             onClick={() => onSelect(item.id)}
-            className={`-mb-px border-b-2 px-3 py-1.5 text-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent ${
+            className={`-mb-px shrink-0 whitespace-nowrap border-b-2 px-3 py-1.5 text-sm phone:mb-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent ${
               on ? 'border-accent font-medium text-accent-ink' : 'border-transparent text-ink-muted hover:text-ink'
             }`}
           >

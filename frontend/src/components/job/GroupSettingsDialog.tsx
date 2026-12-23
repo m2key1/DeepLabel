@@ -239,7 +239,7 @@ export function GroupSettingsDialog({ group, count, onClose, onDone, onError }:
               })}
             </div>
             {lines && (
-              <div className="mt-2 flex gap-2" data-testid="group-processing-line-mode">
+              <div className="mt-2 flex gap-2 phone:flex-col" data-testid="group-processing-line-mode">
                 {LINE_MODE_CHOICES.map(([value, label, hint]) => {
                   const disabled = value === 'per_crop' && !layout
                   return (

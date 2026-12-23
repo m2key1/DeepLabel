@@ -26,7 +26,7 @@ export function LayoutShapeChoice({ value, saved, changes, onChange }: {
   return (
     <div data-testid="processing-layout-shape">
       <span className="mb-1 block text-sm font-medium text-ink">Layout element shapes</span>
-      <div className="flex gap-2">
+      <div className="flex gap-2 phone:flex-col">
         {LAYOUT_SHAPE_CHOICES.map(([shape, label, hint]) => (
           <button key={shape} type="button" data-testid="processing-layout-shape-option" data-shape={shape}
                   aria-pressed={value === shape} onClick={() => onChange(shape)} className={choiceCard(value === shape)}>

@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* The same screens as useIsPhone. */
+@custom-variant phone (@media (max-width: 767px) and (pointer: coarse));
 
 /* The Schematismus corpus writes its printer's marks as stand-in codepoints - U+2690 for
    the flag, U+33CB for the ligature, U+24B7 and friends for the circled abbreviations -
@@ -223,5 +225,27 @@ body {
       height: 20px;
       margin: 12px;
     }
+  }
+  /* A phone has no room for 44px rows of controls: 36px still clears WCAG 2.2's 24px
+     minimum, and leaves the screen to the datasets and the text. */
+  @media (max-width: 767px) and (pointer: coarse) {
+    button, select, summary, [role='button'], [role='tab'], [role='switch'], [role='menuitem'] {
+      min-height: 36px;
+      min-width: 36px;
+    }
+    input[type='checkbox'], input[type='radio'] {
+      width: 18px;
+      height: 18px;
+      margin: 9px;
+      flex-shrink: 0;
+    }
+  }
+}
+
+/* Outside any layer, so no text size on a field wins over it: Safari on an iPhone zooms the
+   whole page in when a field with smaller text is tapped, and does not zoom back out. */
+@media (max-width: 767px) and (pointer: coarse) {
+  input:not([type='checkbox'], [type='radio']), textarea {
+    font-size: 16px;
   }
 }

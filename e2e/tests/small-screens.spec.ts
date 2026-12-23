@@ -1,8 +1,10 @@
 import type { Locator, Page } from '@playwright/test'
 import { test, expect } from '../helpers/test'
-import { jobPageIds, seedCompletedJob, uniqueName } from '../helpers/api'
+import {
+  createGroup, getPageDetail, jobPageIds, moveJobToGroup, pageLines, seedCompletedJob, shareGroup, uniqueName,
+} from '../helpers/api'
 import { seedMapJob, tileIds } from '../helpers/map'
-import { unreachable } from '../helpers/smallScreens'
+import { overlapping, unreachable } from '../helpers/smallScreens'
 
 // Runs in the phone and tablet projects only (playwright.config.ts).
 const onPhone = (page: Page) => page.viewportSize()!.width < 768
@@ -26,23 +28,33 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
     const found = await unreachable(page)
     expect(found).toContainEqual(expect.stringMatching(/^main scrolls sideways by \d+px$/))
     expect(found).toContainEqual(expect.stringMatching(/^p\[app-main\] "far too wide" off screen/))
+
+    await page.evaluate(() => {
+      const pair = document.createElement('div')
+      pair.innerHTML = '<p>first words</p><p style="margin-top: -20px">second words</p>'
+      document.querySelector('[data-testid="app-main"]')!.prepend(pair)
+    })
+    expect(await overlapping(page)).toContain('"first words" and "second words" overlap')
   })
 
   test('every page fits the screen: nothing is cut off and no page scrolls sideways', async ({ page }) => {
     const jobId = await seedCompletedJob(uniqueName('Small screens'), 2)
+    const workspace = await createGroup(uniqueName('Letters and account books of the monastery at Koenigsfelden'))
+    await shareGroup(workspace.id, ['anna', 'ben'])
+    await moveJobToGroup(jobId, workspace.id)
     const [pageId] = await jobPageIds(jobId)
     const mapJobId = await seedMapJob(uniqueName('Small screens map'))
     const [tileId] = await tileIds(mapJobId)
     const pages = [
       '/', `/jobs/${jobId}`, `/jobs/${jobId}/transcript`, `/jobs/${jobId}/pages/${pageId}`,
-      `/jobs/${jobId}/settings`, `/jobs/${mapJobId}`, '/models', '/models/evaluations', '/queue', '/new', '/admin',
+      `/jobs/${jobId}/settings`, `/jobs/${jobId}/entities`, `/jobs/${jobId}/history`, `/jobs/${mapJobId}`, '/models', '/models/evaluations', '/queue', '/new', '/admin',
       '/profile', '/conventions', '/templates', '/augmentations',
     ]
-    // An iPad is an editing device; on a phone the editors open as they are.
-    if (!onPhone(page)) pages.push(`/jobs/${mapJobId}/tiles/${tileId}`)
+    pages.push(`/jobs/${mapJobId}/tiles/${tileId}`)
     for (const path of pages) {
       await settle(page, path)
       expect.soft(await unreachable(page), path).toEqual([])
+      expect.soft(await overlapping(page), path).toEqual([])
     }
     if (!onPhone(page)) {
       await settle(page, `/jobs/${jobId}/pages/${pageId}`)
@@ -127,6 +139,150 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
     await expectScanSheet(page, 'Sample Header line 2')
   })
 
+  test('on a phone a workspace heading is one line with its whole name, and one menu for the rest', async ({ page }) => {
+    test.skip(!onPhone(page), 'a tablet has room for the buttons')
+    const name = uniqueName('Letters')
+    const group = await createGroup(name)
+    const dataset = uniqueName('Phone list')
+    await moveJobToGroup(await seedCompletedJob(dataset, 1), group.id)
+    await settle(page, `/?group=${group.id}`)
+    const heading = page.getByTestId('section-header')
+    await expect(heading).toHaveCount(1)
+    const title = heading.getByText(name, { exact: true })
+    await expect(title).toBeVisible()
+    expect(await title.evaluate((t) => t.scrollWidth - t.clientWidth)).toBe(0)
+    const box = (await heading.boundingBox())!
+    expect(box.height).toBeLessThanOrEqual(48)
+    // The bar and one row of tools, then the list.
+    expect(box.y).toBeLessThanOrEqual(120)
+    await expect(page.getByTestId('job-card').getByRole('link', { name: dataset })).toBeVisible()
+
+    await heading.getByTestId('workspace-menu').tap()
+    const menu = page.getByTestId('workspace-menu-items')
+    for (const action of ['Select all', 'Re-run…', 'New folder', 'Members…', 'Settings…', 'Rename', 'Delete']) {
+      await expect(menu.getByRole('button', { name: action, exact: true })).toBeVisible()
+    }
+    await menu.getByRole('button', { name: 'Select all' }).tap()
+    await expect(page.getByTestId('bulk-bar')).toContainText('1 selected')
+  })
+
+  test('on a phone the list is grouped and sorted from one menu', async ({ page }) => {
+    test.skip(!onPhone(page), 'a tablet has a button for each')
+    await seedCompletedJob(uniqueName('Phone sort'), 1)
+    await settle(page, '/')
+    await page.getByTestId('list-menu').tap()
+    const menu = page.getByRole('menu', { name: 'List options' })
+    await expect(menu.getByRole('menuitemradio', { name: 'Name' })).toBeChecked()
+    await menu.getByRole('menuitemradio', { name: 'No grouping' }).tap()
+    await expect(page).toHaveURL(/by=none/)
+    await expect(menu).toBeHidden()
+    await expect(page.getByTestId('list-section')).toHaveCount(1)
+  })
+
+  test("on a phone a dataset's first page is on the first screen", async ({ page }) => {
+    test.skip(!onPhone(page), 'a tablet has the height')
+    const jobId = await seedCompletedJob(uniqueName('Small screens first'), 2)
+    await settle(page, `/jobs/${jobId}`)
+    const row = (await page.getByTestId('pages-table-card').locator('tbody tr').first().boundingBox())!
+    expect(row.y + row.height).toBeLessThanOrEqual(page.viewportSize()!.height)
+    const filters = page.getByTestId('page-filters')
+    expect((await filters.boundingBox())!.height).toBeLessThanOrEqual(40)
+    const back = page.getByTestId('nav-back')
+    await expect(back).toHaveText('Datasets')
+    await back.tap()
+    await expect(page).toHaveURL(/\/$/)
+  })
+
+  test('on a phone the page viewer turns its pages from the footer', async ({ page }) => {
+    test.skip(!onPhone(page), 'a phone has no arrow keys')
+    const jobId = await seedCompletedJob(uniqueName('Small screens pages'), 2)
+    const [first, second] = await jobPageIds(jobId)
+    await settle(page, `/jobs/${jobId}/pages/${first}`)
+    await expect(page.getByTestId('page-at')).toHaveText('Page 1 of 2')
+    await expect(page.getByRole('button', { name: 'Previous page' })).toBeDisabled()
+    await page.getByRole('button', { name: 'Next page' }).tap()
+    await expect(page).toHaveURL(new RegExp(`/pages/${second}$`))
+    await expect(page.getByTestId('page-at')).toHaveText('Page 2 of 2')
+    await expect(page.getByRole('button', { name: 'Next page' })).toBeDisabled()
+  })
+
+  test('on a phone the characters are one row, shown only while a line is edited', async ({ page }) => {
+    test.skip(!onPhone(page), 'a tablet has the whole keyboard')
+    const jobId = await seedCompletedJob(uniqueName('Small screens keys'), 1)
+    const [pageId] = await jobPageIds(jobId)
+    // Set to always show, which on a larger screen it then does.
+    await page.route('**/api/settings', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      const response = await route.fetch()
+      await route.fulfill({ response, json: { ...await response.json(), keyboard_mode: 'show' } })
+    })
+    await settle(page, `/jobs/${jobId}/pages/${pageId}`)
+    const keys = page.getByTestId('phone-keys')
+    await expect(page.getByTestId('line-row').first()).toBeVisible()
+    await expect(keys).toHaveCount(0)
+
+    await page.getByTestId('line-text').first().tap()
+    const editor = page.getByTestId('line-editor')
+    await expect(keys).toBeVisible()
+    await expect(page.getByTestId('virtual-keyboard')).toHaveCount(0)
+    const strip = (await keys.boundingBox())!
+    const line = (await editor.boundingBox())!
+    expect(strip.height).toBeLessThanOrEqual(48)
+    expect(line.y + line.height).toBeLessThanOrEqual(strip.y)
+
+    await editor.press('End')
+    await keys.getByRole('button', { name: 'ß', exact: true }).tap()
+    await expect(editor).toHaveValue('Sample Header line 1ß')
+    await editor.press('Enter')
+    await expect(keys).toHaveCount(0)
+    await expect.poll(async () => (await pageLines(jobId, pageId))[0].corrected_text).toBe('Sample Header line 1ß')
+  })
+
+  test('on a phone a line of the page viewer is one row: its check, its text and its scan', async ({ page }) => {
+    test.skip(!onPhone(page), 'a tablet shows the whole rail')
+    const jobId = await seedCompletedJob(uniqueName('Small screens rows'), 1)
+    const [pageId] = await jobPageIds(jobId)
+    await settle(page, `/jobs/${jobId}/pages/${pageId}`)
+    const row = page.getByTestId('line-row').first()
+    expect((await row.boundingBox())!.height).toBeLessThanOrEqual(40)
+    await expect(row.getByTestId('line-scan')).toBeVisible()
+    await expect(row.getByTestId('delete-line')).toHaveCount(0)
+    expect((await page.getByTestId('viewer-header').boundingBox())!.height).toBeLessThanOrEqual(48)
+    await row.getByRole('checkbox').tap()
+    await expect.poll(async () => (await pageLines(jobId, pageId))[0].checked).toBeTruthy()
+  })
+
+  test('on a phone a tile is looked at and marked reviewed, without the drawing tools', async ({ page }) => {
+    test.skip(!onPhone(page), 'a tablet draws')
+    const jobId = await seedMapJob(uniqueName('Small screens tile'))
+    const [tileId] = await tileIds(jobId)
+    await settle(page, `/jobs/${jobId}/tiles/${tileId}`)
+    await expect(page.getByRole('complementary')).toHaveCount(0)
+    await page.getByTestId('tile-reviewed').tap()
+    await expect.poll(async () => (await getPageDetail(jobId, tileId)).layout_checked).toBeTruthy()
+  })
+
+  test('a phone has no editor, and a window narrowed to one while editing says so', async ({ page }) => {
+    test.skip(!onPhone(page), 'a tablet edits')
+    const jobId = await seedCompletedJob(uniqueName('Small screens edit'), 1)
+    const [pageId] = await jobPageIds(jobId)
+    const { width, height } = page.viewportSize()!
+    const edit = page.getByRole('button', { name: /^Edit/ })
+    await settle(page, `/jobs/${jobId}/pages/${pageId}`)
+    await expect(page.getByTestId('line-row').first()).toBeVisible()
+    await expect(edit).toHaveCount(0)
+    await page.setViewportSize({ width: 844, height: 600 })
+    await edit.tap()
+    await expect(page.getByTestId('overlay-box')).toBeVisible()
+    await page.setViewportSize({ width, height })
+    const note = page.getByTestId('phone-edit-note')
+    await expect(note).toContainText('Open this page on a tablet or a computer to draw')
+    await expect(page.getByTestId('overlay-box')).toHaveCount(0)
+    expect(await unreachable(page)).toEqual([])
+    await note.getByRole('button', { name: 'Back to the text' }).tap()
+    await expect(page.getByTestId('line-row').first()).toBeVisible()
+  })
+
   test('on a tablet, tapping a transcript line outlines it on the scan, as hovering does', async ({ page }) => {
     test.skip(onPhone(page), 'a phone shows the text only')
     const jobId = await seedCompletedJob(uniqueName('Small screens tap'), 1)
@@ -138,7 +294,7 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
     await expect(outline).toHaveCount(1)
   })
 
-  test('on a touch screen every control is a target 44 px across', async ({ page }) => {
+  test('on a touch screen every control is a target: 44 px across on a tablet, 36 on a phone', async ({ page }) => {
     const jobId = await seedCompletedJob(uniqueName('Small screens touch'), 1)
     const [pageId] = await jobPageIds(jobId)
     for (const path of [`/jobs/${jobId}`, `/jobs/${jobId}/transcript`, `/jobs/${jobId}/pages/${pageId}`]) {
@@ -146,21 +302,21 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
       const controls = page.locator('button, input[type="checkbox"], select, [role="button"], [role="switch"], '
         + '[role="slider"], [role="separator"], [role="tab"]')
       await expect(controls.first()).toBeVisible()
-      expect.soft(await missedTaps(page), path).toEqual([])
+      expect.soft(await missedTaps(page, onPhone(page) ? 36 : 44), path).toEqual([])
     }
   })
 })
 
-/** Controls a finger can miss: a tap 21 px from the centre of each, in any direction along
- *  its axes, must reach it - the control itself, something inside it, or a label that hands
- *  the tap to it. That is a target 44 px across. */
-function missedTaps(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
+/** Controls a finger can miss: a tap just inside `across` px from edge to edge, in any
+ *  direction along the axes from the centre of each, must reach it - the control itself,
+ *  something inside it, or a label that hands the tap to it. */
+function missedTaps(page: Page, across: number): Promise<string[]> {
+  return page.evaluate((far) => {
     const selector = 'button, input[type="checkbox"], select, [role="button"], [role="switch"], '
       + '[role="slider"], [role="separator"], [role="tab"]'
     const missed: string[] = []
     for (const control of document.querySelectorAll<HTMLElement>(selector)) {
-      if (control.closest('[aria-hidden="true"], [inert]')) continue
+      if (control.closest('[aria-hidden="true"], [inert], :disabled')) continue
       const { width, height } = control.getBoundingClientRect()
       if (width === 0 || height === 0) continue
       control.scrollIntoView({ block: 'center', inline: 'center' })
@@ -173,14 +329,14 @@ function missedTaps(page: Page): Promise<string[]> {
         return !!hit && (control.contains(hit) || hit.closest('label')?.control === control)
       }
       // Along the axes rather than at the corners, which a rounded control rightly misses.
-      const reach = [[-21, 0], [21, 0], [0, -21], [0, 21]]
+      const reach = [[-far, 0], [far, 0], [0, -far], [0, far]]
       if (!reach.every(([dx, dy]) => reaches(cx + dx, cy + dy))) {
         const name = (control.getAttribute('aria-label') ?? control.innerText ?? '').trim().replace(/\s+/g, ' ')
         missed.push(`${control.closest('[data-testid]')?.getAttribute('data-testid') ?? control.tagName.toLowerCase()} "${name.slice(0, 24)}"`)
       }
     }
     return [...new Set(missed)]
-  })
+  }, across / 2 - 1)
 }
 
 /** How many lines the text inside an element is set on. */

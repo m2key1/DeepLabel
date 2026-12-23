@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth'
-import { useCrumb } from '../components/NavBar'
+import { MODELS_CRUMB, useCrumb } from '../components/NavBar'
 import { ConventionCatalog } from '../components/models/ConventionCatalog'
 import { buttonClass } from '../components/ui/Button'
 import { PageHeader } from '../components/ui/PageHeader'
@@ -12,12 +12,12 @@ export function ConventionsPage() {
   const { isAdmin } = useAuth()
   const [error, setError] = useState<string | null>(null)
   useAutoClear(error, setError)
-  useCrumb('Conventions')
+  useCrumb('Conventions', MODELS_CRUMB)
 
   return (
     <div className={pageShell}>
       <PageHeader title="Transcription conventions"
-                  actions={<Link to="/models" className={buttonClass()}>Back to models</Link>}>
+                  actions={<Link to="/models" className={`${buttonClass()} phone:hidden`}>Back to models</Link>}>
         The rules an OCR model can be asked to follow, and a dataset asks its annotators to keep. A flag a
         model declares is added here by itself, named as the model names it, so it can be described.
       </PageHeader>

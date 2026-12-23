@@ -53,7 +53,7 @@ export function PageInfo({ jobId, pageId, filename, pageType, metadata, canEdit,
       <button type="button" data-testid="page-info" title={`${filename}: its type and metadata`}
               aria-label={`Page info: ${filename}`} aria-haspopup="dialog" aria-expanded={open}
               onClick={(e) => { e.stopPropagation(); setOpen(!open) }}
-              className="flex min-w-0 max-w-full items-center gap-1 rounded text-xs text-ink-subtle hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent pointer-coarse:min-h-11">
+              className="flex min-w-0 max-w-full items-center gap-1 rounded text-xs text-ink-subtle hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent pointer-coarse:min-h-11 phone:min-h-9">
         <span className="shrink-0"><InfoIcon /></span>
         <span className="truncate">{filename}</span>
       </button>

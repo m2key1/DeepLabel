@@ -106,6 +106,9 @@ the version in the app's footer opens.
 
 ### Changed
 
+- The phone version is compact: one row of controls with the rest in menus, cards for datasets,
+  one line per row in the page viewer, page buttons at the bottom, special characters above the
+  keyboard, and no drawing tools (#219, #220).
 - Accounts are only **Admin** or **Member** now, and what a Member may do is set per workspace and
   per dataset (#131, #176). A **Viewer** reads. An **Editor** also corrects and checks lines, signs
   pages off, adds pages, changes the dataset's settings, runs models and language models, exports,

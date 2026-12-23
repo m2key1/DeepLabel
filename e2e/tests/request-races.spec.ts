@@ -408,7 +408,7 @@ test.describe('Scenario: polling only as much as there is news', () => {
     await openEditor()
     await expect(page.getByTestId('picker-option')).toHaveCount(0)
 
-    await page.getByRole('link', { name: 'Models', exact: true }).click()
+    await page.getByRole('navigation').getByRole('link', { name: 'Models', exact: true }).click()
     await openEditor()
     await expect(page.getByTestId('picker-option').first()).toBeVisible()
     expect(catalogReads()).toBe(2)

@@ -9,7 +9,7 @@ import { useIsNarrow, useIsPhone } from '../hooks/useMediaQuery'
 import { usePolling } from '../hooks/usePolling'
 import { profilePath } from '../people'
 import { AppFooter } from './AppFooter'
-import { MenuIcon } from './icons'
+import { ChevronIcon, MenuIcon } from './icons'
 import { PresencePill } from './presence/PresencePill'
 import { ThemeToggle, cycleTheme } from './ThemeToggle'
 import { Avatar } from './ui/Avatar'
@@ -31,12 +31,14 @@ export function useSetCrumbs() {
   return useContext(CrumbContext)
 }
 
-export function useCrumb(label: string) {
+export const MODELS_CRUMB: Crumb = { label: 'Models', to: '/models' }
+
+export function useCrumb(label: string, parent?: Crumb) {
   const set = useSetCrumbs()
   useEffect(() => {
-    set([{ label }])
+    set(parent ? [parent, { label }] : [{ label }])
     return () => set([])
-  }, [set, label])
+  }, [set, label, parent])
 }
 
 export function Shell() {
@@ -44,11 +46,14 @@ export function Shell() {
   const inPageEditor = !!useMatch('/jobs/:id/pages/:pageId')
   const inTileEditor = !!useMatch('/jobs/:id/tiles/:pageId')
   const inTranscript = !!useMatch('/jobs/:id/transcript')
+  const inEntities = !!useMatch('/jobs/:id/entities')
   const inDatasetList = !!useMatch('/')
-  const fullHeight = inPageEditor || inTileEditor || inTranscript || inDatasetList
+  const fullHeight = inPageEditor || inTileEditor || inTranscript || inEntities || inDatasetList
+  // h-dvh and not h-screen: Safari on an iPhone counts the room under its own address bar as
+  // screen, and the page's foot would lie below it.
   // The shell owns the viewport and the page scrolls inside it, rather than the document
   // scrolling around a nav bar of its own height. A full-height page (the editors, the
-  // transcript, the dataset list) can then ask for h-full and get exactly the space left under
+  // transcript, Entities, the dataset list) can then ask for h-full and get exactly the space left under
   // the nav - as the document, it would overflow by the nav's height and raise a window
   // scrollbar over the canvas edge. Under the footer's wrapper h-full has no height to fill,
   // so its panes grow with their content instead of scrolling; the dataset list, which
@@ -57,7 +62,7 @@ export function Shell() {
   // within its scroll rather than stretching the window into a second one.
   return (
     <CrumbContext.Provider value={setCrumbs}>
-      <div className="flex h-screen flex-col">
+      <div className="flex h-dvh flex-col">
         <div className="shrink-0">
           <NavBar crumbs={crumbs} />
         </div>
@@ -94,7 +99,7 @@ function QueuePill({ queue, compact }: { queue: QueueState | null; compact: bool
   if (compact) {
     return (
       <Link to="/queue" data-testid="queue-pill" aria-label={`Queue: ${queueSummary(queue)}`}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full pointer-coarse:h-11 pointer-coarse:w-11">
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full pointer-coarse:h-11 pointer-coarse:w-11 phone:h-9 phone:w-9">
         {dot}
       </Link>
     )
@@ -189,12 +194,13 @@ export function NavBar({ crumbs }: { crumbs: Crumb[] }) {
 
   return (
     <header className="relative border-b border-line bg-surface">
-      <div className="flex h-12 items-center gap-3 px-4">
+      <div className="flex h-12 items-center gap-3 px-4 phone:h-11 phone:gap-1 phone:px-3">
         <nav className="flex min-w-0 items-center gap-2 text-sm">
-          <Link to="/" className="shrink-0 font-serif text-base font-semibold hover:text-accent-ink">
-            DeepLabel
-          </Link>
-          {/* On a phone the page's own title says where you are. */}
+          {phone && crumbs.length > 0 ? <BackLink to={crumbs[crumbs.length - 2]} /> : (
+            <Link to="/" className="shrink-0 font-serif text-base font-semibold hover:text-accent-ink">
+              DeepLabel
+            </Link>
+          )}
           {!phone && crumbs.map((c, i) => (
             <span key={i} className="flex min-w-0 items-center gap-2">
               <span className="text-line">/</span>
@@ -252,6 +258,15 @@ export function NavBar({ crumbs }: { crumbs: Crumb[] }) {
   )
 }
 
+/** On a phone the page's own title says where you are, and the bar leads one step back. */
+function BackLink({ to = { label: 'Datasets', to: '/' } }: { to?: Crumb }) {
+  const inside = <><ChevronIcon dir="left" /><span className="truncate">{to.label}</span></>
+  const className = 'flex h-9 min-w-0 items-center gap-1 text-sm font-medium text-ink-muted'
+  return to.to
+    ? <Link to={to.to} data-testid="nav-back" className={className}>{inside}</Link>
+    : <button type="button" data-testid="nav-back" onClick={to.onClick} className={className}>{inside}</button>
+}
+
 /** Everything the bar holds beyond the logo and the queue's dot, behind one button. It
  *  shuts on a pick, on a tap elsewhere and on Escape, and whenever the page changes. */
 function PhoneMenu({ queue, adminLink, canEdit, canTry }: {
@@ -280,7 +295,7 @@ function PhoneMenu({ queue, adminLink, canEdit, canTry }: {
       {open && (
         <nav aria-label="Menu" data-testid="nav-menu"
              onClick={(e) => e.stopPropagation()}
-             className={`absolute inset-x-2 top-12 z-40 flex flex-col gap-1 p-2 ${popoverChrome}`}>
+             className={`absolute inset-x-2 top-12 z-40 phone:top-11 flex flex-col gap-1 p-2 ${popoverChrome}`}>
           <Link to="/search" className={item}>Search</Link>
           <Link to="/queue" className={item}>
             Queue

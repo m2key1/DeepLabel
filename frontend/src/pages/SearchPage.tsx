@@ -116,14 +116,14 @@ export function SearchPage() {
                placeholder="A name, a word or a phrase" className="w-full sm:w-96" />
         <Segmented value={mode} onChange={(m) => change({ mode: m === 'fuzzy' ? null : m })} options={SEARCH_MODES} />
         <Select data-testid="search-workspace" aria-label="Workspace" value={group ?? ''}
-                onChange={(e) => change({ group: e.target.value || null, job: null })} className="w-full sm:w-56">
+                onChange={(e) => change({ group: e.target.value || null, job: null })} className="w-full sm:w-56 phone:w-[calc(50%-0.25rem)]">
           <option value="">Every workspace</option>
           {workspaces.map((g) => (
             <option key={g.id} value={g.id}>{g.sandbox_of ? 'My Sandbox' : g.name}</option>
           ))}
         </Select>
         <Select data-testid="search-rights" aria-label="Rights" value={rights ?? ''}
-                onChange={(e) => change({ rights: e.target.value || null, job: null })} className="w-full sm:w-56">
+                onChange={(e) => change({ rights: e.target.value || null, job: null })} className="w-full sm:w-56 phone:w-[calc(50%-0.25rem)]">
           <option value="">Any rights</option>
           {statements.filter((s) => inUse.has(s.uri) || s.uri === rights).map((s) => (
             <option key={s.uri} value={s.uri}>{s.label}</option>

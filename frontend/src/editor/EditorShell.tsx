@@ -20,16 +20,17 @@ export function EditorShell({ header, headerTestId, rail, wideRail = false, canv
     <div className="flex h-full flex-col overflow-hidden" style={style}>
       {/* One row, and below lg two, the actions under the name: only the window's width
           decides, for the canvas would move under the pointer if a name or a hint changing
-          length could grow the header. What does not fit a row scrolls along it instead. */}
+          length could grow the header. What does not fit a row scrolls along it instead. A
+          phone's few actions stay beside the name. */}
       <header
         data-testid={headerTestId}
-        className="flex shrink-0 items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2 max-lg:flex-wrap"
+        className="flex shrink-0 items-center gap-x-3 gap-y-2 border-b border-line px-4 py-2 max-lg:flex-wrap phone:flex-nowrap phone:px-3 phone:py-1"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-3 overflow-x-auto whitespace-nowrap no-scrollbar max-lg:basis-full">
+        <div className="flex min-w-0 flex-1 items-center gap-3 overflow-x-auto whitespace-nowrap no-scrollbar max-lg:basis-full phone:basis-0 phone:gap-1.5">
           {header.left}
         </div>
         {header.actions && (
-          <div className="flex min-w-0 items-center gap-2 overflow-x-auto no-scrollbar max-lg:basis-full">
+          <div className="flex min-w-0 items-center gap-2 overflow-x-auto no-scrollbar max-lg:basis-full phone:shrink-0 phone:basis-auto">
             {header.actions}
           </div>
         )}

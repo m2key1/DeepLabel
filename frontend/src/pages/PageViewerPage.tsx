@@ -49,6 +49,7 @@ import { Segmented } from '../components/ui/Segmented'
 import {
   BoxZoomIcon, KeyboardIcon, PanelIcon, PenIcon, PolygonIcon, RereadIcon, RevertIcon, RotateIcon, TrashIcon, TurnedBoxIcon,
   UprightBoxIcon,
+  ChevronIcon,
 } from '../components/icons'
 import { boxChrome } from '../components/chrome'
 import { Splitter } from '../components/ui/Splitter'
@@ -64,6 +65,7 @@ import { RemoveReadingsDialog } from '../components/job/RemoveReadingsDialog'
 import { RunMenu } from '../components/viewer/RunMenu'
 import { LlmReadDialog } from '../components/job/LlmReadDialog'
 import { CopyImageButton } from '../components/CopyImageButton'
+import { PhoneKeys } from '../components/viewer/PhoneKeys'
 import { ScanSheet } from '../components/viewer/ScanSheet'
 import { useHasTouch, useIsPhone } from '../hooks/useMediaQuery'
 import { OrderOverlay } from '../components/viewer/OrderOverlay'
@@ -368,9 +370,10 @@ export function PageViewerPage() {
   const [pendingOrient, setPendingOrient] = useState<Map<number, number>>(new Map())
   const [editing, setEditing] = useState(false)
   // A phone reads the page as its lines, without the scan beside them: a line opens its
-  // scan in a sheet instead. Editing keeps the scan, cramped as it is.
+  // scan in a sheet instead. The editor is not for a phone: a tablet turned upright
+  // while editing, narrow enough to be one, gets a note in its place.
   const phone = useIsPhone()
-  const textOnly = phone && !editing
+  const textOnly = phone
   const [sheetFor, setSheetFor] = useState<number | null>(null)
   // Which of selectedId / activeLine the one editor is currently acting on.
   const [selKind, setSelKind] = useState<'element' | 'line'>('element')
@@ -2257,8 +2260,9 @@ export function PageViewerPage() {
   const kbRef = useRef<HTMLDivElement | null>(null)
   const [kbBox, setKbBox] = useState({ width: 0, height: 0, areaWidth: 0, areaHeight: 0 })
   const kbVisible =
-    canEdit && hasKeys &&
+    canEdit && hasKeys && !phone &&
     (keyboardMode === 'show' || (keyboardMode === 'auto' && editingId !== null))
+  const phoneKeys = phone && canEdit && hasKeys && keyboardMode !== 'hide' && editingId !== null
   useLayoutEffect(() => {
     const el = kbRef.current
     const area = el?.parentElement
@@ -2520,13 +2524,15 @@ export function PageViewerPage() {
     }
   }
 
+  // From the open page's place, which an annotator's list need not hold: one of someone
+  // else's pages opened from a link.
+  const beside = (delta: 1 | -1) => (openIdx !== undefined && stepPage(orderedPages, openIdx, delta)) || null
+  const gotoPage = (delta: 1 | -1) => {
+    const next = beside(delta)
+    if (next) navigate(`/jobs/${jobId}/pages/${next.id}`)
+  }
+
   useEffect(() => {
-    // From the open page's place, which an annotator's list need not hold: one of someone
-    // else's pages opened from a link.
-    const gotoPage = (delta: 1 | -1) => {
-      const next = openIdx !== undefined && stepPage(orderedPages, openIdx, delta)
-      if (next) navigate(`/jobs/${jobId}/pages/${next.id}`)
-    }
     const onKey = (e: KeyboardEvent) => {
       const t = e.target
       if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return
@@ -3450,7 +3456,7 @@ export function PageViewerPage() {
   const SLOT = 'flex shrink-0 items-center justify-end'
   // Narrow, nothing gives way: the row stacks instead, the reading on a line of its own and
   // the rail right-aligned under it, so the columns still line up down the panel.
-  const ACTION_SLOT = `${SLOT} w-5 pointer-coarse:w-11`
+  const ACTION_SLOT = `${SLOT} w-5 pointer-coarse:w-11 phone:w-9`
   const RAIL_BUTTON = 'rounded text-ink-subtle group-data-[hot]:text-ink-muted'
 
   // Settled by the models agreeing, checked by nobody: review work, and badged as such.
@@ -3518,8 +3524,8 @@ export function PageViewerPage() {
         </span>
       )}
       {/* Narrow, the row stacks: this ends the reading's line, and the rail wraps under it. */}
-      <span aria-hidden="true" className="hidden h-0 basis-full @max-md:block" />
-      <span data-testid="edited-slot" className={`${SLOT} w-14 @max-md:ml-auto`}>
+      <span aria-hidden="true" className={`hidden h-0 basis-full ${phone ? '' : '@max-md:block'}`} />
+      <span data-testid="edited-slot" className={`${SLOT} ${phone ? '' : 'w-14 @max-md:ml-auto'}`}>
         {(isSettled(line) || line.corrected_text !== null) && editingId !== line.id && (
           // The chip that says the line was changed is also how the change is undone.
           <button
@@ -3540,7 +3546,7 @@ export function PageViewerPage() {
           </button>
         )}
       </span>
-      <span className={`${SLOT} w-7`}>
+      <span className={`${SLOT} ${phone ? '' : 'w-7'}`}>
       {line.llm_agree_count >= 2 && (
         // Where the models agree and the local model reads something else is exactly the
         // line worth a person's eyes - and the most useful line to train on.
@@ -3570,8 +3576,8 @@ export function PageViewerPage() {
       >
         {line.confidence !== null ? `${Math.round(line.confidence * 100)}%` : '–'}
       </span>
-      <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-line" />
-      <span className={ACTION_SLOT}>
+      {!phone && <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-line" />}
+      {(!phone || line.needs_ocr) && <span className={ACTION_SLOT}>
         {line.needs_ocr ? (
           <span title="Re-reading…" className="text-accent">
             <svg className="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
@@ -3585,7 +3591,7 @@ export function PageViewerPage() {
             <RereadIcon />
           </button>
         )}
-      </span>
+      </span>}
     </>
   )
 
@@ -3643,7 +3649,7 @@ export function PageViewerPage() {
           e.stopPropagation()
           void attachReading(armed, line.id)
         } : undefined}
-        className={`group flex items-center gap-1.5 rounded px-1 @max-md:flex-wrap @max-md:gap-y-0 ${
+        className={`group flex items-center gap-1.5 rounded px-1 ${phone ? 'border-b border-line/60' : '@max-md:flex-wrap @max-md:gap-y-0'} ${
           over
             ? 'outline outline-2 outline-accent'
             : armed
@@ -3668,7 +3674,8 @@ export function PageViewerPage() {
             <BoxZoomIcon />
           </button>
         )}
-        <span className={ACTION_SLOT}>
+        {/* A phone's row keeps to the text, its check and its scan. */}
+        {!phone && <span className={ACTION_SLOT}>
           {canEditShape && (
             <button type="button" data-testid="delete-line"
                     onClick={(e) => {
@@ -3684,7 +3691,7 @@ export function PageViewerPage() {
               <TrashIcon />
             </button>
           )}
-        </span>
+        </span>}
         <PresenceAvatars entries={onTarget('line', line.id)} />
       </div>
     )
@@ -4207,7 +4214,7 @@ export function PageViewerPage() {
     <EditorShell
       headerTestId="viewer-header"
       wideRail={outlines}
-      style={{ ['--vkbd-h' as string]: `${kbVisible ? kbHeight : 0}px` }}
+      style={{ ['--vkbd-h' as string]: phoneKeys ? '0.5rem' : `${kbVisible ? kbHeight : 0}px` }}
       header={{
         left: (<>
           {page && (
@@ -4345,8 +4352,8 @@ export function PageViewerPage() {
                 </ButtonGroup>}
               </>
             )}
-            <BarDivider />
-            {canEdit && (
+            {!phone && <BarDivider />}
+            {canEdit && !phone && (
               // With no keys there is nothing to show - but taking the control away with
               // them leaves the keyboard with no way back from the page that wants it,
               // so it stays and points at the one place that can fill it.
@@ -4373,7 +4380,8 @@ export function PageViewerPage() {
             >
               <PanelIcon collapsed={ocrFrac <= 0.03} />
             </Button>}
-            {canEditShape && (
+            {/* Left out on a phone, where the editor has no room. */}
+            {canEditShape && !phone && (
               <ButtonGroup aria-label="Mode">
                 <GroupButton on={!editing} onClick={() => setEditing(false)} title="Look and read - Esc">
                   View
@@ -4386,8 +4394,17 @@ export function PageViewerPage() {
             )}
         </>),
       }}
-      rail={editing ? classRail() : null}
-      canvas={<>
+      rail={editing && !phone ? classRail() : null}
+      canvas={phone && editing ? (
+        <div data-testid="phone-edit-note" className="m-auto max-w-xs p-6 text-center">
+          <p className="text-sm font-medium">Editing boxes and lines needs a larger screen</p>
+          <p className="mb-4 mt-1 text-sm text-ink-muted">
+            Open this page on a tablet or a computer to draw. Here you can read, correct and check the text.
+          </p>
+          <Button onClick={() => setEditing(false)}>Back to the text</Button>
+        </div>
+      ) : <>
+      {phoneKeys && <PhoneKeys keys={palette} onInsert={insertChar} />}
       {error && <p role="alert" className="mx-3 mt-3 shrink-0 text-sm text-danger">{error}</p>}
       {conflict && (
         <div className="mx-3 mt-3 shrink-0">
@@ -4508,7 +4525,7 @@ export function PageViewerPage() {
           ))}
         </div>
       )}
-      <div className="flex min-h-0 flex-1 gap-2 p-3" style={{ paddingBottom: 'calc(var(--vkbd-h) + 0.75rem)' }}>
+      <div className="flex min-h-0 flex-1 gap-2 p-3 phone:p-0" style={{ paddingBottom: `calc(var(--vkbd-h) + ${phone ? '0rem' : '0.75rem'})` }}>
       <div ref={contentRef} className="relative min-w-0 flex-1 overflow-hidden">
         {page && stage !== 'enter' && !textOnly && (
           <Splitter
@@ -4622,7 +4639,7 @@ export function PageViewerPage() {
           <section id="ocr-panel" style={{ width: textOnly ? '100%' : `${ocrFrac * (200 / 3)}%` }}
                    className={`h-full shrink-0 ${textOnly ? '' : 'pl-1.5'}`}>
             {!inElement ? (
-              <div className={`flex h-full flex-col overflow-hidden p-3 ${boxChrome}`}>
+              <div className={`flex h-full flex-col overflow-hidden p-3 phone:rounded-none phone:border-0 phone:px-2 phone:py-1 ${boxChrome}`}>
                 {page && job && (
                   <PageReview pageId={page.id} review={page.review} keying={page.keying} me={user ?? ''}
                               assignees={page.keying?.keyers ?? (pageAssignee ? [pageAssignee] : [])}
@@ -4782,6 +4799,17 @@ export function PageViewerPage() {
             reset: () => setScale(1),
             readoutRef,
           }}
+          pager={phone && (
+            <div className="flex items-center gap-1">
+              <Button variant="ghost" size="icon" aria-label="Previous page" disabled={!beside(-1)}
+                      onClick={() => gotoPage(-1)}><ChevronIcon dir="left" /></Button>
+              <span data-testid="page-at" className="tabular-nums">
+                Page {page ? page.idx + 1 : '-'}{job ? ` of ${job.pages_live}` : ''}
+              </span>
+              <Button variant="ghost" size="icon" aria-label="Next page" disabled={!beside(1)}
+                      onClick={() => gotoPage(1)}><ChevronIcon dir="right" /></Button>
+            </div>
+          )}
           sentence={sentence}
           notice={erasedNotice}
           keys="Ctrl+Z undo · Ctrl+Shift+Z redo · Alt/middle-drag pans · Ctrl+wheel zooms · Shift+wheel scrolls left/right"

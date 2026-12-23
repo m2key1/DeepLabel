@@ -482,10 +482,11 @@ function Transcript({ jobId }: { jobId: string }) {
         </button>
       )}
       {!bare && (
-      <header className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2 xl:flex-nowrap">
-        <h1 className="min-w-0 truncate text-base font-semibold" title={name}>{name}</h1>
-        <DatasetViews jobId={jobId} active="transcript" className="shrink-0" />
-        <span className="shrink-0 text-sm text-ink-muted" data-testid="transcript-counts">
+      <header data-testid="transcript-header"
+              className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2 xl:flex-nowrap phone:gap-x-2 phone:gap-y-1 phone:px-3 phone:py-1">
+        <h1 className="min-w-0 truncate text-base font-semibold phone:flex-1" title={name}>{name}</h1>
+        <DatasetViews jobId={jobId} active="transcript" className="shrink-0 phone:order-1 phone:basis-full" />
+        <span className="shrink-0 text-sm text-ink-muted phone:text-xs" data-testid="transcript-counts">
           {checkedCount}/{lineCount} lines reviewed
         </span>
         <Input
@@ -496,10 +497,10 @@ function Transcript({ jobId }: { jobId: string }) {
           data-testid="transcript-search"
           placeholder="Search - near spellings count"
           title="Finds lines that read like this, so a name the scan spells differently is still found. Press / to come back here"
-          className="w-56 shrink-0"
+          className="w-56 shrink-0 phone:order-2 phone:w-auto phone:shrink phone:grow phone:basis-48"
         />
         <Segmented
-          className="shrink-0"
+          className={`shrink-0 phone:order-3 ${needle ? '' : 'phone:hidden'}`}
           value={mode}
           onChange={setMode}
           options={SEARCH_MODES}
@@ -507,7 +508,7 @@ function Transcript({ jobId }: { jobId: string }) {
         {needle && (
           <>
             {found > 0 ? (
-              <span data-testid="transcript-found" aria-live="polite" className="flex shrink-0 items-center gap-0.5">
+              <span data-testid="transcript-found" aria-live="polite" className="flex shrink-0 items-center gap-0.5 phone:order-3">
                 <button type="button" aria-label="Previous result" data-testid="transcript-hit-prev"
                         onClick={() => goToHit(-1)} className={stepBtn}>
                   <ChevronIcon dir="left" />
@@ -522,12 +523,12 @@ function Transcript({ jobId }: { jobId: string }) {
               </span>
             ) : (
               <span data-testid="transcript-found" aria-live="polite" title={current?.error}
-                    className={`max-w-72 shrink-0 truncate text-sm ${current?.error ? 'text-danger' : 'text-ink-muted'}`}>
+                    className={`max-w-72 shrink-0 truncate text-sm phone:order-3 ${current?.error ? 'text-danger' : 'text-ink-muted'}`}>
                 {current?.error
                   ?? (searching ? 'searching' : unusable ? 'not a pattern yet' : '0 lines')}
               </span>
             )}
-            <label className="flex shrink-0 items-center gap-1.5 text-sm text-ink-muted">
+            <label className="flex shrink-0 items-center gap-1.5 text-sm text-ink-muted phone:order-3 phone:gap-0 phone:text-xs">
               <Check
                 checked={hitsOnly}
                 onChange={(e) => setHitsOnly(e.target.checked)}
@@ -536,7 +537,7 @@ function Transcript({ jobId }: { jobId: string }) {
             </label>
           </>
         )}
-        <label className="ml-auto flex shrink-0 items-center gap-1.5 text-sm text-ink-muted">
+        <label className="ml-auto flex shrink-0 items-center gap-1.5 text-sm text-ink-muted phone:order-2 phone:gap-0 phone:text-xs">
           <Check
             checked={reviewedOnly}
             onChange={(e) => setReviewedOnly(e.target.checked)}
@@ -728,15 +729,15 @@ function Transcript({ jobId }: { jobId: string }) {
               ))}
             </div>
           ) : page ? (
-            <article className="mx-auto max-w-[calc(80ch+10rem)] px-8 pb-28 pt-8 font-serif">
-              <h2 className="mb-6 font-sans text-xs font-medium uppercase tracking-widest text-ink-subtle">
+            <article className="mx-auto max-w-[calc(80ch+10rem)] px-8 pb-28 pt-8 font-serif phone:px-3 phone:pt-3">
+              <h2 className="mb-6 phone:mb-3 font-sans text-xs font-medium uppercase tracking-widest text-ink-subtle">
                 Page {page.idx + 1}
               </h2>
               {blocks.map((block) => (
                 <section
                   key={block.key}
                   data-testid="transcript-block"
-                  className="mb-7 grid grid-cols-[5rem_minmax(0,80ch)] gap-x-4 max-sm:grid-cols-1 max-sm:gap-y-1"
+                  className="mb-7 phone:mb-4 grid grid-cols-[5rem_minmax(0,80ch)] gap-x-4 max-sm:grid-cols-1 max-sm:gap-y-1"
                 >
                   <p className="sticky top-3 self-start pt-2 text-right font-sans text-[10px] font-medium uppercase tracking-wider text-ink-subtle max-sm:static max-sm:text-left">
                     {block.label}

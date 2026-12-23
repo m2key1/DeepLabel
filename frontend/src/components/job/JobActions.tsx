@@ -93,7 +93,7 @@ export function JobActions(p: JobActionsProps) {
           </div>
         )}
       </div>
-      {p.canWork && <div className="relative">
+      {p.canWork && <div className="relative phone:hidden">
         <Button
           size="xs"
           aria-label="Download"

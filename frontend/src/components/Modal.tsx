@@ -51,7 +51,7 @@ export function Modal({ title, width = 'md', onClose, children }: {
           wrapper's padding, and its own scrollbar. The one panel that outgrew even
           that is a page now. */}
       <div ref={panel} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}
-           className={`max-h-[calc(100vh-2rem)] w-full ${WIDTHS[width]} overflow-y-auto ${cardChrome} p-4 focus:outline-none`}>
+           className={`max-h-[calc(100dvh-2rem)] w-full ${WIDTHS[width]} overflow-y-auto ${cardChrome} p-4 focus:outline-none`}>
         <h2 id={titleId} className="mb-2 font-serif text-base font-semibold">{title}</h2>
         {children}
       </div>

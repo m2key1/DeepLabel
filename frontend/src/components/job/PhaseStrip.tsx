@@ -97,7 +97,7 @@ export function PhaseStrip({ job }: { job: Phased }) {
   return (
     <div className="relative inline-block max-w-full">
     <div data-testid="phase-strip" data-status={job.status} role="list" aria-label="Pipeline"
-         className="inline-flex max-w-full flex-wrap items-center divide-x divide-line overflow-hidden rounded border border-line-strong bg-surface text-[11px]">
+         className="inline-flex max-w-full flex-wrap items-center phone:flex-nowrap phone:overflow-x-auto phone:no-scrollbar divide-x divide-line overflow-hidden rounded border border-line-strong bg-surface text-[11px]">
       {showStatus && (
         <span role="listitem" className="flex items-center px-1.5">
           {errorButton('Failed')
@@ -110,14 +110,14 @@ export function PhaseStrip({ job }: { job: Phased }) {
         const opener = state === 'failed' ? errorButton(`${p.label} failed`) : null
         const Step = opener ? 'button' : 'span'
         return (
-          <span key={p.key} role="listitem" data-phase={p.key} data-state={state} className="flex">
+          <span key={p.key} role="listitem" data-phase={p.key} data-state={state} className="flex shrink-0">
           <Step {...(opener ? { ...opener, 'data-testid': 'phase-error-open' } : {})}
-                className={`flex items-center gap-1.5 px-2.5 py-0.5 ${STEP_LOOK[state]} ${
+                className={`flex items-center gap-1.5 px-2.5 py-0.5 phone:gap-1 phone:px-1.5 phone:py-1 ${STEP_LOOK[state]} ${
                   opener ? 'cursor-pointer hover:bg-danger/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-danger' : ''}`}>
             <StepMark state={state} />
             <span className="font-medium">{p.label}</span>
             {state === 'skipped' ? (
-              <span className="italic">skipped</span>
+              <span className="italic phone:sr-only">skipped</span>
             ) : (
               <>
                 {state === 'running' && (

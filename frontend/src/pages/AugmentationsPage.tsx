@@ -7,7 +7,7 @@ import {
 import type { AugmentPipeline, AugmentSpec, Job, ModelTask } from '../api'
 import { useAuth } from '../auth'
 import { PipelineEditor } from '../components/augment/PipelineEditor'
-import { useCrumb } from '../components/NavBar'
+import { MODELS_CRUMB, useCrumb } from '../components/NavBar'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { useAutoClear } from '../messages'
@@ -28,14 +28,14 @@ const inputClass = controlClass('md', 'w-full')
 
 /** Each trainer's stacks on a tab of its own, as each is handed different material. */
 export function AugmentationsPage() {
-  useCrumb('Augmentations')
+  useCrumb('Augmentations', MODELS_CRUMB)
   const [params, setParams] = useSearchParams()
   const task = TASKS.find((t) => t.id === params.get('task')) ?? TASKS[0]
   return (
-    <div className="w-full px-6 py-6">
+    <div className="w-full px-6 py-6 phone:px-3 phone:py-3">
       <PageHeader
         title="Augmentations"
-        actions={<Link to="/models" className={buttonClass()}>Back to models</Link>}
+        actions={<Link to="/models" className={`${buttonClass()} phone:hidden`}>Back to models</Link>}
       >
         Stacks of image transforms a training applies to {task.material}. Pipelines are yours alone; the
         one an admin marks as the default is what every training form offers as Default.

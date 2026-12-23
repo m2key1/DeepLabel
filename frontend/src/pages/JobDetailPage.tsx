@@ -260,7 +260,7 @@ const LINE_COLUMNS: Column[] = MAP_COLUMNS.map((c) =>
 // widths, so each knows where the one before it ends.
 const PINNED = 'max-md:sticky max-md:z-10 max-md:bg-surface'
 const PIN = {
-  check: `${PINNED} max-md:left-0 max-md:w-11 max-md:min-w-11`,
+  check: `${PINNED} max-md:left-0 max-md:w-11 max-md:min-w-11 phone:text-center`,
   image: `${PINNED} max-md:left-11 max-md:w-16 max-md:min-w-16`,
   number: `${PINNED} max-md:left-27`,
 }
@@ -1151,10 +1151,10 @@ function JobDetailView({ jobId }: { jobId: string }) {
       )}
       {/* One row per kind: what can be done, what the dataset is, where it stands, and
           the ways into it. */}
-      <header className={`mb-3 border-b border-line ${isMap ? 'pb-2' : ''}`}>
+      <header className={`mb-3 phone:mb-2 border-b border-line ${isMap ? 'pb-2' : ''}`}>
         <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
-          <div className="min-w-0 flex-1">
-            <h1 className="font-serif text-xl font-semibold">{job.name}</h1>
+          <div className="min-w-0 flex-1 max-md:basis-full">
+            <h1 className="break-words font-serif text-xl font-semibold phone:text-lg phone:leading-6">{job.name}</h1>
             <p data-testid="job-meta" className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-ink-muted">
               <Avatar name={job.owner} size="xs" />
               <span title="Owner">{job.owner}</span>
@@ -1185,7 +1185,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
                   title="Walk every unchecked line below the confidence threshold"
                   className="bg-accent px-2.5 py-1 text-xs font-medium text-on-accent hover:brightness-110 disabled:cursor-default disabled:bg-surface disabled:text-ink-subtle disabled:hover:brightness-100"
                 >
-                  {review ? `Review ${review.total} flagged` : 'Review…'}
+                  {review ? <>Review {review.total} <span className="phone:sr-only">flagged</span></> : 'Review…'}
                 </button>
                 <select
                   value={maxConf}
@@ -1206,7 +1206,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
               </div>
             )}
             {/* Everything right of here is Editor and up: running, exporting, settings. */}
-            {canWork && <BarDivider />}
+            {canWork && <span className="phone:hidden"><BarDivider /></span>}
             {canWork && uploading && (
               <Button
                 size="xs"
@@ -1366,7 +1366,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
                     setExportOpen((v) => !v)
                   }}
                 >
-                  <DownloadIcon /> Export <CaretIcon />
+                  <DownloadIcon /> <span className="phone:sr-only">Export</span> <CaretIcon />
                 </Button>
                 {exportOpen && (
                   <div className={`absolute right-0 top-full z-10 mt-1 overflow-hidden ${popoverChrome}`}>
@@ -1434,8 +1434,10 @@ function JobDetailView({ jobId }: { jobId: string }) {
             />
           </div>
         </div>
-        <div data-testid="job-state" className="mt-2.5 flex flex-wrap items-center gap-1.5">
+        <div data-testid="job-state" className="mt-2.5 flex flex-wrap items-center gap-1.5 phone:mt-2">
           <PhaseStrip job={job} />
+          {/* On a phone one row that scrolls along, rather than three. */}
+          <div className="contents phone:flex phone:w-full phone:items-center phone:gap-1.5 phone:overflow-x-auto phone:no-scrollbar phone:*:min-h-9">
           <ReviewProgress done={job.pages_checked ?? 0} total={(isMap ? job.tiles_total : job.pages_live) ?? 0}
                           unit={isMap ? 'tiles reviewed' : 'pages with every line checked'} />
           <RightsChip jobId={jobId} status={job.rights_status ?? null} canEdit={canWork}
@@ -1472,6 +1474,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
               Complete
             </Badge>
           )}
+          </div>
         </div>
         {!!job.unreadable?.length && (
           <UnreadablePages pages={job.unreadable} onRetry={canWork && !active ? async () => {
@@ -1492,7 +1495,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
             {notice}
           </p>
         )}
-        {!isMap && <DatasetViews jobId={jobId} active="pages" className="mt-2" />}
+        {!isMap && <DatasetViews jobId={jobId} active="pages" className="mt-2 phone:mt-1" />}
       </header>
       {rerunOpen && (
         <RerunDialog jobId={jobId} jobName={job.name} layoutOn={job.run_layout} notRun={notRun ?? undefined}
@@ -1688,7 +1691,9 @@ function JobDetailView({ jobId }: { jobId: string }) {
       <div className="flex gap-4">
       <div className="min-w-0 flex-1">
       {(job.pages_live ?? 0) > 0 && (
-        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+        <div className="mb-2 flex items-start gap-1.5">
+          <div data-testid="page-filters"
+               className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 phone:flex-nowrap phone:overflow-x-auto phone:no-scrollbar">
           {[...filters, ...(runFilter ? [runFilter] : [])].map((f) => {
             const count = f === runFilter ? matched : chipCounts[f.key] ?? 0
             const active = filter.key === f.key
@@ -1700,7 +1705,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
                 key={f.key}
                 data-testid={`page-filter-${f.key}`}
                 onClick={() => setFilter(f.key)}
-                className={`inline-flex items-center gap-1 rounded-full border py-0.5 text-xs ${
+                className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border py-0.5 text-xs ${
                   f.person ? 'pl-0.5 pr-2.5' : 'px-2.5'} ${
                   active
                     ? 'border-accent bg-accent-wash font-medium text-accent-ink'
@@ -1712,7 +1717,8 @@ function JobDetailView({ jobId }: { jobId: string }) {
               </button>
             )
           })}
-          <div className="relative ml-auto">
+          </div>
+          <div className="relative shrink-0 phone:hidden">
             <button
               data-testid="page-columns"
               {...menuTrigger(columnsOpen)}

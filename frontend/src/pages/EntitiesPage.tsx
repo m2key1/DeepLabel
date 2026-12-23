@@ -15,6 +15,7 @@ import { useCrumb } from '../components/NavBar'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Field'
+import { useIsPhone } from '../hooks/useMediaQuery'
 import { Splitter } from '../components/ui/Splitter'
 import { LineInk } from '../components/viewer/LineInk'
 import { displayed } from '../lib/text'
@@ -217,6 +218,8 @@ function EntitiesView({ jobId }: { jobId: string }) {
   const [entities, setEntities] = useState<EntitySpan[]>([])
   const [selection, setSelection] = useState<PendingSelection | null>(null)
   const [activeEntityId, setActiveEntityId] = useState<number | null>(null)
+  // As in the transcript, a phone shows the text alone.
+  const phone = useIsPhone()
   const [hoverPoly, setHoverPoly] = useState<number[][] | null>(null)
   const [split, setSplit] = useState(0.46)
   const [models, setModels] = useState<LlmModel[]>([])
@@ -524,12 +527,12 @@ function EntitiesView({ jobId }: { jobId: string }) {
   }, [entities, filterClassId, filterQuery])
 
   return (
-    <div className="flex h-[calc(100vh-3rem)] flex-col bg-ground text-ink" data-testid="entities-page">
-      <div className="flex flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-1.5">
+    <div className="flex h-full flex-col bg-ground text-ink" data-testid="entities-page">
+      <div className="flex flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-1.5 phone:gap-y-1 phone:px-3 phone:py-1">
         <DatasetViews jobId={jobId} active="entities" />
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2 phone:w-full phone:flex-nowrap phone:overflow-x-auto phone:no-scrollbar">
           {pages && pages.length > 0 && (
-            <div className="flex items-center gap-1.5 text-xs">
+            <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs">
               <Button size="xs" disabled={pageIdx <= 0} onClick={() => setPageIdx((i) => Math.max(0, i - 1))}
                       data-testid="entities-prev-page">
                 Prev
@@ -578,7 +581,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
               Classes
             </Button>
           )}
-          <div className="flex items-center gap-1" data-testid="entities-exports">
+          {canEdit && <div className="flex items-center gap-1 phone:hidden" data-testid="entities-exports">
             <a href={entityExportUrl(jobId, 'tei')} download
                className="rounded border border-line-strong bg-surface px-2 py-1 text-xs text-ink hover:border-accent">
               TEI
@@ -591,7 +594,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
                className="rounded border border-line-strong bg-surface px-2 py-1 text-xs text-ink hover:border-accent">
               BIO
             </a>
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -609,7 +612,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
       ) : (
         <div ref={bodyRef} className="flex min-h-0 flex-1">
           <div style={{ width: `${split * 100}%` }}
-               className="relative flex min-w-0 items-center justify-center overflow-hidden bg-raised p-4">
+               className={`relative min-w-0 items-center justify-center overflow-hidden bg-raised p-4 ${phone ? 'hidden' : 'flex'}`}>
             {pageData && (
               <div className="relative flex h-full w-full items-center justify-center">
                 <img
@@ -626,6 +629,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
 
           <Splitter
             orientation="vertical"
+            className={phone ? 'hidden' : ''}
             onPointerDown={(e) => {
               e.preventDefault()
               const move = (ev: PointerEvent) => {
@@ -646,8 +650,8 @@ function EntitiesView({ jobId }: { jobId: string }) {
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface">
             {/* Entity class palette */}
-            <div className="border-b border-line px-4 py-2" data-testid="entity-palette">
-              <div className="flex flex-wrap items-center gap-1.5">
+            <div className="border-b border-line px-4 py-2 phone:px-3 phone:py-1" data-testid="entity-palette">
+              <div className="flex flex-wrap items-center gap-1.5 phone:flex-nowrap phone:overflow-x-auto phone:no-scrollbar">
                 {classes.map((cls) => (
                   <button
                     key={cls.id}
@@ -658,7 +662,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
                     onMouseDown={(e) => e.preventDefault()}
                     onPointerDown={(e) => e.preventDefault()}
                     onClick={() => void applyClassToSelection(cls)}
-                    className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium text-ink transition disabled:cursor-default disabled:opacity-75"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium text-ink transition disabled:cursor-default disabled:opacity-75"
                     style={{
                       borderColor: cls.color,
                       backgroundColor: `${cls.color}22`,
@@ -675,6 +679,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
               <p className="mt-1.5 text-xs text-ink-muted" data-testid="entity-selection-hint">
                 {selection
                   ? `Selected "${selection.text.slice(0, 60)}${selection.text.length > 60 ? '…' : ''}" - click a class above or press its key.`
+                  : phone ? 'Select text below, then tap a class.'
                   : 'Select text across one or more lines below, then click a class or press its shortcut key.'}
               </p>
             </div>
@@ -685,7 +690,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
               onMouseUp={captureSelection}
               onKeyUp={captureSelection}
               data-testid="entities-text"
-              className="min-h-0 flex-1 overflow-y-auto px-5 py-4 font-serif text-[15px] leading-relaxed"
+              className="min-h-0 flex-1 overflow-y-auto px-5 py-4 phone:px-2 phone:py-2 font-serif text-[15px] leading-relaxed"
             >
               {orderedLines.length === 0 ? (
                 <p className="font-sans text-sm text-ink-muted">No transcribed lines on this page yet.</p>
@@ -747,7 +752,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
             </div>
 
             {/* Entities on this page */}
-            <div className="max-h-56 overflow-y-auto border-t border-line bg-ground/40 px-4 py-2.5"
+            <div className="max-h-56 phone:max-h-32 overflow-y-auto border-t border-line bg-ground/40 px-4 py-2.5"
                  data-testid="entity-list">
               <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
                 <span className="font-medium text-ink">

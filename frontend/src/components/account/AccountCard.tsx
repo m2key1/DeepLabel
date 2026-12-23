@@ -19,7 +19,7 @@ export function AccountCard({ title, testid, onSubmit, footer, children }: {
   )
   const card = `${cardChrome} space-y-4 p-6`
   return (
-    <main className="flex min-h-screen justify-center bg-ground px-4 pb-12 pt-[18vh]">
+    <main className="flex min-h-dvh justify-center bg-ground px-4 pb-12 pt-[18vh] phone:pt-10">
       <div className="w-full max-w-sm">
         <h1 className="mb-6 text-center font-serif text-2xl font-semibold text-ink">DeepLabel</h1>
         {onSubmit ? (

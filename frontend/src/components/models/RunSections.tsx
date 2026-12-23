@@ -126,7 +126,7 @@ export function TrainedOn({ run, preflight, evaluationFor }: {
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr className={tableHeadRow}>
-              <th className="px-3 py-2 font-semibold">Dataset</th>
+              <th className="px-3 py-2 font-semibold phone:min-w-44">Dataset</th>
               <th className="px-3 py-2 text-right font-semibold">Pages</th>
               <th className="px-3 py-2 text-right font-semibold">Training {unit}</th>
               <th className="px-3 py-2 text-right font-semibold">Validation {unit}</th>

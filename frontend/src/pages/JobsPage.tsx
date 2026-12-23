@@ -40,7 +40,7 @@ import { Button, GroupButton, buttonClass } from '../components/ui/Button'
 import { Check } from '../components/ui/Field'
 import { NoteTag } from '../components/NoteTag'
 import { TestDataChip } from '../components/TestPage'
-import { CaretIcon, CheckIcon, FilterIcon, FolderIcon, FolderPlusIcon, KebabIcon, LockIcon, PlusIcon }
+import { CaretIcon, CheckIcon, FilterIcon, FolderIcon, FolderPlusIcon, KebabIcon, LockIcon, PlusIcon, SidebarIcon }
   from '../components/icons'
 import { ActionMenu } from '../components/job/ActionMenu'
 import { useDropPlacement } from '../components/ui/dropPlacement'
@@ -325,12 +325,13 @@ export function JobsPage() {
       return next
     }, { replace: true })
   }
-  const view = params.get('view') === 'cards' ? 'cards' : 'table'
+  const narrow = useIsNarrow()
+  // The table's columns do not fit a narrow list, so there every dataset is a card.
+  const view = narrow || params.get('view') === 'cards' ? 'cards' : 'table'
   const setView = (value: 'table' | 'cards') => param('view', value, 'table')
   const [columns, setColumns] = useState<string[]>(loadColumns)
   // Per browser, like the column picker: how much room one person gives the rail is not
   // everyone's business, and /api/settings is shared - see the note on collapsed groups.
-  const narrow = useIsNarrow()
   const [drawer, setDrawer] = useState(false)
   const [railShut, setRailShutState] = useState(
     () => localStorage.getItem(RAIL_KEY) === '1')
@@ -343,7 +344,7 @@ export function JobsPage() {
     }
   }
   const [people, setPeople] = useState<string[]>([])
-  const [toolbarMenu, setToolbarMenu] = useState<'columns' | 'sort' | 'groupby' | 'filter' | null>(null)
+  const [toolbarMenu, setToolbarMenu] = useState<'columns' | 'sort' | 'groupby' | 'filter' | 'list' | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [pending, setPending] = useState<
     { action: BulkAction; phase?: string; ids: string[]; label: string
@@ -547,7 +548,8 @@ export function JobsPage() {
   // table's own room, which is what decides whether a column fits - the rail folding is
   // as much a change to that as the window resizing.
   const shown = columnsForWidth(COLUMNS.filter((c) => columns.includes(c.key)), listWidth)
-  const { widths, overflows } = columnWidths(shown, listWidth)
+  const { widths, overflows: tableOverflows } = columnWidths(shown, listWidth)
+  const overflows = view === 'table' ? tableOverflows : null
 
   // Folding is a casual click and saving rewrites the whole settings document, so a burst
   // of folding is written once when it stops rather than once per section.
@@ -930,8 +932,8 @@ export function JobsPage() {
     return (
       <div key={job.id} data-testid="job-card" data-status={job.status} {...dragSource(job.id)}
            className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line border-l-4 ${
-             surface(job)} px-3 py-2 ${STATUS_ACCENT[STATUS_TONE[job.status]]}`}>
-        <div className="flex min-w-40 flex-1 items-center gap-2">
+             surface(job)} px-3 py-2 max-md:gap-y-0 max-md:py-1 max-md:pl-1 max-md:pr-2 ${STATUS_ACCENT[STATUS_TONE[job.status]]}`}>
+        <div className="flex min-w-40 flex-1 items-center gap-2 max-md:basis-full max-md:gap-1">
           {selectBox(job)}
           {nameCell(job)}
           <span className="ml-auto flex shrink-0 items-center gap-2">
@@ -943,7 +945,7 @@ export function JobsPage() {
             {job.status !== 'done' && <StatusBadge status={job.status} />}
           </span>
         </div>
-        <div className="order-last flex w-full items-center gap-2">
+        <div className="flex w-full items-center gap-2 max-md:w-auto max-md:min-w-0 max-md:flex-1 max-md:pl-2 md:order-last">
           {active ? <RunningProgress job={job} /> : <AnnotationProgress job={job} />}
         </div>
         <JobActions {...actionsFor(job)} />
@@ -1007,9 +1009,14 @@ export function JobsPage() {
     const canSettle = rows.length > 0 && canWorkAny(rows.map((j) => j.id))
     const zone = group ? dropZone({ groupId: group.id, name: group.name }) : null
     const ground = zone?.lit ? DROP_LIT : 'bg-raised'
+    const runOver = (r: (typeof RUNS)[number]) => void askBulk(
+      r.key, rows.map((j) => j.id), `${title} - all ${rows.length} datasets`, r.phase)
+    const startRename = (of: Group) => { setGroupDraft(of.name); setRenamingGroup(of.id) }
+    const mayDelete = group && canManage && (group.can_delete ?? (isAdmin || group.owner === user))
+    const mayAdd = group && canEdit && takesNewDatasets(group, user, isAdmin)
     return (
       <div data-testid="section-header" {...zone?.props}
-           className={`mb-1 flex items-center gap-2 border-b border-line px-2 py-1 ${ground}`}>
+           className={`mb-1 flex items-center gap-2 border-b border-line px-2 py-1 md:max-lg:flex-wrap ${ground}`}>
         {/* The group's name travels with the pinned dataset column, so a scrolled-right
             table still says which group these rows belong to. */}
         <div className={`flex min-w-0 items-center gap-2 ${
@@ -1028,10 +1035,10 @@ export function JobsPage() {
             <span data-testid="sandbox-private" className={chipClass()}
                   title={group.sandbox_of === user ? 'Only you see it' : `Only ${group.sandbox_of} sees it, and admins`}>
               <LockIcon />
-              Private
+              {!narrow && 'Private'}
             </span>
           )}
-          {prefix && (
+          {prefix && !narrow && (
             <span data-testid="shared-prefix" title={`Every name here starts with ${prefix}`}
                   className="shrink-0 rounded border border-dashed border-line px-1.5 font-mono text-[10px] text-ink-subtle">
               {prefix}
@@ -1059,7 +1066,7 @@ export function JobsPage() {
             </span>
           )}
         </div>
-        {group && (group.shared_with?.length ?? 0) > 0 && (canManage ? (
+        {group && !narrow && (group.shared_with?.length ?? 0) > 0 && (canManage ? (
           <button data-testid="group-shared" title={`Members: ${group.shared_with.join(', ')}`}
                   onClick={() => setMembersOf({ kind: 'workspace', group })}
                   className="shrink-0 whitespace-nowrap text-xs text-ink-subtle hover:text-accent-ink hover:underline">
@@ -1071,8 +1078,29 @@ export function JobsPage() {
             {memberCount(group)}
           </span>
         ))}
-        <span className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap">
-          {group && canEdit && takesNewDatasets(group, user, isAdmin) && (
+        {narrow ? (
+          <span className="ml-auto shrink-0">
+            <ActionMenu trigger={<KebabIcon />} testId="workspace-menu" label={`Actions for ${title}`}
+                        title={`What to do with ${title}`} actions={[
+              ...(mayAdd ? [{ label: newDatasetTitle(group, user), testId: 'new-dataset-in',
+                              onSelect: () => navigate(newDatasetIn(group)) }] : []),
+              ...(rows.length > 0 ? [{ label: 'Select all', onSelect: () => selectMany(rows.map((j) => j.id)) }] : []),
+              ...(canSettle ? RUNS.map((r) => ({ label: r.label, hint: `Over all ${rows.length} datasets`,
+                                                 onSelect: () => runOver(r) })) : []),
+              ...(group && canManage ? [
+                { label: 'New folder', testId: 'folder-new',
+                  onSelect: () => setFolderAction({ kind: 'new', group, parent: null }) },
+                { label: 'Members…', hint: memberCount(group), testId: 'group-members',
+                  onSelect: () => setMembersOf({ kind: 'workspace', group }) },
+              ] : []),
+              ...(group && canSettle ? [{ label: 'Settings…', testId: 'group-settings',
+                                          onSelect: () => setSettingsGroup(group) }] : []),
+              ...(group && canManage ? [{ label: 'Rename', onSelect: () => startRename(group) }] : []),
+              ...(mayDelete ? [{ label: 'Delete', danger: true, onSelect: () => onDeleteGroup(group) }] : []),
+            ]} />
+          </span>
+        ) : <span className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap">
+          {mayAdd && (
             <Link to={newDatasetIn(group)} data-testid="new-dataset-in" title={newDatasetTitle(group, user)}
                   aria-label={newDatasetTitle(group, user)} className={buttonClass({ variant: 'ghost', size: 'xs' })}>
               <PlusIcon />
@@ -1101,9 +1129,7 @@ export function JobsPage() {
                      className={`${groupPlacement.className} right-0 z-20 w-44 overflow-hidden ${popoverChrome} py-1`}>
                   {RUNS.map((r) => (
                     <button key={r.label} className={menuItem}
-                            onClick={() => void askBulk(
-                              r.key, rows.map((j) => j.id),
-                              `${title} - all ${rows.length} datasets`, r.phase)}>
+                            onClick={() => runOver(r)}>
                       {r.label}
                     </button>
                   ))}
@@ -1136,20 +1162,17 @@ export function JobsPage() {
           )}
           {group && canManage && renamingGroup !== group.id && (
             <>
-              <Button variant="ghost" size="xs" onClick={() => {
-                setGroupDraft(group.name)
-                setRenamingGroup(group.id)
-              }}>
+              <Button variant="ghost" size="xs" onClick={() => startRename(group)}>
                 Rename
               </Button>
-              {(group.can_delete ?? (isAdmin || group.owner === user)) && (
+              {mayDelete && (
                 <Button variant="ghost" size="xs" onClick={() => onDeleteGroup(group)}>
                   Delete
                 </Button>
               )}
             </>
           )}
-        </span>
+        </span>}
       </div>
     )
   }
@@ -1179,8 +1202,62 @@ export function JobsPage() {
   const filterHeading = 'px-2 pb-0.5 pt-1.5 text-[10px] font-medium uppercase tracking-wide text-ink-subtle'
   const joined = 'flex shrink-0 divide-x divide-line-strong rounded border border-line-strong'
 
+  const startWorkspace = () => { setGroupDraft(''); setCreatingGroup(true) }
+  const newWorkspaceName = (
+    <input
+      autoFocus
+      value={groupDraft}
+      placeholder="Workspace name"
+      onChange={(e) => setGroupDraft(e.target.value)}
+      onBlur={submitGroup}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') submitGroup()
+        else if (e.key === 'Escape') setCreatingGroup(false)
+      }}
+      className="h-7 rounded border border-accent bg-ground px-2 text-xs focus:outline-none"
+    />
+  )
+  const choice = (key: string, label: string, on: boolean, pick: () => void) => (
+    <button key={key} role="menuitemradio" aria-checked={on} className={`${menuItem} flex items-center gap-2`}
+            onClick={() => { pick(); setToolbarMenu(null) }}>
+      <span className="w-3 shrink-0 text-accent-ink">{on && <CheckIcon />}</span>
+      {label}
+    </button>
+  )
+  // Narrow, how the list is laid out and a new workspace share one button.
+  const listMenu = (
+    <div className="relative">
+      <Button size="icon" variant="ghost" data-testid="list-menu" aria-label="List options" title="List options"
+              {...menuTrigger(toolbarMenu === 'list')} onClick={openToolbarMenu('list')}>
+        <KebabIcon />
+      </Button>
+      {toolbarMenu === 'list' && (
+        <div role="menu" aria-label="List options"
+             className={`absolute right-0 top-full z-20 mt-1 w-52 overflow-hidden ${popoverChrome} py-1`}>
+          <div className={filterHeading}>Group</div>
+          {GROUP_BYS.map((g) => choice(g.key, g.label, groupBy === g.key, () => setGroupBy(g.key)))}
+          <div className={filterHeading}>Sort</div>
+          {SORTS.map((o) => choice(o.key, o.label, sort === o.key, () => setSort(o.key)))}
+          {canEdit && (
+            <button role="menuitem" className={`${menuItem} mt-1 border-t border-line`}
+                    onClick={() => { setToolbarMenu(null); startWorkspace() }}>
+              New workspace…
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+
   const toolbar = (
-    <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2">
+    <div data-testid="list-toolbar"
+         className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2 max-md:gap-1.5 max-md:px-2 max-md:py-1.5">
+      {narrow && (
+        <Button size="icon" variant="ghost" data-testid="sidebar-expand" aria-label="Show the workspaces"
+                title="Show the workspaces" aria-expanded={drawer} onClick={() => setDrawer(true)}>
+          <SidebarIcon />
+        </Button>
+      )}
       <input
         ref={searchRef}
         id="dataset-search"
@@ -1188,23 +1265,23 @@ export function JobsPage() {
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Search datasets"
         aria-label="Search datasets"
-        className="h-7 min-w-0 flex-1 rounded border border-line bg-ground px-2 text-xs focus:border-accent focus:outline-none sm:max-w-72"
+        className="h-7 min-w-0 flex-1 rounded border border-line bg-ground px-2 text-xs focus:border-accent focus:outline-none sm:max-w-72 phone:h-9"
       />
       <div className="relative">
-        <Button size="xs" data-testid="filter-menu" {...menuTrigger(toolbarMenu === 'filter')}
+        <Button size="xs" data-testid="filter-menu" aria-label="Filter" {...menuTrigger(toolbarMenu === 'filter')}
                 onClick={openToolbarMenu('filter')}
                 className={activeFilters.length ? 'border-accent text-accent-ink' : ''}>
-          <FilterIcon /> Filter
+          <FilterIcon /> {!narrow && 'Filter'}
           {activeFilters.length > 0 && (
             <span className="rounded-full bg-accent px-1.5 text-[10px] font-semibold leading-4 text-on-accent">
               {activeFilters.length}
             </span>
           )}
-          <CaretIcon />
+          {!narrow && <CaretIcon />}
         </Button>
         {toolbarMenu === 'filter' && (
           <div data-testid="filter-items" onClick={(e) => e.stopPropagation()}
-               className={`absolute left-0 top-full z-20 mt-1 w-60 ${popoverChrome} p-1`}>
+               className={`absolute ${narrow ? 'right-0' : 'left-0'} top-full z-20 mt-1 w-60 ${popoverChrome} p-1`}>
             <div className={filterHeading}>Who</div>
             <label className={filterRow}>
               <Check data-testid="filter-mine" checked={onlyMine}
@@ -1255,6 +1332,7 @@ export function JobsPage() {
           </div>
         )}
       </div>
+      {narrow && listMenu}
       {activeFilters.map((f) => (
         <span key={f.key} data-testid="filter-chip" data-filter={f.key}
               className="inline-flex h-6 items-center gap-1 rounded-full bg-accent-wash pl-2.5 pr-1 text-xs font-medium text-accent-ink">
@@ -1265,7 +1343,13 @@ export function JobsPage() {
           </button>
         </span>
       ))}
-      <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
+      {narrow && visible.length !== jobs?.length && (
+        <span className="ml-auto text-[11px] text-ink-subtle" data-testid="result-count">
+          {visible.length} of {jobs?.length ?? 0}
+        </span>
+      )}
+      {narrow && creatingGroup && <div className="basis-full">{newWorkspaceName}</div>}
+      {!narrow && <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
         <span className="text-[11px] text-ink-subtle" data-testid="result-count">
           {visible.length} of {jobs?.length ?? 0}
         </span>
@@ -1337,46 +1421,41 @@ export function JobsPage() {
             Cards
           </GroupButton>
         </div>
-        {canEdit && (creatingGroup ? (
-          <input
-            autoFocus
-            value={groupDraft}
-            placeholder="Workspace name"
-            onChange={(e) => setGroupDraft(e.target.value)}
-            onBlur={submitGroup}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') submitGroup()
-              else if (e.key === 'Escape') setCreatingGroup(false)
-            }}
-            className="h-7 rounded border border-accent bg-ground px-2 text-xs focus:outline-none"
-          />
-        ) : (
-          <Button size="xs" onClick={() => { setGroupDraft(''); setCreatingGroup(true) }}>
+        {canEdit && (creatingGroup ? newWorkspaceName : (
+          <Button size="xs" onClick={startWorkspace}>
             <span aria-hidden="true">+</span> New workspace
           </Button>
         ))}
-      </span>
+      </span>}
     </div>
   )
+
+  const runSelected = (r: (typeof RUNS)[number]) => void askBulk(
+    r.key, [...selected], `${selected.size} selected datasets`, r.phase)
 
   const selectionBar = (
     <div className="absolute inset-x-0 top-0 z-20 flex min-h-full flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-2"
          data-testid="bulk-bar">
       <span className="font-mono text-xs tabular-nums">{selected.size} selected</span>
-      {canWorkAny(selected) && RUNS.map((r) => (
+      {narrow && (canWorkAny(selected) || managesAny(selected)) && (
+        <ActionMenu trigger="Actions" caret testId="bulk-menu" title="What to do with the selected datasets" actions={[
+          ...(canWorkAny(selected) ? RUNS.map((r) => ({ label: r.label, onSelect: () => runSelected(r) })) : []),
+          ...(managesAny(selected) ? [{ label: 'Move to workspace…', onSelect: () => setMovePicker(true) }] : []),
+        ]} />
+      )}
+      {!narrow && canWorkAny(selected) && RUNS.map((r) => (
         <Button key={r.label} size="xs"
-                onClick={() => void askBulk(
-                  r.key, [...selected], `${selected.size} selected datasets`, r.phase)}>
+                onClick={() => runSelected(r)}>
           {r.label}
         </Button>
       ))}
       {managesAny(selected) && <span className="relative">
-        <Button size="xs" {...menuTrigger(movePicker)}
+        {!narrow && <Button size="xs" {...menuTrigger(movePicker)}
                 onClick={(e) => { e.stopPropagation(); setMovePicker((v) => !v) }}>
           Move to workspace…
-        </Button>
+        </Button>}
         {movePicker && (
-          <div className={`absolute left-0 top-full z-20 mt-1 max-h-64 w-52 overflow-auto ${popoverChrome} py-1`}
+          <div className={`absolute ${narrow ? 'right-0' : 'left-0'} top-full z-20 mt-1 max-h-64 w-52 overflow-auto ${popoverChrome} py-1`}
                onClick={(e) => e.stopPropagation()}>
             {moveTargets.map((g) => (
               <Fragment key={g.id}>
@@ -1410,7 +1489,7 @@ export function JobsPage() {
   )
 
   const rowsOf = (rows: Job[], prefix: string) => view === 'cards'
-    ? <div className={`${CARD_GRID} px-2`}>{rows.map(jobCard)}</div>
+    ? <div className={`${CARD_GRID} px-2 max-md:gap-1.5 max-md:px-0`}>{rows.map(jobCard)}</div>
     : sectionRows(rows, prefix)
 
   /** A folder inside a workspace's section: its own folders first, then its datasets. With a
@@ -1522,14 +1601,14 @@ export function JobsPage() {
 
   return (
     <div className="flex h-full min-h-0">
-      {/* Below a tablet's width, mouse or finger, the list keeps its width: the groups slide
-          in over it and go again once one is picked. */}
+      {/* Below a tablet's width, mouse or finger, the list has the whole window: the toolbar's
+          first button slides the groups in over it, and they go again once one is picked. */}
       {!narrow ? sidebar(railShut, setRailShut) : drawer ? (
         <div className="fixed inset-0 z-40 flex">
           <div className="flex h-full bg-surface shadow-lg">{sidebar(false, () => setDrawer(false), () => setDrawer(false))}</div>
           <div aria-hidden="true" className="flex-1 bg-black/40" onClick={() => setDrawer(false)} />
         </div>
-      ) : sidebar(true, (shut) => setDrawer(!shut))}
+      ) : null}
       <div className="flex min-w-0 flex-1 flex-col bg-surface">
         <div className="relative">
           <div className={selected.size > 0 ? 'invisible' : undefined}>{toolbar}</div>

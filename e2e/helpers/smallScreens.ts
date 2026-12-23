@@ -63,3 +63,50 @@ export function unreachable(page: Page): Promise<string[]> {
     return [...new Set(found)]
   })
 }
+
+/** Texts painted over one another: every pair of visible words that share more than a few
+ *  pixels. What a scrolling box hides does not count, nor does what is pinned or floats on
+ *  purpose - a sticky column, an open menu. */
+export function overlapping(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const texts: { box: DOMRect; text: string; at: Element }[] = []
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = (node.textContent ?? '').trim()
+      const at = node.parentElement
+      if (!text || !at || at.closest('svg, script, style, option, .openseadragon-container, .sr-only')) continue
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      const clip = { left: -Infinity, right: Infinity, top: -Infinity, bottom: Infinity }
+      let floats = false
+      for (let box: Element | null = at; box && box !== document.body; box = box.parentElement) {
+        const style = getComputedStyle(box)
+        if (style.visibility === 'hidden' || style.opacity === '0' || /sticky|absolute|fixed/.test(style.position)) {
+          floats = true
+          break
+        }
+        if (style.overflowX === 'visible' && style.overflowY === 'visible') continue
+        const edge = box.getBoundingClientRect()
+        clip.left = Math.max(clip.left, edge.left); clip.right = Math.min(clip.right, edge.right)
+        clip.top = Math.max(clip.top, edge.top); clip.bottom = Math.min(clip.bottom, edge.bottom)
+      }
+      if (floats) continue
+      // Line by line: the box round a wrapped text also holds the words beside its ends.
+      for (const line of range.getClientRects()) {
+        const [left, right] = [Math.max(line.left, clip.left), Math.min(line.right, clip.right)]
+        const [top, bottom] = [Math.max(line.top, clip.top), Math.min(line.bottom, clip.bottom)]
+        if (right - left < 2 || bottom - top < 2) continue
+        texts.push({ box: new DOMRect(left, top, right - left, bottom - top), text: text.slice(0, 30), at })
+      }
+    }
+    const found: string[] = []
+    texts.forEach((a, i) => {
+      for (const b of texts.slice(i + 1)) {
+        const wide = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left)
+        const high = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top)
+        if (wide > 3 && high > 6 && a.at !== b.at) found.push(`"${a.text}" and "${b.text}" overlap`)
+      }
+    })
+    return [...new Set(found)]
+  })
+}

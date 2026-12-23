@@ -75,7 +75,7 @@ export function LayoutTemplatesPage() {
     `Saved "${name.trim()}". Datasets made from it before keep their own classes.`)
 
   return (
-    <div className="w-full px-6 py-6">
+    <div className="w-full px-6 py-6 phone:px-3 phone:py-3">
       <PageHeader title="Layout templates"
                   actions={<Link to="/new" className={buttonClass()}>New dataset</Link>}>
         The layout classes a new dataset starts with. Each class is content, which holds text, or a

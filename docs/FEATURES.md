@@ -994,8 +994,11 @@ in Authentik, which nobody has to see or visit.
   fitting below, but keeps the scan beside the text. In the editors, the header takes two
   rows in a window narrower than 1024 px, with the buttons under the page's name; what still
   does not fit a row scrolls along it, and the editor itself stays in place.
-- Below a tablet's width, on a phone or in a narrow window, the workspaces slide in from
-  the left with the button at the list's edge, and slide out again once one is picked.
+- Below a tablet's width, on a phone or in a narrow window, the dataset list shows cards and
+  keeps its controls in one row: the button that slides the workspaces in from the left, the
+  search, the filters, and a menu with grouping, sorting and New workspace. A workspace's
+  actions are in the menu on its heading, those for selected datasets under Actions.
+- On a phone the logo gives way to a link back to the page above.
 - Below a tablet's width your profile's sections are picked from one menu on top, with Log
   out beside it, and the section has the whole width.
 - A table wider than the screen scrolls sideways inside its own card. On the dataset page
@@ -1003,11 +1006,15 @@ in Authentik, which nobody has to see or visit.
 - On a phone the transcript and the page viewer show the text alone. Tap a line in the
   transcript, or the scan button beside a line in the page viewer, for its scan: the line
   magnified with the lines above and below it, and Whole page for the full scan with the
-  line outlined, to drag and pinch. Edit mode and the tile editor open as on a larger
-  screen.
-- On a touch screen every button, tab and switch is at least 44 px, checkboxes are larger,
-  and the splitters and the transcript's page spine take a tap well beside them. With a
-  mouse the layout is as dense as before.
+  line outlined, to drag and pinch.
+- On a phone the page viewer corrects text, checks lines and signs pages off: tap a line to
+  edit it, with the special characters in a row above the phone's keyboard, and turn pages at
+  the bottom. Drawing and reshaping need a larger screen, so Edit mode is not offered, and a
+  map tile opens to look at and mark reviewed. The table's column picker, the entity exports
+  and Download on a dataset's card are left out too.
+- On a tablet every button, tab and switch is at least 44 px, on a phone 36 px so that more
+  of the page fits. Checkboxes are larger on both, and the splitters and the transcript's page
+  spine take a tap well beside them. With a mouse the layout is as dense as before.
 - On a tablet the editors' rail is wider, so a class's name fits beside its buttons. The class
   lists show every class and scroll with the rail; the list of regions scrolls in its own box,
   about six rows tall, and follows what is selected on the scan.

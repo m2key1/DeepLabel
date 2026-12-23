@@ -764,7 +764,7 @@ export function NewJobPage({ edit }: { edit?: JobWithoutPages } = {}) {
               <label className="mb-1 block text-sm font-medium text-ink">
                 Annotation task
               </label>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-2 phone:grid-cols-1">
                 {(
                   [
                     ['text', 'Text extraction', 'Layout, line segmentation and OCR on page scans'],
@@ -1275,7 +1275,7 @@ export function NewJobPage({ edit }: { edit?: JobWithoutPages } = {}) {
                 <label className="mb-1 block text-sm font-medium text-ink">
                   Line detection
                 </label>
-                <div className="flex gap-2">
+                <div className="flex gap-2 phone:flex-col">
                   {LINE_MODE_CHOICES.map(([value, label, hint]) => {
                     const disabled = value === 'per_crop' && !phases.layout
                     return (

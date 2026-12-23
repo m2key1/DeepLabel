@@ -118,8 +118,8 @@ export function ConventionCatalog({ canManage, onError }: { canManage: boolean; 
             <thead>
               <tr className={tableHeadRow}>
                 <th className={`${tableCell} py-1.5`}>Flag</th>
-                <th className={`${tableCell} text-right`}>Models that read it</th>
-                <th className={`${tableCell} text-right`}>Datasets that ask for it</th>
+                <th className={`${tableCell} text-right phone:hidden`}>Models that read it</th>
+                <th className={`${tableCell} text-right phone:hidden`}>Datasets that ask for it</th>
                 {canManage && <th className={`${tableCell} text-center`}>Offered</th>}
                 {canManage && <th className={tableCell} />}
               </tr>
@@ -132,21 +132,23 @@ export function ConventionCatalog({ canManage, onError }: { canManage: boolean; 
               ) : (
                 <tr key={flag.name} data-testid="convention-row" data-flag={flag.name} data-offered={flag.offered}
                     className="border-b border-line/60 align-top">
-                  <td className={`${tableCell} py-2`}>
+                  <td className={`${tableCell} py-2 phone:whitespace-normal`}>
                     <span className={`font-medium ${flag.offered ? 'text-ink' : 'text-ink-muted'}`}>{flag.label}</span>
                     {flag.label !== flag.name && (
                       <span className="ml-1.5 font-mono text-[11px] text-ink-subtle">{flag.name}</span>
                     )}
-                    <span className="ml-2"><ConventionExample on={flag.example_on} off={flag.example_off} /></span>
-                    {!flag.description && <Badge tone="warn" className="ml-1.5">not described yet</Badge>}
+                    {' '}
+                    <span className="ml-1"><ConventionExample on={flag.example_on} off={flag.example_off} /></span>
+                    {' '}
+                    {!flag.description && <Badge tone="warn" className="ml-0.5">not described yet</Badge>}
                     {flag.description ? (
                       <p className="mt-0.5 text-xs text-ink-muted">{flag.description}</p>
                     ) : flag.added_from && (
                       <p className="mt-0.5 text-xs text-ink-subtle">Added from {flag.added_from}.</p>
                     )}
                   </td>
-                  <td className={`${tableCell} py-2 text-right tabular-nums text-ink-muted`}>{flag.models}</td>
-                  <td className={`${tableCell} py-2 text-right tabular-nums text-ink-muted`}>{flag.datasets}</td>
+                  <td className={`${tableCell} py-2 text-right tabular-nums text-ink-muted phone:hidden`}>{flag.models}</td>
+                  <td className={`${tableCell} py-2 text-right tabular-nums text-ink-muted phone:hidden`}>{flag.datasets}</td>
                   {canManage && (
                     <td className={`${tableCell} py-2 text-center`}>
                       <label data-testid="convention-offer" className="inline-flex cursor-pointer"

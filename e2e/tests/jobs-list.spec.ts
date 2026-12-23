@@ -397,7 +397,7 @@ test.describe('Scenario: the row fits the column it is in', () => {
 })
 
 test.describe('Scenario: a narrow window', () => {
-  test("below a tablet's width the groups fold to a strip and open over the list", async ({ page }) => {
+  test("below a tablet's width the groups are folded away and open over the list", async ({ page }) => {
     const name = uniqueName('Narrow')
     const groupName = uniqueName('Narrow group')
     const group = await createGroup(groupName)
@@ -405,29 +405,28 @@ test.describe('Scenario: a narrow window', () => {
     await page.setViewportSize({ width: 390, height: 800 })
     await page.goto('/')
 
+    // Folded away, the groups leave the list the whole window, behind the toolbar's first button.
     const rail = page.getByTestId('dataset-sidebar')
-    await expect(rail).toHaveAttribute('data-collapsed', '')
-    const strip = (await rail.boundingBox())!
-    expect(strip.width).toBeLessThan(60)
-    // The toolbar has the list's width to itself: none of it reaches over the strip or past the window.
-    for (const id of ['groupby-menu', 'sort-menu', 'columns-menu']) {
+    const list = page.getByTestId('jobs-scroller')
+    const show = page.getByTestId('sidebar-expand')
+    await expect(show).toBeVisible()
+    await expect(rail).toHaveCount(0)
+    expect((await list.boundingBox())!.width).toBe(390)
+    for (const id of ['sidebar-expand', 'filter-menu', 'list-menu']) {
       const box = (await page.getByTestId(id).boundingBox())!
-      expect(box.x, id).toBeGreaterThanOrEqual(strip.x + strip.width)
+      expect(box.x, id).toBeGreaterThanOrEqual(0)
       expect(box.x + box.width, id).toBeLessThanOrEqual(390)
     }
 
-    // Opened, the groups lie over the list, which keeps the whole window behind them.
-    const list = page.getByTestId('jobs-scroller')
-    expect((await list.boundingBox())!.width).toBe(390 - strip.width)
-    await rail.getByTestId('sidebar-expand').click()
-    const opened = page.getByTestId('dataset-sidebar')
-    const pick = opened.getByRole('button', { name: new RegExp(`^${groupName}`) })
+    // Opened, they lie over the list.
+    await show.click()
+    const pick = rail.getByRole('button', { name: new RegExp(`^${groupName}`) })
     await expect(pick).toBeVisible()
     expect((await list.boundingBox())!.width).toBe(390)
 
     // Picking a group shows it and folds the groups away again.
     await pick.click()
-    await expect(page.getByTestId('dataset-sidebar')).toHaveAttribute('data-collapsed', '')
+    await expect(rail).toHaveCount(0)
     await expect(page.getByTestId('job-card').filter({ hasText: name })).toHaveCount(1)
   })
 

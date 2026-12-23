@@ -78,7 +78,7 @@ function FamilyCard({ family, open, onToggle }: { family: Family; open: boolean;
         <span data-testid="family-name" className="text-sm font-semibold text-ink">{family.name}</span>
         {family.holdsDefault && <Badge tone="accent">DEFAULT FAMILY</Badge>}
         <span className="text-xs text-ink-subtle">root: {family.root.name}, {rootLabel(family)}</span>
-        <span className="ml-auto flex items-center gap-3 text-xs text-ink-muted">
+        <span className="ml-auto flex items-center gap-3 text-xs text-ink-muted phone:ml-0 phone:flex-wrap phone:gap-y-0">
           <span data-testid="family-lead">
             {lead.isDefault ? 'default' : 'best'} <span className="font-medium text-ink">{lead.name}</span>{' '}
             <span className="tabular-nums">{formatScore(lead.score)}</span>

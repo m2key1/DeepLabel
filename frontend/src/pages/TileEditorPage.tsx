@@ -16,7 +16,7 @@ import {
 } from '../lib/geometry/region'
 import type { EdgeHit } from '../lib/geometry/region'
 import { useImageSurface } from '../hooks/useImageSurface'
-import { useHasTouch } from '../hooks/useMediaQuery'
+import { useHasTouch, useIsPhone } from '../hooks/useMediaQuery'
 import { usePointerDrag } from '../hooks/usePointerDrag'
 import { useEditHistory } from '../editor/useEditHistory'
 import { RevisionBook } from '../editor/guardedSave'
@@ -151,6 +151,9 @@ export function TileEditorPage() {
   const [job, setJob] = useState<JobDetail | null>(null)
   const [page, setPage] = useState<PageDetail | null>(null)
   const myRole = page?.my_role ?? job?.my_role
+  // A phone looks at the tiles and marks them reviewed: its rail would take half the screen,
+  // and a finger pans rather than draws.
+  const phone = useIsPhone()
   const readOnly = !globalCanEdit || (myRole !== undefined && !reaches(myRole, 'editor'))
   const canCheck = reaches(myRole, 'editor')
   const [classes, setClasses] = useState<MapClass[]>([])
@@ -2077,7 +2080,7 @@ export function TileEditorPage() {
           </label>
         </>),
       }}
-      rail={<>
+      rail={phone ? null : <>
           <ToolPalette
             tool={panning ? 'hand' : tool}
             onTool={chooseTool}

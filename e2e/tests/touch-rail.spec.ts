@@ -98,13 +98,6 @@ test.describe('Scenario: the editors\' rail under a finger', () => {
       await page.getByText('Uncovered', { exact: true }).scrollIntoViewIfNeeded()
       await expect(page.getByText('Uncovered', { exact: true })).toBeInViewport()
     })
-
-  test('below a tablet\'s width the rail keeps its width, and its lists still scroll with it', async ({ page }) => {
-    await seedPage(page, 'Touch rail narrow')
-    await page.setViewportSize({ width: 767, height: 820 })
-    await expect.poll(() => railWidth(page)).toBe(224)
-    for (const list of await page.getByTestId('class-list').all()) expect(await scrollsInside(list)).toBe(false)
-  })
 })
 
 test('with a mouse the rail stays as narrow as it was, and a long class list scrolls in its own box', async ({ page }) => {

@@ -15,9 +15,11 @@ function wholeIfCut(e: MouseEvent<HTMLElement>) {
 
 /** The footer both editors share: the zoom cluster, one sentence saying what the
  *  active tool does right now, a notice slot, and the keys that are always there. */
-export function StatusBar({ zoom, sentence, notice, keys, onShortcuts, provenance }: {
+export function StatusBar({ zoom, pager, sentence, notice, keys, onShortcuts, provenance }: {
   /** null where there is no scan on screen to zoom. */
   zoom: { out: () => void; in: () => void; reset: () => void; readoutRef: RefObject<HTMLSpanElement | null> } | null
+  /** The way to the pages before and after, where there are no keys for it. */
+  pager?: ReactNode
   sentence: ReactNode
   notice: Notice | null
   keys: ReactNode
@@ -26,7 +28,7 @@ export function StatusBar({ zoom, sentence, notice, keys, onShortcuts, provenanc
   provenance?: ReactNode
 }) {
   return (
-    <footer className="flex shrink-0 items-center gap-x-4 border-t border-line px-4 py-1 text-xs text-ink-muted pointer-coarse:max-md:flex-wrap">
+    <footer className="flex shrink-0 items-center gap-x-4 border-t border-line px-4 py-1 text-xs text-ink-muted pointer-coarse:max-md:flex-wrap phone:px-2 phone:py-0.5">
       {zoom && (
         <div className="flex items-center gap-1">
           <Button variant="ghost" size="xs" onClick={zoom.out} title="Zoom out">−</Button>
@@ -35,6 +37,7 @@ export function StatusBar({ zoom, sentence, notice, keys, onShortcuts, provenanc
           <Button variant="ghost" size="xs" onClick={zoom.reset} title="Reset zoom">1×</Button>
         </div>
       )}
+      {pager}
       {/* The sentence speaks of keys and a mouse, which a phone has neither of. */}
       <span onMouseEnter={wholeIfCut} className="min-w-0 truncate pointer-coarse:max-md:hidden">{sentence}</span>
       {notice && (
@@ -50,7 +53,7 @@ export function StatusBar({ zoom, sentence, notice, keys, onShortcuts, provenanc
         {/* The keys a mouse and keyboard reach for, cut short where the footer runs out
             and left out on a phone, which has neither. */}
         <span onMouseEnter={wholeIfCut} className="min-w-0 truncate pointer-coarse:max-md:hidden">{keys}</span>
-        <Button variant="ghost" size="xs" onClick={onShortcuts} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
+        <Button variant="ghost" size="xs" onClick={onShortcuts} className="phone:hidden" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
           ?
         </Button>
       </span>
