@@ -194,6 +194,22 @@ class TestExport:
         assert response.status_code == 403
         assert response.json()['detail'] == 'the creator of this dataset keeps its exports to themselves'
 
+    def test_the_tagged_entities_are_an_export_too(self, client, conn):
+        url = '/api/jobs/j1/entities/export?format=json'
+        assert client.get(url, headers=BOB).status_code == 200
+        restrict(conn, export=False)
+        response = client.get(url, headers=BOB)
+        assert response.status_code == 403
+        assert response.json()['detail'] == 'the creator of this dataset keeps its exports to themselves'
+        assert client.get(url, headers=ALICE).status_code == 200
+
+    @pytest.mark.parametrize('path', ['export?format=json', 'entities/export?format=json'])
+    def test_a_viewer_reads_the_dataset_but_exports_nothing_of_it(self, client, conn, path):
+        conn.execute("UPDATE job_assignees SET role = 'viewer' WHERE job_id = 'j1'")
+        conn.commit()
+        assert client.get('/api/jobs/j1', headers=BOB).status_code == 200
+        assert client.get(f'/api/jobs/j1/{path}', headers=BOB).status_code == 403
+
     def test_viewing_the_dataset_is_not_exporting_it(self, client, conn):
         restrict(conn, export=False)
         assert client.get('/api/jobs/j1', headers=BOB).status_code == 200

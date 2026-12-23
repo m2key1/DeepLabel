@@ -74,7 +74,13 @@ def test_anyone_signed_in_may_see_one(client):
 
     assert seen.status_code == 200
     assert seen.headers['content-type'] == 'image/png'
-    assert 'immutable' in seen.headers['cache-control']
+    assert seen.headers['cache-control'] == 'private, max-age=31536000, immutable'
+
+
+def test_a_name_with_a_slash_stays_one_part_of_the_address():
+    """An email may hold one, and unescaped it would send every list's browser elsewhere."""
+    assert avatars.url_for('a/../../jobs?x@example.org', 'v1') == (
+        '/api/users/a%2F..%2F..%2Fjobs%3Fx%40example.org/avatar?v=v1')
 
 
 def test_a_stranger_may_not_see_one(client):

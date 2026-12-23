@@ -92,6 +92,7 @@ the version in the app's footer opens.
   live strength meter (#76); a username works as well as an email (#75).
 - A footer with the version and links to the documentation, the source and the issues.
 - Every page fits phones and tablets (#87, #104).
+- `MAX_PDF_PAGES` refuses a PDF with more pages than that, 5000 unless set.
 - A keyboard map of the shortcuts (#31) and a character keyboard that finds characters by name (#33).
 - A transcription check: a model reads a dataset's checked lines to find wrong ground truth, and a
   flagged line is fixed from its row (#126).
@@ -109,6 +110,7 @@ the version in the app's footer opens.
 - The phone version is compact: one row of controls with the rest in menus, cards for datasets,
   one line per row in the page viewer, page buttons at the bottom, special characters above the
   keyboard, and no drawing tools (#219, #220).
+- The dataset list appears within seconds of a start on a large database, not after a minute.
 - Accounts are only **Admin** or **Member** now, and what a Member may do is set per workspace and
   per dataset (#131, #176). A **Viewer** reads. An **Editor** also corrects and checks lines, signs
   pages off, adds pages, changes the dataset's settings, runs models and language models, exports,
@@ -344,6 +346,19 @@ the version in the app's footer opens.
   before the restart no longer blocks the new one (#172).
 - Invite and reset links are made out to DeepLabel's public address, not to whichever address
   the admin is on, which the person invited may not reach (#171).
+
+### Security
+
+- Signing up with the email of someone Authentik no longer knows, but DeepLabel still does, is
+  refused. It used to come in as that person, with their role.
+- The backend and Authentik publish their ports on this machine only, unless `BACKEND_BIND` and
+  `AUTHENTIK_BIND` say otherwise, and the backend refuses the secret earlier templates printed.
+- Every answer carries a content security policy and may not be framed; the routes that need no
+  session take small bodies only; password links stay out of the access logs.
+- Exporting a dataset's entities needs the Editor role and the owner's leave, like every other export.
+- Someone keying a page blind no longer reads its text through its entities, and tags nothing on it.
+- Access to live updates is checked again every five minutes.
+- Pillow, certifi and the frontend's packages are past their published vulnerabilities.
 
 ## [0.1.0] - 2026-10-23
 

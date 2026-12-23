@@ -2,6 +2,7 @@ import asyncio
 import json
 import shutil
 import threading
+import time
 from pathlib import Path
 from typing import Literal
 
@@ -10,7 +11,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from PIL import Image
 from pydantic import BaseModel
 
-from app import (blobs, caches, candidates, config, dataset_sync, geometry, keying, layout_templates, llm_ocr,
+from app import (blobs, caches, candidates, config, dataset_sync, deps, geometry, keying, layout_templates, llm_ocr,
                  metadata, page_rows, provenance, reading_order, renditions, revert, rights, rotation, serializers,
                  store, training)
 from app.deps import (IMMUTABLE_CACHE, WRITERS, current_user, get_db, get_user, require_job_access,
@@ -201,9 +202,11 @@ KEEPALIVE_EVERY = 15
 async def page_change_events(page_id: int, job_id: str, cursor: int, request: Request):
     """The SSE body: one event per batch of new revisions on the page, a comment now and
     then so idle proxies keep the connection, and an end as soon as the browser has gone
-    - otherwise a closed tab would keep polling the database until the next write failed."""
+    - otherwise a closed tab would keep polling the database until the next write failed -
+    or after deps.STREAM_SECONDS."""
     username = (getattr(request, 'headers', None) or {}).get('X-Auth-User') or ''
     quiet = 0
+    until = time.monotonic() + deps.STREAM_SECONDS
     while not await request.is_disconnected():
         cursor, changes = await asyncio.to_thread(_poll_page_changes, page_id, job_id, cursor, username)
         if changes:
@@ -213,6 +216,8 @@ async def page_change_events(page_id: int, job_id: str, cursor: int, request: Re
             quiet += 1
             if quiet % KEEPALIVE_EVERY == 0:
                 yield ': keepalive\n\n'
+        if time.monotonic() >= until:
+            break
         await asyncio.sleep(1)
 
 

@@ -18,12 +18,12 @@ async function waitForBuiltinModels(timeoutMs: number) {
   }
 }
 
-async function waitFor(url: string, timeoutMs: number) {
+async function waitFor(url: string, timeoutMs: number, answer = 200) {
   const deadline = Date.now() + timeoutMs
   for (;;) {
     try {
       const res = await fetch(url)
-      if (res.ok) return
+      if (res.status === answer) return
     } catch {
       /* not up yet */
     }
@@ -40,7 +40,7 @@ export default async function globalSetup() {
     execSync(`${compose} down -v --remove-orphans`, { stdio: 'inherit' })
     execSync(`${compose} up -d --build`, { stdio: 'inherit' })
   }
-  await waitFor(`${BACKEND}/docs`, 120_000)
+  await waitFor(`${BACKEND}/docs`, 120_000, 403)
   await waitFor(FRONTEND, 120_000)
   await waitForBuiltinModels(90_000)
 

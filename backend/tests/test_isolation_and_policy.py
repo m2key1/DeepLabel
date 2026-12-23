@@ -3,7 +3,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, keying, main, store
+from app import config, entities, keying, main, store
 from app.deps import get_db
 
 
@@ -75,6 +75,42 @@ def test_blind_keyer_hidden_from_review_queue_and_reference(client):
     ref = api.get('/api/jobs/j1/reference', headers=_hdr('lena'))
     assert ref.status_code == 200
     assert ref.json()['pages'] == []
+
+
+def _seed_entity(db) -> int:
+    conn = store.connect(db)
+    classes = {c['name']: c['id'] for c in entities.ensure_job_classes(conn, 'j1')}
+    entity_id = conn.execute(
+        'INSERT INTO entities (job_id, page_id, class_id, start_line_id, start_offset, end_line_id, end_offset, '
+        "text_snapshot, source, author) VALUES ('j1', 11, ?, 1001, 0, 1001, 5, 'other', 'human', 'anna')",
+        (classes['persName'],)).lastrowid
+    conn.commit()
+    conn.close()
+    return entity_id
+
+
+@pytest.mark.parametrize('query', ['', '?page_id=11'])
+def test_blind_keyer_reads_no_text_through_the_entities(client, query):
+    api, db = client
+    _seed_double_keyed(db)
+    _seed_entity(db)
+
+    assert [e['text'] for e in api.get(f'/api/jobs/j1/entities{query}', headers=_hdr('anna')).json()['entities']] == [
+        'other']
+    assert api.get(f'/api/jobs/j1/entities{query}', headers=_hdr('lena')).json()['entities'] == []
+
+
+def test_blind_keyer_tags_nothing_on_the_page(client):
+    api, db = client
+    _seed_double_keyed(db)
+    entity_id = _seed_entity(db)
+    class_id = api.get('/api/jobs/j1/entities/classes', headers=_hdr('anna')).json()['classes'][0]['id']
+    span = {'class_id': class_id, 'start_line_id': 1001, 'start_offset': 0, 'end_line_id': 1001, 'end_offset': 5}
+
+    assert api.post('/api/pages/11/entities', headers=_hdr('lena'), json=span).status_code == 403
+    assert api.patch(f'/api/entities/{entity_id}', headers=_hdr('lena'), json={'checked': True}).status_code == 403
+    assert api.delete(f'/api/entities/{entity_id}', headers=_hdr('lena')).status_code == 403
+    assert api.post('/api/pages/11/entities', headers=_hdr('anna'), json=span).status_code == 201
 
 
 def test_blind_keyer_cannot_trigger_pages_run(client):

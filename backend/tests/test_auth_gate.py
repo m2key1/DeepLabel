@@ -46,6 +46,20 @@ class TestTheSharedSecret:
         assert client.get('/api/jobs', headers=headers()).status_code == 403
 
 
+    @pytest.mark.parametrize('path', ['/openapi.json', '/docs', '/redoc'])
+    def test_the_api_description_needs_it_but_no_identity(self, client, path):
+        assert client.get(path).status_code == 403
+        assert client.get(path, headers={'X-Frontend-Secret': SECRET}).status_code == 200
+
+    def test_the_templates_placeholder_is_no_secret(self, client, monkeypatch):
+        """It is printed in the public repository, so a copied template would let anyone in."""
+        placeholder = 'change-this-to-a-secure-random-string'
+        monkeypatch.setattr('app.config.FRONTEND_SECRET', placeholder)
+
+        assert client.get('/api/jobs', headers=headers(**{'X-Frontend-Secret': placeholder})
+                          ).status_code == 403
+
+
 class TestWhoIsAsking:
     def test_a_request_with_no_identity_is_not_authenticated(self, client):
         response = client.get('/api/jobs', headers=headers(**{'X-Auth-User': None}))
@@ -73,14 +87,6 @@ class TestReadOnlyAccounts:
 
         assert response.status_code == 403
         assert response.json()['detail'] == 'read-only account'
-
-
-class TestWhatIsNotBehindTheGate:
-    def test_the_docs_are_reachable_without_an_identity(self, client):
-        assert client.get('/docs').status_code == 200
-
-    def test_so_is_the_schema(self, client):
-        assert client.get('/openapi.json').status_code == 200
 
 
 class TestWhatTheDeploymentOffers:

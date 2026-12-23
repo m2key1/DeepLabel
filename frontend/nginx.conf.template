@@ -1,10 +1,53 @@
+# Headers every answer carries are all set in the server block, from these maps: a location
+# with an add_header of its own would silently drop the others.
+map $uri $cache_control {
+    # The entry document names the hashed bundles, so a browser holding an old copy of it
+    # goes on running the old app however often this is redeployed - and says nothing.
+    # It is a page of markup: revalidate it every time. The bundles carry their own hash
+    # and never change under it, so those are kept for a year.
+    /index.html  "no-cache";
+    ~^/assets/   "public, max-age=31536000, immutable";
+}
+
+map $uri $content_security_policy {
+    default "default-src 'self'; connect-src 'self' blob:; font-src 'self' data:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+    # Swagger UI is a page of inline script that loads its bundle from a CDN.
+    /docs   "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://fastapi.tiangolo.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'";
+}
+
+# Only an answer that travelled over HTTPS may ask for it from then on.
+map $http_x_forwarded_proto $strict_transport_security {
+    https "max-age=31536000";
+}
+
+# A password link's token is in its address, and an access log would keep it.
+map $request_uri $worth_logging {
+    default 1;
+    ~^(/api)?/set-password 0;
+}
+
 server {
     listen 80;
     server_name _;
+    server_tokens off;
+    access_log /var/log/nginx/access.log combined if=$worth_logging;
+
+    # Behind a TLS proxy every connection comes from the proxy; the sign-in throttle needs the
+    # address it was opened from, so the one trusted proxy's word is taken for it.
+    set_real_ip_from ${TRUSTED_PROXY};
+    real_ip_header X-Forwarded-For;
+
+    add_header Cache-Control $cache_control;
+    add_header Content-Security-Policy $content_security_policy always;
+    add_header Strict-Transport-Security $strict_transport_security always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
     root /usr/share/nginx/html;
     index index.html;
-    # 0 disables the body size check - uploads carry whole scanned volumes
-    client_max_body_size 0;
+    # Enough for a profile picture. The routes that need no session take the same, so nobody
+    # can fill the disk through them; uploads have their own limit under /api/.
+    client_max_body_size 8m;
 
     # A volume's transcript is megabytes of repetitive JSON, which compresses to a
     # fraction of itself. Named types only: scans are already compressed, and gzipping a
@@ -25,18 +68,6 @@ server {
     # Serve static assets or fallback to index.html for SPA routing
     location / {
         try_files $uri /index.html;
-    }
-
-    # The entry document names the hashed bundles, so a browser holding an old copy of it
-    # goes on running the old app however often this is redeployed - and says nothing.
-    # It is a page of markup: revalidate it every time. The bundles carry their own hash
-    # and never change under it, so those are kept for a year.
-    location = /index.html {
-        add_header Cache-Control "no-cache";
-    }
-
-    location /assets/ {
-        add_header Cache-Control "public, max-age=31536000, immutable";
     }
 
     # Route auth endpoints directly to the auth service
@@ -87,6 +118,8 @@ server {
         proxy_set_header X-Auth-Models $auth_models;
         proxy_set_header X-Frontend-Secret ${FRONTEND_SECRET};
         proxy_buffering off;
+        # 0 disables the body size check - uploads carry whole scanned volumes
+        client_max_body_size 0;
         # Stream uploads straight to the backend instead of spooling them to the
         # container's disk first - with no size cap the spool would be the real limit
         proxy_request_buffering off;

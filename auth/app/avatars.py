@@ -1,6 +1,7 @@
 import hashlib
 import io
 from pathlib import Path
+from urllib.parse import quote
 
 from PIL import Image, UnidentifiedImageError
 
@@ -80,4 +81,4 @@ def url_for(username: str, token: str) -> str | None:
     the initials there instead without a round trip that would answer 404."""
     if not token:
         return None
-    return f'/api/users/{username}/avatar?v={token}'
+    return f"/api/users/{quote(username, safe='')}/avatar?v={token}"

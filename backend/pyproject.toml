@@ -9,7 +9,7 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",
     "python-multipart>=0.0.12",
-    "pillow>=10",
+    "pillow>=13",
     "python-dotenv>=1.2.2",
     # LLM pre-annotation: HTTP to OpenAI-compatible endpoints, and the Fernet box that
     # keeps their API keys encrypted at rest in app.db.

@@ -899,7 +899,7 @@ def _sbatch_directives(training: dict, resources: dict | None = None) -> tuple[l
     # Every run submits under the same cluster login, so sacct's User column cannot tell
     # two people apart. The comment can.
     if training.get('owner'):
-        directives.append(f'#SBATCH --comment=deeplabel:{training["owner"]}')
+        directives.append(f'#SBATCH --comment=deeplabel:{re.sub(r"[^A-Za-z0-9@._+-]", "_", training["owner"])}')
     cpus, mem = job_resources(gpu_count, resources)
     directives += [
         f'#SBATCH --gres={gres}',

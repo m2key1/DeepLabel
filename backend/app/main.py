@@ -56,6 +56,7 @@ async def invalid_geometry(_request: Request, exc: geometry.InvalidGeometry) -> 
 
 WRITE_METHODS = ('POST', 'PATCH', 'PUT', 'DELETE')
 CLIENT_ID = re.compile(r'[A-Za-z0-9-]{1,64}')
+API_DESCRIPTION = ('/openapi.json', '/docs', '/docs/oauth2-redirect', '/redoc')
 RECOGNITION = re.compile(r'/api/recognize(/[a-z0-9]+)?')
 # A tab saying it is open, kept in memory for a couple of minutes: no write, so a viewer's counts.
 PRESENCE = ('/api/presence', '/api/presence/leave')
@@ -63,10 +64,13 @@ PRESENCE = ('/api/presence', '/api/presence/leave')
 
 @app.middleware('http')
 async def auth_gate(request: Request, call_next):
-    if request.url.path.startswith('/api/'):
+    api = request.url.path.startswith('/api/')
+    if api or request.url.path in API_DESCRIPTION:
         secret = request.headers.get('X-Frontend-Secret') or ''
-        if not config.FRONTEND_SECRET or not hmac.compare_digest(secret, config.FRONTEND_SECRET):
+        if config.FRONTEND_SECRET in ('', config.PLACEHOLDER_SECRET) \
+                or not hmac.compare_digest(secret.encode(), config.FRONTEND_SECRET.encode()):
             return JSONResponse({'detail': 'forbidden'}, status_code=403)
+    if api:
         username = request.headers.get('X-Auth-User')
         role = request.headers.get('X-Auth-Role')
         role = LEGACY_ROLES.get(role, role)

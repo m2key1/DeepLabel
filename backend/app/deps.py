@@ -12,6 +12,10 @@ from app import config, store
 # full on every visit.
 IMMUTABLE_CACHE = {'Cache-Control': 'private, max-age=31536000, immutable'}
 
+# An event stream is let in once, when it opens, so it ends after this long and the browser
+# asks again: somebody signed out or taken off the dataset hears nothing more of it.
+STREAM_SECONDS = 300
+
 
 def attachment(filename: str) -> dict:
     """The download header for a file of this name. Headers travel as Latin-1, so a name

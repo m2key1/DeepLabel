@@ -51,7 +51,13 @@ function injectCursor() {
 export const test = base.extend({
   page: async ({ page }, use) => {
     if (process.env.E2E_CURSOR) await page.addInitScript(injectCursor)
+    // A resource or script the page's content policy refuses fails quietly otherwise.
+    const refused: string[] = []
+    page.on('console', (message) => {
+      if (message.type() === 'error' && message.text().includes('Content Security Policy')) refused.push(message.text())
+    })
     await use(page)
+    expect(refused).toEqual([])
   },
 })
 

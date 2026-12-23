@@ -42,7 +42,8 @@ to 15 minutes.
 
 ## 2. Create the OIDC provider and application
 
-In the admin UI (`http://<host>:9000`, log in as `akadmin`):
+In the admin UI (log in as `akadmin`). It is published on `127.0.0.1:9000` only, so open it
+through an SSH tunnel (`ssh -L 9000:127.0.0.1:9000 <host>`) or set `AUTHENTIK_BIND`:
 
 1. *Applications → Providers → Create*: **OAuth2/OpenID Provider**
    - Authorization flow: implicit consent
@@ -66,6 +67,10 @@ People sign in, sign up and set passwords on DeepLabel's own pages, so Authentik
 address never has to be reachable from a browser. Keep Authentik's own sign-up off (it
 is off in a fresh install): it would make accounts behind DeepLabel's back. Section 6
 says how to check.
+
+To shut someone out, reject or deactivate them on DeepLabel's Admin page: that ends their
+sessions and API tokens at once. Disabling or deleting them in Authentik alone only stops the
+next sign-in; a session they have open lasts up to 14 days.
 
 ## 4. First admin
 

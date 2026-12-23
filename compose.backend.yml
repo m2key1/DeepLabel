@@ -1,3 +1,7 @@
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 20m, max-file: "5"}
+
 services:
   backend:
     build:
@@ -8,10 +12,12 @@ services:
         GIT_COMMIT: ${GIT_COMMIT:-}
     container_name: deeplabel-backend
     restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
     ports:
       # Anyone who can reach this port and holds FRONTEND_SECRET can claim any username
       # and any role, so publish it no wider than the frontend actually needs.
-      - "${BACKEND_BIND:-0.0.0.0}:8000:8000"
+      - "${BACKEND_BIND:-127.0.0.1}:8000:8000"
     volumes:
       # Optional: unset leaves an empty directory mounted, which the worker recognises as
       # "no cadastre_segmentation here" and fails map tiling and pre-annotation with a
@@ -45,6 +51,7 @@ services:
       # Upload guards; see .env.backend.example.
       MAX_ZIP_EXTRACT_GB: ${MAX_ZIP_EXTRACT_GB:-50}
       MAX_IMAGE_PIXELS: ${MAX_IMAGE_PIXELS:-1000000000}
+      MAX_PDF_PAGES: ${MAX_PDF_PAGES:-5000}
       RECOGNIZE_MAX_PAGES: ${RECOGNIZE_MAX_PAGES:-}
       RECOGNIZE_MAX_LINES: ${RECOGNIZE_MAX_LINES:-}
       RECOGNIZE_MAX_MB: ${RECOGNIZE_MAX_MB:-}

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from app import store
 from app.deps import get_db
 from app.main import app
+from tests.pdfs import text_pdf
 
 SECRET = 'test-secret'
 EDITOR = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'alice', 'X-Auth-Role': 'member',
@@ -209,6 +210,57 @@ class TestPdfPixelLimit:
         assert res.json()['detail'] == (
             "book.pdf page 1 is 30 x 10 = 300 pixels, over this server's limit of 200 (MAX_IMAGE_PIXELS)")
         assert job_names(conn) == []
+
+
+@needs_poppler
+class TestPdfPageLimit:
+    """Every page of a PDF becomes a row and a rendered image, so a small file that declares
+    many of them costs hours of work and tens of thousands of files."""
+
+    def test_a_pdf_with_more_pages_than_the_limit_is_refused_and_leaves_nothing(self, client, monkeypatch):
+        api, conn, jobs_dir = client
+        monkeypatch.setattr('app.config.MAX_IMAGE_PIXELS', 0)
+        monkeypatch.setattr('app.config.MAX_PDF_PAGES', 2, raising=False)
+        res = api.post('/api/jobs', data={'name': 'book'}, headers=EDITOR,
+                       files=[('files', ('book.pdf', text_pdf([['a'], ['b'], ['c']]), 'application/pdf'))])
+        assert res.status_code == 413, res.text
+        assert res.json()['detail'] == (
+            "book.pdf has 3 pages, over this server's limit of 2 (MAX_PDF_PAGES)")
+        assert job_names(conn) == []
+        assert written_files(jobs_dir) == []
+
+    def test_a_pdf_with_as_many_pages_as_the_limit_is_kept(self, client, monkeypatch):
+        api, conn, _ = client
+        monkeypatch.setattr('app.config.MAX_IMAGE_PIXELS', 0)
+        monkeypatch.setattr('app.config.MAX_PDF_PAGES', 2, raising=False)
+        res = api.post('/api/jobs', data={'name': 'book'}, headers=EDITOR,
+                       files=[('files', ('book.pdf', text_pdf([['a'], ['b']]), 'application/pdf'))])
+        assert res.status_code == 200, res.text
+        assert conn.execute('SELECT COUNT(*) FROM pages').fetchone()[0] == 2
+
+
+class TestTranscriptionLimit:
+    """A .txt beside the images is read into memory whole."""
+
+    def test_a_transcription_over_the_limit_is_refused_and_leaves_nothing(self, client, monkeypatch):
+        api, conn, jobs_dir = client
+        monkeypatch.setattr('app.ingest.MAX_DOCUMENT_BYTES', 10, raising=False)
+        res = api.post('/api/jobs', data={'name': 'letters'}, headers=EDITOR,
+                       files=[('files', ('p1.png', png_bytes(20, 10), 'image/png')),
+                              ('files', ('p1.txt', b'x' * 11, 'text/plain'))])
+        assert res.status_code == 413, res.text
+        assert res.json()['detail'] == "p1.txt is over this server's limit of 0.0 KB for a transcription"
+        assert job_names(conn) == []
+        assert written_files(jobs_dir) == []
+
+    def test_a_transcription_at_the_limit_is_kept(self, client, monkeypatch):
+        api, conn, _ = client
+        monkeypatch.setattr('app.ingest.MAX_DOCUMENT_BYTES', 10, raising=False)
+        res = api.post('/api/jobs', data={'name': 'letters'}, headers=EDITOR,
+                       files=[('files', ('p1.png', png_bytes(20, 10), 'image/png')),
+                              ('files', ('p1.txt', b'x' * 10, 'text/plain'))])
+        assert res.status_code == 200, res.text
+        assert conn.execute('SELECT gt_text FROM pages').fetchone()[0] == 'x' * 10
 
 
 @needs_poppler

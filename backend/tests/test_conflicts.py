@@ -248,6 +248,16 @@ class TestPageChanges:
         events = page_change_events(1, 'j', 0, _Gone())
         assert asyncio.run(_collect(events)) == []
 
+    def test_the_stream_ends_after_a_while_so_the_browser_has_to_ask_again(self, stack, monkeypatch):
+        """Access is checked when a stream opens, so one that never ended would go on telling
+        somebody taken off the dataset, or signed out, what happens on it."""
+        client, _ = stack
+        patch_line(client, 2, BOB, corrected_text='Bobs reading')
+        monkeypatch.setattr('app.deps.STREAM_SECONDS', 0, raising=False)
+        events = asyncio.run(asyncio.wait_for(_collect(page_change_events(1, 'j', 0, _Connected())), 5))
+        assert len(events) == 1
+        assert events[0].startswith('id: 2\n')
+
     def test_the_stream_respects_dataset_access(self, stack):
         client, _ = stack
         assert client.get('/api/pages/1/events', headers=MALLORY).status_code == 404

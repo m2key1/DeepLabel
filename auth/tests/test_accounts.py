@@ -393,6 +393,22 @@ class TestSignUpAndApproval:
         assert message(response) == ('There is already an account for this email. Sign in, '
                                      'or ask an admin for a new password.')
 
+    def test_asking_after_emails_is_throttled_like_wrong_passwords(self, open_sign_up):
+        client = browser()
+        for _ in range(store.SIGN_IN_TRIES['address']):
+            assert self.sign_up(client, email='alice@example.org').status_code == 409
+        assert self.sign_up(client, email='alice@example.org').status_code == 429
+        assert self.sign_up(client, email='alice@example.org', address='192.0.2.99').status_code == 409
+
+    def test_an_email_deeplabel_knows_is_turned_away_though_authentik_forgot_it(self, open_sign_up):
+        """Else whoever signs up with it comes in as the person it was, with their role."""
+        conn = store.connect(config.DB_PATH)
+        store.upsert_user(conn, 'gone@example.org', 'gone@example.org', 'admin', email='gone@example.org')
+        conn.close()
+        response = self.sign_up(browser(), email='Gone@example.org')
+        assert response.status_code == 409
+        assert open_sign_up.by(email='gone@example.org') is None
+
     def test_a_password_authentik_refuses_makes_no_account(self, open_sign_up):
         response = self.sign_up(browser(), password='short')
 

@@ -9,7 +9,7 @@ RUN apt-get update && \
 # their bin/python links to /usr/bin/python3.12; this image keeps python in /usr/local/bin.
 RUN ln -s /usr/local/bin/python3.12 /usr/bin/python3.12
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.14 /uv /usr/local/bin/uv
 
 WORKDIR /app
 

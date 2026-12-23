@@ -349,3 +349,14 @@ def test_progress_ttl_is_at_least_five_minutes_and_refresh_does_not_mutate_retur
 
     assert before == snapshot
     assert caches.job_progress(conn)['j1']['lines_done'] == 1
+
+
+def test_the_count_reads_indexes_rather_than_the_tables(conn):
+    """Two of its queries walk every line and every revision. From the tables themselves that
+    took over a minute on a large database, and the first list after a start waits for it."""
+    seen = statements_of(conn, lambda: caches.job_progress(conn))
+    plans = {table: ' | '.join(row[3] for row in conn.execute(f'EXPLAIN QUERY PLAN {sql}'))
+             for table in ('lines l', 'revisions')
+             for sql in [next(s for s in seen if f'FROM {table}' in s and 'GROUP BY' in s)]}
+    assert 'COVERING INDEX idx_lines_live' in plans['lines l'], plans
+    assert 'idx_revisions_people_by_job' in plans['revisions'], plans

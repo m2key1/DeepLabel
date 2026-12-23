@@ -1495,6 +1495,12 @@ def _prepare_connection(conn: sqlite3.Connection, db_path: Path) -> sqlite3.Conn
     # here rather than in SCHEMA because an older database gains needs_ocr just above.
     conn.execute('CREATE INDEX IF NOT EXISTS idx_lines_needs_ocr ON lines(element_id) '
                  'WHERE needs_ocr = 1 AND deleted = 0')
+    # The dataset list counts every line and dates every dataset's last human edit. Read from
+    # the tables themselves that takes over a minute on a large database (caches._count_progress).
+    # The id sits before checked so that a box's lines come out of it as from idx_lines_element.
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_lines_live ON lines(element_id, id, checked) WHERE deleted = 0')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_revisions_people_by_job ON revisions(job_id, created_at) '
+                 f'WHERE {person_author_sql()}')
     # Backfill the per-job class vocabulary for map jobs created before job_classes
     # existed, from the legacy default. Idempotent: only jobs with no rows yet.
     # The task list is spelled out rather than imported: ingest imports store, so store

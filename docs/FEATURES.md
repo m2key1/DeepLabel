@@ -520,7 +520,7 @@ Press `e` to edit the page.
   realign automatically when a line's text is edited (or get flagged **needs review** if an
   edit overlaps the span; spans are never dropped). A configured LLM connection can pre-tag
   a page for confirmation, and tagged corpora export as inline **TEI XML**, **JSON** with
-  offsets, or **BIO / CoNLL** text for NER training.
+  offsets, or **BIO / CoNLL** text for NER training; exporting takes the Editor role.
 - **Transcript** reads a dataset as a volume: the scan on one side, its text on the other,
   page by page. Turn pages with the arrows or `j`/`k`. Each page's text is fetched as it is
   reached, so a volume of any size opens at once. Regions of one class that follow each other

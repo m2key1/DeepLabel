@@ -67,7 +67,23 @@ docker compose -f compose.authentik.yml up -d
 
 `BACKEND_URL` on the public server points at the GPU host. `FRONTEND_SECRET` lets its
 holder act as any user, so keep the backend port private: when everything runs on one
-machine, set `BACKEND_BIND=127.0.0.1` and `BACKEND_URL=http://backend:8000`.
+machine, leave `BACKEND_BIND` at `127.0.0.1` and set `BACKEND_URL=http://backend:8000`.
+Otherwise bind it to a private address both machines share, such as a VPN's.
+
+### Before opening it to the internet
+
+- **HTTPS.** Put a TLS proxy (Caddy, nginx, Traefik) in front of the frontend, let it send
+  `X-Forwarded-For` and `X-Forwarded-Proto`, use `https://` in `OIDC_REDIRECT_URI`, and keep
+  `SESSION_COOKIE_SECURE=true`. With the proxy on the same host set `FRONTEND_BIND=127.0.0.1`.
+- **`TRUSTED_PROXY`** is that proxy's address. Without it every visitor seems to come from the
+  proxy, and one person's wrong passwords make everyone wait.
+- **Only the proxy's ports are public.** The backend (8000) and Authentik (9000) are not:
+  nobody but the frontend and the auth service talks to them.
+- **`DEV_AUTH=false`**, and the `AUTHENTIK_BOOTSTRAP_*` values removed after the first start.
+- **`INGEST_ROOTS`** set to the folders admins may import from, or a server path reads anything
+  the backend can.
+- **Room on the disk.** Members upload without a quota, so watch the volume `data/` is on, and
+  keep new accounts waiting for an admin, as they do by default.
 
 Login is set up in [AUTHENTIK.md](../AUTHENTIK.md). Training on a Slurm cluster is
 configured with the `SLURM_*` variables and one cluster image per model backend
@@ -79,6 +95,11 @@ annotation-only.
 ## Upgrading
 
 Back up `app.db` and `auth.db` first; the new version migrates both as it starts.
+
+The backend and Authentik now publish their ports on `127.0.0.1`. If the frontend reaches the
+backend from another machine or through `host.docker.internal`, set `BACKEND_BIND` in `.env`; if
+`OIDC_ISSUER` names the host's port 9000, set `OIDC_INTERNAL_URL=http://deeplabel-authentik:9000`
+or `AUTHENTIK_BIND`.
 
 An account's role used to say what the person may do everywhere: Manager, Reviewer, Annotator or
 Viewer, and before that Member or Viewer. Accounts are now Admin or Member, and those rights are

@@ -18,6 +18,9 @@ LINE_MODES = {'per_crop', 'per_page'}
 TILE_TASKS = {'map_segmentation', 'map_lines'}
 TASKS = {'text'} | TILE_TASKS
 
+# A whole transcribed volume is a few megabytes of text.
+MAX_DOCUMENT_BYTES = 16 * 1024 * 1024
+
 
 class IngestError(Exception):
     status_code = 400
@@ -184,6 +187,11 @@ def expand_pdf(job_id: str, source: Path, display: str, prefix: str, keep: set[i
     """One entry per PDF page, or per page in `keep` (counted from 1) where only some were
     picked. The images are materialized later, in the runner; here we only need the page
     count and the extract/render decision."""
+    limit = config.MAX_PDF_PAGES
+    pages = pdf.page_count(source)
+    if limit and pages > limit:
+        raise UploadTooLarge(f'{display} has {pages:,} pages, over this server\'s limit of '
+                             f'{limit:,} (MAX_PDF_PAGES)')
     specs = pdf.probe(source)
     if keep is not None:
         missing = keep - {s.page for s in specs}
@@ -407,7 +415,11 @@ def split_transcriptions(files) -> tuple[list, dict[str, str]]:
     for file in files:
         name = Path(file.filename or '')
         if name.suffix.lower() == '.txt':
-            texts[name.stem] = decode_text(file.file.read(), name.name)
+            raw = file.file.read(MAX_DOCUMENT_BYTES + 1)
+            if len(raw) > MAX_DOCUMENT_BYTES:
+                raise UploadTooLarge(f'{name.name} is over this server\'s limit of '
+                                     f'{readable_size(MAX_DOCUMENT_BYTES)} for a transcription')
+            texts[name.stem] = decode_text(raw, name.name)
         else:
             images.append(file)
     return images, texts

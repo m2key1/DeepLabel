@@ -49,6 +49,21 @@ def test_the_cluster_is_offered_to_admins_and_granted_members_only(client):
     assert targets(client, GRANTED) == {'local': True, 'slurm': True}
 
 
+def test_the_cluster_login_and_account_of_a_run_are_its_owners_to_see(client):
+    conn = app.dependency_overrides[get_db]()
+    conn.execute("INSERT INTO trainings (id, task, name, owner, status, target, dataset_job_ids, cluster_user, "
+                 "slurm_account) VALUES (5, 'ocr', 'Run', 'alice', 'done', 'slurm', '[]', 'alice_hpc', 'p_letters')")
+    conn.commit()
+
+    def shown(headers):
+        [run] = client.get('/api/trainings', headers=headers).json()['trainings']
+        return run['name'], run['cluster_user'], run['slurm_account']
+
+    assert shown(MEMBER) == ('Run', 'alice_hpc', 'p_letters')
+    assert shown(ADMIN) == ('Run', 'alice_hpc', 'p_letters')
+    assert shown({**MEMBER, 'X-Auth-User': 'bob'}) == ('Run', None, None)
+
+
 def test_each_target_is_offered_on_its_own_grant(client):
     assert targets(client, CLUSTER_ONLY) == {'local': False, 'slurm': True}
     assert targets(client, NO_TRAINING) == {'local': False, 'slurm': False}

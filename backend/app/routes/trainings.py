@@ -143,6 +143,14 @@ def close_cluster_session(conn=Depends(get_db), user: dict = Depends(current_use
     return {'closed': slurm_session.disconnect(owner=owner, cluster_user=cluster_user)}
 
 
+def _seen_by(training: dict, user: dict) -> dict:
+    """Everyone sees every run, but whose cluster login and account it ran under is the
+    business of its owner and the admins."""
+    if training['owner'] != user['username'] and not _is_admin(user):
+        training = {**training, 'cluster_user': None, 'slurm_account': None}
+    return training
+
+
 @router.get('/api/trainings')
 def list_trainings(conn=Depends(get_db), user: dict = Depends(current_user)):
     """Training runs, the targets this caller may use, and cluster reachability."""
@@ -159,7 +167,7 @@ def list_trainings(conn=Depends(get_db), user: dict = Depends(current_user)):
             'configured': bool(cluster_user and key_path),
             'cluster_user': cluster_user,
         }
-    return {'trainings': [trainer.training_payload(r) for r in rows],
+    return {'trainings': [_seen_by(trainer.training_payload(r), user) for r in rows],
             'targets': {'local': _can_train_local(user),
                         'slurm': trainer.slurm_available() and _can_cluster(user)},
             'cluster': cluster_info,

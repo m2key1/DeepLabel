@@ -106,6 +106,13 @@ def test_the_script_names_the_submitter_for_sacct(slurm_config):
     assert '#SBATCH --comment=deeplabel:alice' in script
 
 
+def test_a_submitters_name_cannot_add_a_line_to_the_script(slurm_config):
+    """The script is run by bash on the cluster, so a line break in the name would be a command."""
+    script = _script({'task': 'ocr', 'id': 7, 'owner': 'alice\ntouch /tmp/owned $(id)'})
+    assert '#SBATCH --comment=deeplabel:alice_touch__tmp_owned___id_\n' in script
+    assert 'touch /tmp/owned' not in script
+
+
 def test_the_account_picker_lists_what_the_login_may_charge_to(client, monkeypatch):
     api, _ = client
     monkeypatch.setattr(trainer, '_ssh', lambda cmd: __import__('subprocess').CompletedProcess(

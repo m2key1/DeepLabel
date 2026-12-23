@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from app import config, data_use, entities, entity_pretag, llm, llm_client, store
+from app import config, data_use, entities, entity_pretag, keying, llm, llm_client, store
 from app.deps import current_user, get_db, require_job_access, require_job_role, require_page_access, require_role_on
 
 router = APIRouter(tags=['entities'])
@@ -141,15 +141,16 @@ def list_job_entities(job_id: str, page_id: int | None = Query(default=None),
         raise HTTPException(404)
     classes = entities.ensure_job_classes(conn, job_id)
     classes_by_id = {c['id']: c for c in classes}
+    shown = f"EXISTS (SELECT 1 FROM pages p WHERE p.id = entities.page_id AND {keying.not_blind('p')})"
     if page_id is not None:
         rows = conn.execute(
-            'SELECT * FROM entities WHERE job_id = ? AND page_id = ? AND deleted = 0 ORDER BY id',
-            (job_id, page_id)).fetchall()
+            f'SELECT * FROM entities WHERE job_id = :job AND page_id = :page AND deleted = 0 AND {shown} ORDER BY id',
+            {'job': job_id, 'page': page_id, 'me': user['username']}).fetchall()
         lines_by_page = {page_id: entities.ordered_page_lines(conn, page_id)}
     else:
         rows = conn.execute(
-            'SELECT * FROM entities WHERE job_id = ? AND deleted = 0 ORDER BY page_id, id',
-            (job_id,)).fetchall()
+            f'SELECT * FROM entities WHERE job_id = :job AND deleted = 0 AND {shown} ORDER BY page_id, id',
+            {'job': job_id, 'me': user['username']}).fetchall()
         page_ids = {int(r['page_id']) for r in rows}
         lines_by_page = {pid: entities.ordered_page_lines(conn, pid) for pid in page_ids}
     return {
@@ -172,6 +173,7 @@ def create_entity(page_id: int, body: EntityCreateBody, conn=Depends(get_db),
     """Tag a single-line or cross-line character span on a page with an entity class."""
     require_page_access(conn, page_id, user)
     require_role_on(conn, 'page', page_id, user, 'annotator')
+    keying.refuse(conn, 'page', page_id, user)
     page = conn.execute('SELECT id, job_id FROM pages WHERE id = ? AND deleted = 0', (page_id,)).fetchone()
     if page is None:
         raise HTTPException(404)
@@ -218,6 +220,7 @@ def patch_entity(entity_id: int, body: EntityPatchBody, conn=Depends(get_db),
     job_id = row['job_id']
     require_page_access(conn, page_id, user)
     require_role_on(conn, 'page', page_id, user, 'annotator')
+    keying.refuse(conn, 'page', page_id, user)
     classes = entities.ensure_job_classes(conn, job_id)
     classes_by_id = {c['id']: c for c in classes}
 
@@ -257,6 +260,7 @@ def delete_entity(entity_id: int, conn=Depends(get_db), user: dict = Depends(cur
     page_id = int(row['page_id'])
     require_page_access(conn, page_id, user)
     require_role_on(conn, 'page', page_id, user, 'annotator')
+    keying.refuse(conn, 'page', page_id, user)
     conn.execute("UPDATE entities SET deleted = 1, updated_at = datetime('now') WHERE id = ?", (entity_id,))
     conn.commit()
     return {'ok': True}
@@ -274,6 +278,7 @@ def pretag_page_entities(page_id: int, body: PretagBody, conn=Depends(get_db),
         raise HTTPException(403, 'LLM pre-annotation is disabled on this deployment')
     require_page_access(conn, page_id, user)
     require_role_on(conn, 'page', page_id, user, 'annotator')
+    keying.refuse(conn, 'page', page_id, user)
     page = conn.execute('SELECT id, job_id FROM pages WHERE id = ? AND deleted = 0', (page_id,)).fetchone()
     if page is None:
         raise HTTPException(404)
@@ -296,7 +301,8 @@ def pretag_page_entities(page_id: int, body: PretagBody, conn=Depends(get_db),
 def export_job_entities(job_id: str, format: str = Query(default='tei'),
                         conn=Depends(get_db), user: dict = Depends(current_user)):
     """Export a dataset's tagged entities as TEI XML, JSON, or BIO/CoNLL."""
-    require_job_access(conn, job_id, user)
+    require_job_role(conn, job_id, user, 'annotator')
+    data_use.require_export(conn, job_id, user)
     job = store.get_job(conn, job_id)
     if job is None:
         raise HTTPException(404)

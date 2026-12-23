@@ -425,15 +425,19 @@ async def sign_up(body: SignUp, request: Request):
     email = body.email.strip().lower()
     if not EMAIL_RE.match(email):
         raise HTTPException(400, {'message': 'That is not an email address.'})
-    address = [f'sign-up:{_client_address(request)}']
+    address = _client_address(request)
+    made_here, asked_here = [f'sign-up:{address}'], [f'address:{address}']
     conn = store.connect(config.DB_PATH)
     try:
-        wait = store.sign_in_wait(conn, address)
+        wait = store.sign_in_wait(conn, made_here + asked_here)
         if wait:
             raise HTTPException(429, {'message': 'Too many new accounts from here - try again later.',
                                       'retry_after': wait})
         try:
-            if authentik.find_user(email=email) is not None:
+            # Known to either is taken: an email Authentik has forgotten would come in as the
+            # person DeepLabel still knows by it. Counted, or the form tells who has an account.
+            if store.find_user_for_identity(conn, email, email) or authentik.find_user(email=email):
+                store.note_sign_in_failure(conn, asked_here)
                 raise HTTPException(409, {'message': 'There is already an account for this email. Sign in, '
                                                      'or ask an admin for a new password.'})
             _checked_password(body.password, {'username': email, 'email': email, 'name': body.name.strip()})
@@ -441,7 +445,7 @@ async def sign_up(body: SignUp, request: Request):
             authentik.set_password(made['pk'], body.password)
         except (authentik.Refused, authentik.Unavailable) as why:
             raise _account_problem(why) from None
-        store.note_sign_in_failure(conn, address)
+        store.note_sign_in_failure(conn, made_here)
     finally:
         conn.close()
     return await _sign_in_after_setting(made['username'], body.password)
@@ -554,7 +558,7 @@ def get_avatar(username: str, _user: dict = Depends(current_user)):
     # The version is in the URL, so a picture that is still there is the one that was
     # asked for and can be kept for as long as the browser likes.
     return FileResponse(path, media_type='image/png',
-                        headers={'Cache-Control': 'public, max-age=31536000, immutable'})
+                        headers={'Cache-Control': 'private, max-age=31536000, immutable'})
 
 
 @app.get('/api/users/avatars')

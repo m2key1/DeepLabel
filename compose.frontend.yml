@@ -1,8 +1,14 @@
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 20m, max-file: "5"}
+
 services:
   auth:
     build: ./auth
     container_name: deeplabel-auth
     restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
     environment:
       AUTH_DATA_DIR: /data
       DEV_AUTH: ${DEV_AUTH:-false}
@@ -25,13 +31,16 @@ services:
     build: ./frontend
     container_name: deeplabel-frontend
     restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       - auth
     environment:
       AUTH_URL: http://auth:8000
       BACKEND_URL: ${BACKEND_URL:?set BACKEND_URL in .env}
       FRONTEND_SECRET: ${FRONTEND_SECRET:?set FRONTEND_SECRET in .env}
+      TRUSTED_PROXY: ${TRUSTED_PROXY:-127.0.0.1}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
-      - "${FRONTEND_PORT:-8080}:80"
+      - "${FRONTEND_BIND:-0.0.0.0}:${FRONTEND_PORT:-8080}:80"

@@ -4,6 +4,7 @@ import math
 import re
 from datetime import datetime, timezone
 import shutil
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,7 +13,7 @@ from fastapi.responses import Response, StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
-from app import (blobs, caches, config, consensus, conventions, corpus, data_use, decode, evaluator, geometry,
+from app import (blobs, caches, config, consensus, conventions, corpus, data_use, decode, deps, evaluator, geometry,
                  iiif, iiif_transcripts, imports, ingest, ingest_queue, jobs, keying, layout_shapes, layout_templates,
                  llm, map_classes, metadata, model_registry,
                  page_rows, queue_eta, reading_order, recognize, registry, rights, rights_import, schemas, store,
@@ -1074,13 +1075,14 @@ async def job_events(job_id: str, request: Request, user: dict = Depends(current
     await asyncio.to_thread(_check_job_event_access, job_id, user)
 
     async def stream():
+        until = time.monotonic() + deps.STREAM_SECONDS
         while not await request.is_disconnected():
             job = await asyncio.to_thread(_job_event_snapshot, job_id)
             if job is None:
                 break
             payload = {'status': job['status'], 'phase': job['phase'], 'counters': job['counters']}
             yield f'data: {json.dumps(payload)}\n\n'
-            if job['status'] in TERMINAL_STATUSES:
+            if job['status'] in TERMINAL_STATUSES or time.monotonic() >= until:
                 break
             await asyncio.sleep(1)
     return StreamingResponse(stream(), media_type='text/event-stream')

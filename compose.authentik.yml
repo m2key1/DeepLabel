@@ -1,9 +1,15 @@
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 20m, max-file: "5"}
+
 services:
   authentik-db:
     # Major upgrades need a dump/restore, not just an image bump.
     image: postgres:18-alpine
     container_name: deeplabel-authentik-db
     restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
     environment:
       POSTGRES_DB: authentik
       POSTGRES_USER: authentik
@@ -22,6 +28,8 @@ services:
     image: redis:8-alpine
     container_name: deeplabel-authentik-redis
     restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
     command: --save 60 1 --loglevel warning
     volumes:
       - ${AUTHENTIK_DATA_DIR:-./data/authentik}/redis:/data
@@ -35,6 +43,8 @@ services:
     image: ghcr.io/goauthentik/server:${AUTHENTIK_TAG:-2026.2}
     container_name: deeplabel-authentik
     restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
     command: server
     environment:
       AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?set AUTHENTIK_SECRET_KEY in .env}
@@ -50,7 +60,7 @@ services:
     volumes:
       - ${AUTHENTIK_DATA_DIR:-./data/authentik}/media:/media
     ports:
-      - "${AUTHENTIK_PORT:-9000}:9000"
+      - "${AUTHENTIK_BIND:-127.0.0.1}:${AUTHENTIK_PORT:-9000}:9000"
     depends_on:
       authentik-db:
         condition: service_healthy
@@ -61,6 +71,8 @@ services:
     image: ghcr.io/goauthentik/server:${AUTHENTIK_TAG:-2026.2}
     container_name: deeplabel-authentik-worker
     restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
     command: worker
     environment:
       AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY}
