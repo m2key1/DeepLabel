@@ -1,4 +1,5 @@
 import type { ComponentProps, FormEvent, ReactNode } from 'react'
+import { OperatorMark } from '../OperatorMark'
 import { cardChrome } from '../ui/Card'
 import { Input } from '../ui/Field'
 
@@ -31,6 +32,7 @@ export function AccountCard({ title, testid, onSubmit, footer, children }: {
           <div data-testid={testid} className={card}>{body}</div>
         )}
         {footer && <div className="mt-4 text-center text-xs text-ink-subtle">{footer}</div>}
+        <div className="mt-8 flex justify-center text-xs text-ink-subtle"><OperatorMark /></div>
       </div>
     </main>
   )

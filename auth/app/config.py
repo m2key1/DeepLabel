@@ -48,3 +48,9 @@ AUTHENTIK_API_TOKEN = os.environ.get('AUTHENTIK_API_TOKEN', '')
 # Lets people make their own account on the sign-in page. A new account waits until an
 # admin approves it, with the role the admin picks. Needs AUTHENTIK_API_TOKEN.
 SELF_SIGN_UP = _bool_env('SELF_SIGN_UP', 'false')
+
+# Who runs this deployment, named small in the footer and on the sign-in page. The logo is
+# an SVG the frontend serves; it is drawn in the text's own colour.
+OPERATOR_NAME = os.environ.get('OPERATOR_NAME', '').strip()
+OPERATOR_URL = os.environ.get('OPERATOR_URL', '').strip()
+OPERATOR_LOGO = os.environ.get('OPERATOR_LOGO', '').strip()

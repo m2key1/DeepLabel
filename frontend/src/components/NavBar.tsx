@@ -11,6 +11,7 @@ import { profilePath } from '../people'
 import { AppFooter } from './AppFooter'
 import { ChevronIcon, MenuIcon } from './icons'
 import { PresencePill } from './presence/PresencePill'
+import { SeasonalHat, SeasonalScene } from './Seasonal'
 import { ThemeToggle, cycleTheme } from './ThemeToggle'
 import { Avatar } from './ui/Avatar'
 import { Button, buttonClass } from './ui/Button'
@@ -194,11 +195,13 @@ export function NavBar({ crumbs }: { crumbs: Crumb[] }) {
 
   return (
     <header className="relative border-b border-line bg-surface">
-      <div className="flex h-12 items-center gap-3 px-4 phone:h-11 phone:gap-1 phone:px-3">
+      <SeasonalScene />
+      <div className="relative flex h-12 items-center gap-3 px-4 phone:h-11 phone:gap-1 phone:px-3">
         <nav className="flex min-w-0 items-center gap-2 text-sm">
           {phone && crumbs.length > 0 ? <BackLink to={crumbs[crumbs.length - 2]} /> : (
-            <Link to="/" className="shrink-0 font-serif text-base font-semibold hover:text-accent-ink">
+            <Link to="/" className="group relative shrink-0 font-serif text-base font-semibold hover:text-accent-ink">
               DeepLabel
+              <SeasonalHat />
             </Link>
           )}
           {!phone && crumbs.map((c, i) => (

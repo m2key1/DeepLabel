@@ -3656,7 +3656,14 @@ export function resetSecondFactor(userId: number): Promise<{ removed: number }> 
   return request(`/api/users/${userId}/second-factor`, { method: 'DELETE' })
 }
 
-export function getSignInOptions(): Promise<{ sign_up: boolean }> {
+/** Who runs this deployment, when its settings name someone. */
+export interface Operator {
+  name: string
+  url: string | null
+  logo: string | null
+}
+
+export function getSignInOptions(): Promise<{ sign_up: boolean; operator: Operator | null }> {
   return request('/api/sign-in/options')
 }
 

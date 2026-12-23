@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getMeta, type AppMeta } from '../api'
+import { OperatorMark } from './OperatorMark'
 
 const REPO = 'https://github.com/m2key1/DeepLabel'
 
@@ -31,6 +32,7 @@ export function AppFooter() {
           )}
         </span>
       )}
+      <OperatorMark />
       <nav aria-label="About DeepLabel" className="ml-auto flex flex-wrap gap-x-4">
         <a href={`${REPO}/blob/main/docs/FEATURES.md`} target="_blank" rel="noreferrer" className={linkClass}>Documentation</a>
         <a href={REPO} target="_blank" rel="noreferrer" className={linkClass}>Source on GitHub</a>

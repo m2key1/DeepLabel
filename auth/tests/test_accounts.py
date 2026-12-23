@@ -324,13 +324,13 @@ class TestSignUpAndApproval:
                            json={'name': 'Mia', 'email': email, 'password': password})
 
     def test_sign_up_is_off_unless_it_is_switched_on(self, fake):
-        assert browser().get('/api/sign-in/options').json() == {'sign_up': False}
+        assert browser().get('/api/sign-in/options').json() == {'sign_up': False, 'operator': None}
         assert self.sign_up(browser()).status_code == 404
         assert fake.by(email='mia@example.org') is None
 
     def test_a_new_account_is_made_signed_in_and_waits(self, open_sign_up):
         client = browser()
-        assert client.get('/api/sign-in/options').json() == {'sign_up': True}
+        assert client.get('/api/sign-in/options').json() == {'sign_up': True, 'operator': None}
 
         response = self.sign_up(client)
 
@@ -544,3 +544,10 @@ class TestWeakPasswordAtSignIn:
 
         assert client.get('/api/me').json()['password_change_due'] is False
         assert client.get('/validate').status_code == 200
+
+
+def test_the_sign_in_page_names_who_runs_the_deployment_when_the_settings_do(monkeypatch):
+    monkeypatch.setattr(config, 'OPERATOR_NAME', 'DeepEx')
+    monkeypatch.setattr(config, 'OPERATOR_URL', 'https://deepex.at')
+    assert browser().get('/api/sign-in/options').json()['operator'] == {
+        'name': 'DeepEx', 'url': 'https://deepex.at', 'logo': None}

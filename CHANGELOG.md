@@ -49,6 +49,9 @@ the version in the app's footer opens.
   a run takes on it; covers and blanks are not read, and a page line detection found nothing on
   is offered as blank. Datasets and pages carry free metadata, written in Info, exported into
   TEI and PAGE XML, and taken from a IIIF manifest (#40).
+- A deployment can name who runs it, with a link and a logo, small in the footer and on the sign-in
+  page (`OPERATOR_NAME`, `OPERATOR_URL`, `OPERATOR_LOGO`). The top bar shows a small drawn
+  scene behind the name around Christmas, New Year, Easter and Halloween.
 - An archived model can be deleted from its page, with its run and checkpoint, by whoever
   trained it or an admin (#152).
 - A finished layout run is scored beside its base model on its held-out pages, per class
