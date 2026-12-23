@@ -133,6 +133,55 @@ test.describe('Scenario: seeing who is where', () => {
     await colleague.close()
   })
 
+  // The names are as long as people make them, so the notice gives way, not the controls (#224).
+  test('a long notice of who has the page open is cut short and leaves the controls whole', async ({ page, browser }) => {
+    const stamp = Date.now()
+    const names = [`maria-theresia-von-hohenberg-${stamp}`, `ferdinand-maximilian-graf-${stamp}`]
+    const jobId = await seedCompletedJob(uniqueName('Long names'))
+    await shareJob(jobId, names)
+    const [pageId] = await jobPageIds(jobId)
+    const tabs = []
+    for (const name of names) {
+      const context = await browser.newContext()
+      await useSession(context, seedSession('manager', name))
+      const tab = await context.newPage()
+      await tab.goto(`/jobs/${jobId}/pages/${pageId}`)
+      await expect.poll(async () => (await whereIs(name))?.page_id ?? null).toBe(pageId)
+      tabs.push(context)
+    }
+
+    const header = page.getByTestId('viewer-header')
+    const banner = header.getByTestId('presence-banner')
+    const sentence = `${[...names].sort().join(' and ')} have this page open`
+    const controls = ['page-info', 'page-rights', 'note-add', 'page-test-toggle']
+    for (const width of [1440, 1100, 393]) {
+      await page.setViewportSize({ width, height: 860 })
+      await page.goto(`/jobs/${jobId}/pages/${pageId}`)
+      await expect(banner).toBeVisible()
+      await expect.poll(async () => ((await banner.textContent()) ?? '').split(' ').sort())
+        .toEqual(sentence.split(' ').sort())
+      const boxes = []
+      for (const id of controls) {
+        const control = header.getByTestId(id)
+        const { left, right, spill } = await control.evaluate((el) => {
+          const box = el.getBoundingClientRect()
+          const inside = Math.max(...[...el.children].map((child) => child.getBoundingClientRect().right))
+          return { left: box.left, right: box.right, spill: Math.round(Math.max(0, inside - box.right, el.scrollWidth - el.clientWidth - 2)) }
+        })
+        // The file's name is what the info button may lose; its icon stays.
+        expect(id === 'page-info' ? 0 : spill, `${id} at ${width} px`).toBe(0)
+        expect(right - left, `${id} at ${width} px`).toBeGreaterThanOrEqual(16)
+        boxes.push({ id, left, right })
+      }
+      for (const [i, box] of boxes.entries()) {
+        if (i > 0) expect(box.left, `${box.id} after ${boxes[i - 1].id} at ${width} px`).toBeGreaterThanOrEqual(boxes[i - 1].right)
+      }
+    }
+    // Cut short, it says the whole of it when pointed at.
+    await expect(banner).toHaveAttribute('title', (await banner.textContent())!)
+    for (const context of tabs) await context.close()
+  })
+
   test('switching sharing off keeps a person online but hides where they are, and the choice sticks', async ({ browser }) => {
     const username = `unseen-${Date.now()}`
     const token = seedSession('manager', username)

@@ -16,14 +16,17 @@ export function PresenceBanner({ entries, what = 'page' }: { entries: PresenceEn
   const verb = editing.length === people.length ? (people.length === 1 ? 'is editing' : 'are editing')
     : people.length === 1 ? 'has' : 'have'
   const object = verb.endsWith('editing') ? `this ${what}` : `this ${what} open`
+  const sentence = `${names} ${verb} ${object}`
   return (
+    // Its names may be of any length, so in a full header it gives way before the controls do (#224).
     <span
       data-testid="presence-banner"
       role="status"
-      className="flex items-center gap-1.5 rounded bg-warn/10 px-2 py-0.5 text-[11px] font-medium text-warn"
+      title={sentence}
+      className="flex min-w-10 shrink-[99] items-center gap-1.5 rounded bg-warn/10 px-2 py-0.5 text-[11px] font-medium text-warn"
     >
-      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-warn" />
-      {names} {verb} {object}
+      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-warn" />
+      <span className="min-w-0 truncate">{sentence}</span>
     </span>
   )
 }

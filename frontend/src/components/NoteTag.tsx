@@ -25,7 +25,7 @@ export function NoteTag({ note, title, canEdit, addable = false, compact = false
   if (!note && !(canEdit && addable)) return null
   return (
     // The tag sits in clickable rows, and the dialog's events bubble through the portal.
-    <span onClick={(e) => e.stopPropagation()} className="inline-flex min-w-8">
+    <span onClick={(e) => e.stopPropagation()} className={`inline-flex ${note ? 'min-w-8' : 'shrink-0'}`}>
       <button
         data-testid={note ? 'note-tag' : 'note-add'}
         aria-label={note ? 'Note' : 'Add note'}
