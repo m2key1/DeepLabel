@@ -456,7 +456,7 @@ class TestComparingTheKeyings:
         assert conn.execute('SELECT checked, check_source FROM lines WHERE id = ?', (new_line,)).fetchone()[:] == (0, None)
         assert line(conn, 1002) == (None, None, 1, 'keyed')
 
-    def test_from_empty_lines_a_line_nobody_typed_is_agreed_empty(self, client):
+    def test_from_empty_lines_a_line_nobody_typed_waits_for_the_reviewer_as_it_was_read(self, client):
         api, conn = client
         conn.execute("UPDATE jobs SET keying_from_empty = 1 WHERE id = 'j1'")
         key(api, LENA, 1001, 'Johann Mayer')
@@ -468,8 +468,22 @@ class TestComparingTheKeyings:
 
         assert line(conn, 1001) == (nfd('Johann Mayer'), 'lena', 1, 'keyed')
         assert line(conn, 1002) == ('Maria Hoffer', 'lena', 0, None)
-        assert line(conn, 1003) == ('', 'lena', 1, 'keyed')
+        assert line(conn, 1003) == (None, None, 0, None)
         assert readings_seen(api, RITA)[1:] == [(1002, 'lena', 'Maria Hoffer')]
+        assert lines_seen(api, RITA)[1003] == ('Wien', None, 0.97)
+        assert store.unchecked_lines(conn, 11) == 3
+        signed = api.put('/api/pages/11/review', headers=RITA, json={'verdict': 'signed_off'})
+        assert (signed.status_code, signed.json()['detail']) == (400, '3 lines on this page are not checked yet')
+
+    def test_from_empty_lines_spaces_are_no_text_either(self, client):
+        api, conn = client
+        conn.execute("UPDATE jobs SET keying_from_empty = 1 WHERE id = 'j1'")
+        key(api, LENA, 1003, ' ')
+        hand_in(api, LENA, 11)
+
+        hand_in(api, BEN, 11)
+
+        assert line(conn, 1003) == (None, None, 0, None)
 
     def test_the_co_keyers_version_stays_hidden_until_the_page_is_signed_off(self, client):
         api, conn = client

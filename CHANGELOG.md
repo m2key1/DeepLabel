@@ -203,6 +203,8 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- Double-keying from empty lines no longer checks a line neither keyer typed as an empty one: it
+  keeps the text it was read with and waits for the reviewer (#37).
 - Line detection no longer replaces a line a person drew, reshaped or checked: re-detection
   after a box is edited, a page's **Line detection** run and a dataset re-run from line
   detection keep those lines and only add what they find elsewhere. The page Run menu and the

@@ -868,7 +868,8 @@ polygons) and *line tracing* (boundary lines, open or closed).
   and signs the page off; keyers cannot settle or sign off their own double-keyed page, and a
   double-keyed page is not sent back. Until it is signed off, each keyer sees
   only their own version, and their Search and the dataset's transcript leave the page out. A line
-  drawn after the first keyer handed the page in waits for the reviewer. While one keyer is in, the page shows **1 of 2 handed in**, a filter of
+  drawn after the first keyer handed the page in waits for the reviewer, and so does, from empty
+  lines, one that neither keyer typed, which keeps the text it was read with. While one keyer is in, the page shows **1 of 2 handed in**, a filter of
   its own, so a page whose second keyer never finishes can be found and given to someone else;
   whoever stays keeps their typing.
 - **Notes:** a dataset and each of its pages can carry one note everyone with access can read,

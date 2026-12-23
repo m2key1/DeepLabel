@@ -141,8 +141,9 @@ def compare(conn, page_id: int, second: str) -> list[int]:
     """Both keyers are in, `second` last: decide every line of the page's text. Keyings that agree
     are stored and checked; otherwise the version handed in first goes on the line unchecked and
     both are offered as readings. A line a keyer never typed carries what they started from, and
-    that is kept as their keying, so that each goes on seeing their own version. Written under the
-    first keyer, whose version it is. Returns the lines it changed."""
+    that is kept as their keying, so that each goes on seeing their own version. From empty lines, one
+    both left blank keeps the text it was read with, unchecked. Written under the first keyer, whose
+    version it is. Returns the lines it changed."""
     first, first_in = next((k['username'], k['handed_in_at']) for k in _keyers(conn, page_id) if k['username'] != second)
     from_empty = bool(_job(conn, page_id)['keying_from_empty'])
     # A line made after the first keyer handed the page in is one they never saw (#169).
@@ -166,12 +167,14 @@ def compare(conn, page_id: int, second: str) -> list[int]:
         alike = agree(versions[first], versions[second])
         # Alike only because neither touched a line one of them never saw: left to whoever settles the page.
         nobodys = line['unseen'] and not any((line['id'], keyer) in typed for keyer in (first, second))
-        agreed = alike and not nobodys
+        # Typed from an empty line, two blanks are as likely a line both skipped (decision 423).
+        blank = from_empty and alike and not _spaced(versions[first])
+        agreed = alike and not nobodys and not blank
         if not alike:
             for keyer, version in versions.items():
                 candidates.add(conn, page_id, keyer, version, line_id=line['id'], polygon=line['polygon'],
                                order_idx=line['order_idx'])
-        text = _spaced(versions[first]) if agreed else versions[first]
+        text = shown if blank else _spaced(versions[first]) if agreed else versions[first]
         retyped = text != shown
         decided = ((text, first) if retyped else (line['corrected_text'], line['corrected_by'])) + (
             (1, CHECK_SOURCE) if agreed else (0, None))
