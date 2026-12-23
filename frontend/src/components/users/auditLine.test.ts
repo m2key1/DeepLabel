@@ -41,7 +41,7 @@ describe('the other account changes', () => {
   it('still read as a field going from one value to another', () => {
     expect(auditLine(entry('role', 'viewer', 'member'), 'alice')).toBe('role: viewer → member')
     expect(auditLine(entry('active', '1', '0'), 'alice')).toBe('status: active → disabled')
-    expect(auditLine(entry('slurm_account', '', 'proj1'), 'alice')).toBe('SLURM account: the cluster default → proj1')
+    expect(auditLine(entry('slurm_account', '', 'proj1'), 'alice')).toBe('SLURM account: not set → proj1')
   })
 
   it('count the sessions signed out', () => {

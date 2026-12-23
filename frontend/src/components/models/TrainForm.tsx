@@ -255,17 +255,21 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
   const [slurmAccounts, setSlurmAccounts] = useState<string[]>([])
   const [slurmAccount, setSlurmAccount] = useState(from?.slurm_account ?? '')
 
-  const clusterBlocked = target === 'slurm' && !!session?.enabled && !session.connected
+  const clusterReady = target === 'slurm' && !!session && (session.connected || !session.enabled)
+  const clusterBlocked = target === 'slurm' && (!clusterReady || !slurmAccount.trim())
 
   useEffect(() => {
-    if (target !== 'slurm' || !session?.connected) return
+    if (!clusterReady) return
     getSlurmAccounts()
-      .then((r) => {
-        setSlurmAccounts(r.accounts)
-        setSlurmAccount((cur) => (cur || r.accounts[0] || ''))
+      .then(({ accounts, assigned }) => {
+        const offered = assigned && !accounts.includes(assigned) ? [assigned, ...accounts] : accounts
+        setSlurmAccounts(offered)
+        // Several to choose from are never settled for the person: the pick is what gets billed.
+        const only = offered.length === 1 ? offered[0] : ''
+        setSlurmAccount((cur) => (offered.length === 0 || offered.includes(cur) ? cur : assigned || only))
       })
       .catch(() => undefined)
-  }, [target, session?.connected])
+  }, [clusterReady])
 
   // The knobs and their defaults come from the model backend the run would train on; with
   // none, the form says why the run cannot train.
@@ -744,23 +748,35 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
         {target === 'slurm' && (
           <div className="mb-3 space-y-2">
             <ClusterUnlock autoStart canUnlock onStatus={setSession} />
-            {slurmAccounts.length > 0 && (
+            {clusterReady && (
               <div>
                 <label htmlFor="training-slurm-account" className="mb-1 block text-xs font-medium text-ink">
-                  Billing account
+                  Project account
                 </label>
-                <select
-                  id="training-slurm-account"
-                  data-testid="train-slurm-account"
-                  value={slurmAccount}
-                  onChange={(e) => setSlurmAccount(e.target.value)}
-                  className={inputClass}
-                >
-                  <option value="">Cluster default</option>
-                  {slurmAccounts.map((acct) => (
-                    <option key={acct} value={acct}>{acct}</option>
-                  ))}
-                </select>
+                {slurmAccounts.length > 0 ? (
+                  <select
+                    id="training-slurm-account"
+                    data-testid="train-slurm-account"
+                    value={slurmAccount}
+                    onChange={(e) => setSlurmAccount(e.target.value)}
+                    className={inputClass}
+                  >
+                    <option value="" disabled>Choose a project account</option>
+                    {slurmAccounts.map((acct) => (
+                      <option key={acct} value={acct}>{acct}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="training-slurm-account"
+                    data-testid="train-slurm-account"
+                    value={slurmAccount}
+                    onChange={(e) => setSlurmAccount(e.target.value)}
+                    placeholder="The account your cluster hours are booked on"
+                    className={inputClass}
+                  />
+                )}
+                <p className="mt-1 text-xs text-ink-muted">The GPU hours of this run are charged to it.</p>
               </div>
             )}
           </div>

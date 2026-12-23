@@ -1159,9 +1159,12 @@ test.describe('Scenario: what a run page reports', () => {
     await createTraining({ task: 'ocr', name: withLm, dataset_job_ids: [jobId], target: 'local', epochs: 1, build_lm: true })
     await createTraining({ task: 'ocr', name: failing, dataset_job_ids: [jobId], target: 'local', epochs: 1, build_lm: true })
     await createTraining({ task: 'ocr', name: withoutLm, dataset_job_ids: [jobId], target: 'local', epochs: 1 })
+    await backendFetch('/api/slurm/settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cluster_user: 'dev_hpc' }),
+    })
     await createTraining({
       task: 'ocr', name: neverReached, dataset_job_ids: [jobId], target: 'slurm',
-      gpu_type: 'h200', gpu_count: 1, build_lm: true,
+      gpu_type: 'h200', gpu_count: 1, slurm_account: 'p_e2e', build_lm: true,
     })
     for (const [runName, status, build_lm, lm_build] of [
       [withLm, 'done', true, 'built'], [failing, 'done', true, 'failed'], [withoutLm, 'done', false, null],

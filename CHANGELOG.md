@@ -135,8 +135,9 @@ the version in the app's footer opens.
   training they had.
 - Cluster training: each person now trains under their own cluster login using a generated
   personal ed25519 SSH key and cluster username under Settings -> Cluster (SLURM), unlocks
-  their own second-factor session, and picks their billing account from their own `sacctmgr`
-  associations. Runs store their submitter's cluster login; if the owner's session drops while
+  their own second-factor session, and picks the project account from their own `sacctmgr`
+  associations. Both the username and the project account are required; there is no shared
+  default. Runs store their submitter's cluster login; if the owner's session drops while
   a job is running, it stays active showing "waiting for <owner> to reconnect" with an unlock
   banner and catches up automatically on reconnect. Only the owner can cancel a cluster run.
   Also hardened SLURM polling against empty `sacct` output, transient active states, per-job

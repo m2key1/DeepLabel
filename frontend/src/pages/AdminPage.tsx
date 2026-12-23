@@ -37,7 +37,7 @@ function SlurmAccountField({ user, onPatch }: { user: AppUser; onPatch: (body: U
       value={draft}
       data-testid="slurm-account"
       aria-label={`SLURM account for ${user.username || user.subject}`}
-      placeholder="cluster default"
+      placeholder="not set"
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {

@@ -2595,7 +2595,6 @@ export interface ClusterSettings {
   enabled: boolean
   host: string
   cluster_user: string
-  effective_cluster_user: string
   public_key: string
   has_key: boolean
   connected: boolean
@@ -2967,7 +2966,7 @@ export interface TrainingRequest {
   augmentation?: AugmentSpec | null
   /** The pre-flight the form showed, kept with the run when its settings still match. */
   preflight_id?: number | null
-  /** Billing account picked from the submitter's own sacctmgr associations. */
+  /** Project account picked from the submitter's own sacctmgr associations. */
   slurm_account?: string | null
   /** A lines run's line shape; left out it takes the model's default. */
   line_shape?: LineShape | null
@@ -3774,7 +3773,7 @@ export function listAllApiTokens(): Promise<{ tokens: ApiToken[] }> {
 }
 
 /** SLURM accounts the cluster login may charge to; empty when it is locked or unset. */
-export function getSlurmAccounts(): Promise<{ accounts: string[] }> {
+export function getSlurmAccounts(): Promise<{ accounts: string[]; assigned: string }> {
   return request('/api/slurm/accounts')
 }
 

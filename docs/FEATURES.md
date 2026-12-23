@@ -742,7 +742,9 @@ local GPU or on a Slurm cluster (marked *highly experimental*).
 - Cluster training runs under each person's own login: under **Settings -> Cluster (SLURM)**
   you generate a personal ed25519 SSH key (add its public half to your cluster's SSH-key
   console) and set your cluster username. Each person unlocks their own second-factor session
-  and picks their billing account from their own `sacctmgr` associations. Cluster images live
+  and picks the project account the run is charged to from their own `sacctmgr` associations.
+  Both are required: without a cluster username and a project account no cluster run starts.
+  An admin can assign someone a project account, which is then preselected. Cluster images live
   in a group-readable folder (`MODEL_BACKEND_*_CLUSTER_IMAGE` takes the absolute path). If
   your session drops while a cluster job is running, the job keeps running and shows
   **waiting for \<owner\> to reconnect** with an unlock banner for you, catching up as soon

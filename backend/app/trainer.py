@@ -684,7 +684,8 @@ def session_for(conn, training: dict) -> SlurmSession:
     cluster_user = (training.get('cluster_user') or '').strip()
     if not owner and not cluster_user:
         return (None, config.SLURM_USER, config.SLURM_SSH_KEY)
-    return session_for_user(conn, owner, explicit_cluster_user=cluster_user or None)
+    # A run from before personal logins names none: it was submitted under SLURM_USER.
+    return session_for_user(conn, owner, explicit_cluster_user=cluster_user or config.SLURM_USER)
 
 
 def _unpack_session(session: SlurmSession | None) -> tuple[str | None, str | None, str | None]:
@@ -729,11 +730,10 @@ def cluster_accounts(session: SlurmSession | None = None) -> list[str]:
     if not slurm_available():
         return []
     _, cluster_user, _ = _unpack_session(session)
-    login = cluster_user or config.SLURM_USER
-    if not login:
+    if not cluster_user:
         return []
     try:
-        proc = _run_ssh(['sacctmgr', '-n', '-P', 'show', 'assoc', f'user={login}',
+        proc = _run_ssh(['sacctmgr', '-n', '-P', 'show', 'assoc', f'user={cluster_user}',
                          'format=Account'], session)
     except (subprocess.TimeoutExpired, OSError):
         return []
@@ -896,8 +896,7 @@ def _sbatch_directives(training: dict, resources: dict | None = None) -> tuple[l
     account = training.get('slurm_account') or config.SLURM_ACCOUNT
     if account:
         directives.append(f'#SBATCH --account={account}')
-    # Every run submits under the same cluster login, so sacct's User column cannot tell
-    # two people apart. The comment can.
+    # Two people may share a cluster login; the comment still tells their runs apart in sacct.
     if training.get('owner'):
         directives.append(f'#SBATCH --comment=deeplabel:{re.sub(r"[^A-Za-z0-9@._+-]", "_", training["owner"])}')
     cpus, mem = job_resources(gpu_count, resources)
@@ -1117,7 +1116,7 @@ def owner_needs_reconnect(conn, username: str) -> bool:
         return True
     if not slurm_session.enabled():
         return False
-    _, cluster_user, _ = session_for_user(conn, username, rows[0]['cluster_user'] or None)
+    _, cluster_user, _ = session_for_user(conn, username, rows[0]['cluster_user'] or config.SLURM_USER)
     return bool(cluster_user) and not slurm_session.is_connected(owner=username, cluster_user=cluster_user)
 
 

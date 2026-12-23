@@ -78,7 +78,7 @@ def cluster_accounts(conn=Depends(get_db), user: dict = Depends(current_user)):
     if not _can_cluster(user):
         raise HTTPException(403, 'not permitted')
     session = trainer.session_for_user(conn, user['username'])
-    return {'accounts': trainer.cluster_accounts(session)}
+    return {'accounts': trainer.cluster_accounts(session), 'assigned': user.get('slurm_account') or ''}
 
 
 def _require_personal_cluster_login(conn, user: dict) -> tuple[str, str, str]:
@@ -277,7 +277,7 @@ class TrainingCreate(BaseModel):
     preflight_id: int | None = None
     # What a lines run trains each line as; unset takes the model's default (line_shapes).
     line_shape: str | None = None
-    # Billing account picked from the submitter's own sacctmgr associations (#10).
+    # Project account picked from the submitter's own sacctmgr associations (#10).
     slurm_account: str | None = None
 
 
@@ -495,6 +495,22 @@ def _with_defaults(values: dict, base_model_id: int | None, knobs) -> dict:
     return chosen
 
 
+def _own_login_and_account(conn, body: TrainingCreate, user: dict) -> tuple[str, str]:
+    """The cluster username and project account a run is submitted under. Neither has a
+    shared default: a run always says whose hours it spends."""
+    _, cluster_user, _ = slurm_session.resolve_user_session(conn, user['username'])
+    if not cluster_user:
+        raise HTTPException(400, 'set your cluster username in Settings -> Cluster before submitting')
+    requested = (body.slurm_account or '').strip()
+    account = trainer.sanitize_slurm_account(requested)
+    if requested and not account:
+        raise HTTPException(400, 'invalid SLURM billing account')
+    account = account or user.get('slurm_account') or ''
+    if not account:
+        raise HTTPException(400, 'choose the project account this run is charged to')
+    return cluster_user, account
+
+
 @router.post('/api/trainings')
 def create_training(body: TrainingCreate, conn=Depends(get_db),
                     user: dict = Depends(require_role(*WRITERS))):
@@ -509,22 +525,13 @@ def create_training(body: TrainingCreate, conn=Depends(get_db),
     scaling = trainer.run_scaling(conn, body.task, body.target, body.gpu_type, body.gpu_count,
                                   body.base_model_id, body.batch_size, body.hyperparams)
     augmentation, augmentation_name = _augmentation_for(conn, body, user)
+    chosen_account = user.get('slurm_account') or ''
+    cluster_user = ''
+    if body.target == 'slurm':
+        cluster_user, chosen_account = _own_login_and_account(conn, body, user)
     settings = _preflight_request(body)
     preflight_id = (preflight.adopt(conn, body.preflight_id, user['username'], settings)
                     or preflight.begin(conn, user['username'], settings, kept=True))
-
-    cluster_user = ''
-    chosen_account = user.get('slurm_account') or ''
-    if body.target == 'slurm':
-        _, cluster_user, _ = slurm_session.resolve_user_session(conn, user['username'])
-        if not cluster_user:
-            raise HTTPException(400, 'set your cluster username in Settings -> Cluster before submitting')
-        if body.slurm_account is not None:
-            requested = body.slurm_account.strip()
-            clean = trainer.sanitize_slurm_account(requested)
-            if requested and not clean:
-                raise HTTPException(400, 'invalid SLURM billing account')
-            chosen_account = clean
 
     cur = conn.execute(
         'INSERT INTO trainings (task, name, owner, base_model_id, target, dataset_job_ids, '
@@ -679,6 +686,9 @@ def retry_training(training_id: int, conn=Depends(get_db), user: dict = Depends(
     data_use.require(conn, json.loads(training.get('test_job_ids') or '[]'), 'test')
     if training['target'] == 'slurm' and not trainer.slurm_available():
         raise HTTPException(409, 'no cluster is configured')
+    if training['target'] == 'slurm' and not (training['cluster_user'] and training['slurm_account']):
+        raise HTTPException(409, 'this run has no cluster username or project account of its own - '
+                                 'start a new one with its settings')
     # Claimed rather than simply set: two retries arriving together would otherwise each
     # start a transfer of the same snapshot to the same place.
     attempt = trainer.claim_retry(conn, training_id)

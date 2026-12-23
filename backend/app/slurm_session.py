@@ -104,15 +104,13 @@ def get_user_settings(conn, username: str) -> dict:
     cluster_user = (row['cluster_user'] if row else '') or ''
     public_key = (row['public_key'] if row else '') or ''
     has_key = bool(public_key) and user_key_path(username).is_file()
-    effective_user = cluster_user or config.SLURM_USER
     return {
-        'enabled': enabled(),
+        'enabled': bool(config.SLURM_HOST),
         'host': config.SLURM_HOST,
         'cluster_user': cluster_user,
-        'effective_cluster_user': effective_user,
         'public_key': public_key if has_key else '',
         'has_key': has_key,
-        'connected': bool(effective_user) and is_connected(owner=username, cluster_user=effective_user),
+        'connected': bool(cluster_user) and is_connected(owner=username, cluster_user=cluster_user),
     }
 
 
@@ -135,11 +133,11 @@ def set_cluster_user(conn, username: str, cluster_user: str) -> dict:
 def resolve_user_session(conn, username: str, explicit_cluster_user: str | None = None
                          ) -> tuple[str, str, str]:
     """Return `(owner, cluster_user, key_path)` for one DeepLabel user.
-    Prefers the user's configured cluster username and personal ed25519 key; falls back to
-    legacy `SLURM_USER`/`SLURM_SSH_KEY` only when no per-user configuration is present."""
+    The username is empty until they save their own: nobody works under a shared login. The key
+    is their generated one, or the deployment's `SLURM_SSH_KEY` while they have none."""
     row = conn.execute('SELECT cluster_user, public_key FROM slurm_users WHERE username = ?',
                        (username,)).fetchone()
-    cluster_user = (explicit_cluster_user or '').strip() or (row['cluster_user'] if row else '') or config.SLURM_USER
+    cluster_user = (explicit_cluster_user or '').strip() or (row['cluster_user'] if row else '')
     personal_key = user_key_path(username)
     if personal_key.is_file():
         key_path = str(personal_key)

@@ -115,6 +115,11 @@ docker exec -i deeplabel-backend python -m app.carry_roles < former-roles.json
 docker exec -i deeplabel-backend python -m app.carry_roles --apply < former-roles.json
 ```
 
+Cluster training no longer falls back to `SLURM_USER` and `SLURM_ACCOUNT`: before their next
+cluster run, everyone saves their own cluster username under Settings -> Cluster (SLURM) and
+picks a project account in the training form. The two settings now only serve runs started
+before the upgrade.
+
 LLM connections to a private or internal address, such as a vLLM or Ollama server on your own
 network, are refused unless `LLM_ALLOWED_HOSTS` in `.env` names their host. Set it before starting
 the new version.

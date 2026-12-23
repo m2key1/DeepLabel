@@ -128,7 +128,7 @@ class TestPersonalClusterRunsAndOwnership:
 
         accts = client.get('/api/slurm/accounts', headers=ALICE)
         assert accts.status_code == 200, accts.text
-        assert accts.json() == {'accounts': ['proj_alpha', 'proj_beta']}
+        assert accts.json() == {'accounts': ['proj_alpha', 'proj_beta'], 'assigned': ''}
         assert any('user=alice_hpc' in part for part in seen_cmds[-1][0])
 
         res = client.post('/api/trainings', headers=ALICE, json={
@@ -220,3 +220,64 @@ class TestSlurmReliabilityFixes:
             'running', 'waiting for alice to reconnect')
         assert conn.execute('SELECT status, phase FROM trainings WHERE id = 22').fetchone()[:] == (
             'running', 'slurm:RUNNING')
+
+
+def _start(client, headers, **extra):
+    return client.post('/api/trainings', headers=headers, json={
+        'task': 'ocr', 'name': 'run', 'dataset_job_ids': ['j1'], 'target': 'slurm', 'gpu_type': 'h200',
+        'gpu_count': 1, **extra})
+
+
+class TestOwnLoginAndAccountRequired:
+    """Neither a login nor an account is shared: a run says whose hours it spends."""
+
+    @pytest.fixture(autouse=True)
+    def shared_login_configured(self, env, monkeypatch):
+        monkeypatch.setattr('app.config.SLURM_USER', 'shared')
+        monkeypatch.setattr('app.config.SLURM_SSH_KEY', '/run/secrets/slurm_key')
+
+    def test_without_an_own_username_nothing_runs_or_unlocks_under_the_shared_one(self, env):
+        client, conn, _ = env
+        started = _start(client, ALICE, slurm_account='proj_alpha')
+        assert started.status_code == 400
+        assert started.json()['detail'] == 'set your cluster username in Settings -> Cluster before submitting'
+        assert conn.execute('SELECT count(*) FROM trainings').fetchone()[0] == 0
+        assert client.post('/api/slurm/session', headers=ALICE).status_code == 400
+        session = client.get('/api/slurm/session', headers=ALICE).json()
+        assert (session['cluster_user'], session['configured']) == ('', False)
+
+    @pytest.mark.parametrize('chosen', [{}, {'slurm_account': ''}, {'slurm_account': '  '}])
+    def test_without_a_project_account_the_run_is_refused(self, env, chosen):
+        client, conn, _ = env
+        client.put('/api/slurm/settings', headers=ALICE, json={'cluster_user': 'alice_hpc'})
+        started = _start(client, ALICE, **chosen)
+        assert started.status_code == 400
+        assert started.json()['detail'] == 'choose the project account this run is charged to'
+        assert conn.execute('SELECT count(*) FROM trainings').fetchone()[0] == 0
+        assert _start(client, ALICE, slurm_account='proj_alpha').status_code == 200
+
+    def test_the_account_an_admin_assigned_counts_as_chosen(self, env):
+        client, conn, _ = env
+        client.put('/api/slurm/settings', headers=ALICE, json={'cluster_user': 'alice_hpc'})
+        assigned = {**ALICE, 'X-Auth-Slurm-Account': 'p_letters'}
+        assert client.get('/api/slurm/accounts', headers=assigned).json()['assigned'] == 'p_letters'
+        assert _start(client, assigned).status_code == 200
+        assert conn.execute('SELECT slurm_account FROM trainings').fetchone()[0] == 'p_letters'
+
+    @pytest.mark.parametrize('stored', [('', 'p_letters'), ('alice_hpc', '')])
+    def test_an_older_run_without_them_is_not_retried(self, env, stored):
+        client, conn, _ = env
+        conn.execute("INSERT INTO trainings (id, task, name, owner, target, dataset_job_ids, status, "
+                     "cluster_user, slurm_account) VALUES (9, 'ocr', 'old', 'alice', 'slurm', '[\"j1\"]', 'error', ?, ?)",
+                     stored)
+        conn.commit()
+        retried = client.post('/api/trainings/9/retry', headers=ALICE)
+        assert retried.status_code == 409
+        assert retried.json()['detail'] == (
+            'this run has no cluster username or project account of its own - start a new one with its settings')
+        assert conn.execute('SELECT status FROM trainings WHERE id = 9').fetchone()[0] == 'error'
+
+    def test_a_run_from_before_is_still_followed_under_the_login_it_was_started_with(self, env):
+        _, conn, _ = env
+        assert trainer.session_for(conn, {'owner': 'alice', 'cluster_user': ''})[:2] == ('alice', 'shared')
+        assert trainer.session_for(conn, {'owner': 'alice', 'cluster_user': 'alice_hpc'})[:2] == ('alice', 'alice_hpc')

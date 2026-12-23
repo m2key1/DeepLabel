@@ -19,7 +19,7 @@ const quoted = (cap: string) => `"${capabilityLabel(cap)}"`
 
 function auditValue(field: string, value: string): string {
   if (field === 'active') return value === '1' ? 'active' : 'disabled'
-  if (field === 'slurm_account') return value || 'the cluster default'
+  if (field === 'slurm_account') return value || 'not set'
   return value
 }
 

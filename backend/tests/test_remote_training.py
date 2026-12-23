@@ -469,6 +469,7 @@ class TestTheBackendsKnobs:
 
     def test_a_run_left_without_a_batch_takes_the_backends_own(self, client, conn):
         conn.executescript(CHECKED_LINE)
+        client.put('/api/slurm/settings', headers=self.FRONT, json={'cluster_user': 'root_hpc'})
 
         def started(target, **extra):
             return client.post('/api/trainings', headers=self.FRONT, json={
@@ -476,7 +477,7 @@ class TestTheBackendsKnobs:
                 'target': target, **extra}).json()
 
         assert started('local')['batch_size'] == 6
-        assert started('slurm', gpu_type='h200', gpu_count=1)['batch_size'] == 20
+        assert started('slurm', gpu_type='h200', gpu_count=1, slurm_account='p_letters')['batch_size'] == 20
         assert started('local', batch_size=3)['batch_size'] == 3
 
     def test_a_run_left_on_the_default_epochs_records_the_count_its_backend_declares(self, client, conn):

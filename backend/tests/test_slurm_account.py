@@ -1,8 +1,9 @@
-"""Cluster jobs run under one shared login, so SLURM cannot tell one DeepLabel user from
-another. The account a run is charged to is therefore set per person by an admin and
-carried on the run itself, and the submitter's name rides along on the job, so sacct can
-still say who spent what.
+"""The project account a run is charged to is picked by its submitter or assigned by an admin,
+and carried on the run itself; the submitter's name rides along on the job, so sacct can say
+who spent what.
 """
+import subprocess
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -31,6 +32,7 @@ def client(tmp_path, monkeypatch, training_backend):
                  "VALUES (1, 1, 0, 'Paragraph', '[0,0,1,1]', 'content')")
     conn.execute("INSERT INTO lines (id, element_id, order_idx, polygon, text, checked) "
                  "VALUES (1, 1, 0, '[[0,0],[1,0],[1,1],[0,1]]', 'Wien', 1)")
+    conn.execute("INSERT INTO slurm_users (username, cluster_user) VALUES ('root', 'root_hpc')")
     conn.commit()
     app.dependency_overrides[get_db] = lambda: conn
     yield TestClient(app), conn
@@ -67,19 +69,15 @@ def test_the_submitters_account_is_stored_on_the_run(client):
     assert _account(conn, 'charged') == 'p_dhinfra'
 
 
-def test_no_account_leaves_the_run_on_the_cluster_default(client):
-    api, conn = client
-    assert _create(api, 'default', ADMIN).status_code == 200
-    assert _account(conn, 'default') == ''
-
-
 @pytest.mark.parametrize('forged', ['has space', 'a;rm -rf /', 'quote"s', '$(whoami)', 'a' * 65])
 def test_a_forged_account_header_never_reaches_the_run(client, forged):
     """Only something holding the frontend secret can set the header, but the value is
     interpolated into a #SBATCH directive, so the backend refuses to trust it."""
     api, conn = client
-    assert _create(api, 'forged', {**ADMIN, 'X-Auth-Slurm-Account': forged}).status_code == 200
-    assert _account(conn, 'forged') == ''
+    refused = _create(api, 'forged', {**ADMIN, 'X-Auth-Slurm-Account': forged})
+    assert refused.status_code == 400
+    assert refused.json()['detail'] == 'choose the project account this run is charged to'
+    assert conn.execute('SELECT count(*) FROM trainings').fetchone()[0] == 0
     assert sanitize_slurm_account(forged) == ''
 
 
@@ -94,7 +92,7 @@ def test_the_script_charges_the_runs_account(slurm_config):
     assert '#SBATCH --account=deeplabel' not in script
 
 
-def test_the_script_falls_back_to_the_cluster_wide_account(slurm_config):
+def test_a_run_from_before_accounts_were_required_keeps_the_cluster_wide_one(slurm_config):
     script = _script({'task': 'ocr', 'id': 7, 'owner': 'alice'})
     assert '#SBATCH --account=deeplabel' in script
 
@@ -115,17 +113,22 @@ def test_a_submitters_name_cannot_add_a_line_to_the_script(slurm_config):
 
 def test_the_account_picker_lists_what_the_login_may_charge_to(client, monkeypatch):
     api, _ = client
-    monkeypatch.setattr(trainer, '_ssh', lambda cmd: __import__('subprocess').CompletedProcess(
-        cmd, 0, stdout='p_dhinfra\nadmin-test-0005\np_dhinfra\n', stderr=''))
+    asked = []
+
+    def answer(cmd):
+        asked.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout='p_dhinfra\nadmin-test-0005\np_dhinfra\n', stderr='')
+    monkeypatch.setattr(trainer, '_ssh', answer)
     assert api.get('/api/slurm/accounts', headers=ADMIN).json() == {
-        'accounts': ['admin-test-0005', 'p_dhinfra']}
+        'accounts': ['admin-test-0005', 'p_dhinfra'], 'assigned': ''}
+    assert [arg for cmd in asked for arg in cmd if arg.startswith('user=')] == ['user=root_hpc']
 
 
 def test_a_locked_cluster_offers_no_accounts_rather_than_failing(client, monkeypatch):
     api, _ = client
-    monkeypatch.setattr(trainer, '_ssh', lambda cmd: __import__('subprocess').CompletedProcess(
+    monkeypatch.setattr(trainer, '_ssh', lambda cmd: subprocess.CompletedProcess(
         cmd, 255, stdout='', stderr='Permission denied (keyboard-interactive).'))
-    assert api.get('/api/slurm/accounts', headers=ADMIN).json() == {'accounts': []}
+    assert api.get('/api/slurm/accounts', headers=ADMIN).json() == {'accounts': [], 'assigned': ''}
 
 
 def test_the_account_picker_is_admin_only(client):

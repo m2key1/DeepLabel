@@ -941,7 +941,7 @@ The job script:
 #!/bin/bash
 #SBATCH --job-name=deeplabel-<task>-<id>
 #SBATCH --partition=<SLURM_PARTITION>                     # when set
-#SBATCH --account=<the run's account, else SLURM_ACCOUNT> # when set
+#SBATCH --account=<the run's project account>
 #SBATCH --comment=deeplabel:<owner>
 #SBATCH --gres=gpu:<card>:<n>                             # the run's card, else SLURM_GRES
 #SBATCH --cpus-per-task=<cpus_per_gpu x n, capped by SLURM_CPUS>

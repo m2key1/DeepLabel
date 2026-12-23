@@ -21,8 +21,8 @@ def conn(tmp_path, monkeypatch):
     monkeypatch.setattr('app.config.SLURM_HOST', 'cluster.example')
     connection = store.connect(tmp_path / 'app.db')
     connection.execute(
-        "INSERT INTO trainings (id, name, task, status, owner, target, dataset_job_ids) "
-        "VALUES (1, 'A run', 'ocr', 'error', 'alice', 'slurm', '[]')")
+        "INSERT INTO trainings (id, name, task, status, owner, target, dataset_job_ids, cluster_user, slurm_account) "
+        "VALUES (1, 'A run', 'ocr', 'error', 'alice', 'slurm', '[]', 'alice_hpc', 'p_letters')")
     connection.commit()
     yield connection
     connection.close()

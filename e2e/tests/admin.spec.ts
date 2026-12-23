@@ -275,6 +275,6 @@ test.describe('Scenario: what an admin may and may not see', () => {
     expect((await created.json()).slurm_account).toBe(account)
 
     await expect(page.getByTestId('user-detail').getByTestId('user-audit'))
-      .toContainText(`SLURM account: the cluster default → ${account}`)
+      .toContainText(`SLURM account: not set → ${account}`)
   })
 })
