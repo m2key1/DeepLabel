@@ -331,6 +331,54 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
     await expect(picture).toHaveCount(0)
   })
 
+  test("on a phone the picture and characters stand on Safari's keyboard, also once it has moved the page up", async ({ page }) => {
+    test.skip(!onPhone(page), 'a tablet shows the scan beside the lines')
+    const jobId = await seedCompletedJob(uniqueName('Small screens Safari'), 1)
+    const [pageId] = await jobPageIds(jobId)
+    await page.setViewportSize({ width: 393, height: 729 })
+    // As an iPhone reports itself with its keyboard open: the page keeps its height, the visible
+    // part of it is shorter and further down, and innerHeight has shrunk along with that part.
+    await page.addInitScript(() => {
+      const seen = Object.assign(new EventTarget(), { height: 729, offsetTop: 0 })
+      Object.defineProperty(window, 'visualViewport', { value: seen })
+      Object.defineProperty(window, 'innerHeight', { get: () => seen.height })
+      Object.assign(window, { openKeyboard: (height: number, offsetTop: number) => {
+        Object.assign(seen, { height, offsetTop })
+        seen.dispatchEvent(new Event('resize'))
+      } })
+    })
+    const keyboard = (height: number, offsetTop: number) => page.evaluate(([h, top]) =>
+      (window as unknown as { openKeyboard: (h: number, top: number) => void }).openKeyboard(h, top), [height, offsetTop])
+    await settle(page, `/jobs/${jobId}/pages/${pageId}`)
+    const keys = page.getByTestId('phone-keys')
+    const foot = async () => { const box = (await keys.boundingBox())!; return Math.round(box.y + box.height) }
+    const editorClear = async () => {
+      const editor = (await page.getByTestId('line-editor').boundingBox())!
+      return (await page.getByTestId('phone-line-picture').boundingBox())!.y - (editor.y + editor.height)
+    }
+
+    await page.getByTestId('line-text').last().tap()
+    await expect.poll(foot).toBe(729)
+    await keyboard(429, 172)
+    await expect.poll(foot).toBe(601)
+    await expect.poll(editorClear).toBeGreaterThanOrEqual(0)
+    await keyboard(429, 0)
+    await expect.poll(foot).toBe(429)
+    await expect.poll(editorClear).toBeGreaterThanOrEqual(0)
+
+    // A finger moves along the characters, on a slant too, and types none of them.
+    const strip = (await keys.boundingBox())!
+    const touch = await page.context().newCDPSession(page)
+    const finger = (type: string, x: number, y: number) => touch.send('Input.dispatchTouchEvent', {
+      type: type as 'touchMove', touchPoints: type === 'touchEnd' ? [] : [{ x, y }],
+    })
+    await finger('touchStart', 330, strip.y + 35)
+    for (let step = 1; step <= 12; step++) await finger('touchMove', 330 - step * 20, strip.y + 35 - step * 2)
+    await finger('touchEnd', 0, 0)
+    await expect.poll(() => keys.evaluate((el) => el.scrollLeft)).toBeGreaterThan(150)
+    await expect(page.getByTestId('line-editor')).toHaveValue('Sample Paragraph line 3')
+  })
+
   test('on a phone the characters last used lead the row from the next line on', async ({ page }) => {
     test.skip(!onPhone(page), 'a tablet has the whole keyboard')
     const jobId = await seedCompletedJob(uniqueName('Small screens recent keys'), 1)

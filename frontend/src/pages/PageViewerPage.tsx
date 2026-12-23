@@ -65,7 +65,7 @@ import { RemoveReadingsDialog } from '../components/job/RemoveReadingsDialog'
 import { RunMenu } from '../components/viewer/RunMenu'
 import { LlmReadDialog } from '../components/job/LlmReadDialog'
 import { CopyImageButton } from '../components/CopyImageButton'
-import { PhoneTyping, useCoveredFoot } from '../components/viewer/PhoneTyping'
+import { PhoneTyping, useVisibleFoot } from '../components/viewer/PhoneTyping'
 import { ScanSheet, WholePage } from '../components/viewer/ScanSheet'
 import { useHasTouch, useIsPhone } from '../hooks/useMediaQuery'
 import { OrderOverlay } from '../components/viewer/OrderOverlay'
@@ -2266,7 +2266,7 @@ export function PageViewerPage() {
   const phoneLine = phone && canEdit ? pageLines.find((line) => line.id === editingId) : undefined
   const phoneKeys = keyboardMode === 'hide' ? [] : palette
   const onPhoneLine = phoneLine !== undefined
-  const phoneCovered = useCoveredFoot(onPhoneLine)
+  const { foot: phoneFoot, covered: phoneCovered } = useVisibleFoot(onPhoneLine)
   // What stands above the footer: the picture, the characters, and the phone's own keyboard.
   const phoneTypingHeight = `calc(${phoneCovered}px + ${phoneKeys.length > 0 ? 5 : 2}rem)`
   useLayoutEffect(() => {
@@ -4410,7 +4410,7 @@ export function PageViewerPage() {
           <Button onClick={() => setEditing(false)}>Back to the text</Button>
         </div>
       ) : <>
-      {phoneLine && <PhoneTyping key={phoneLine.id} line={phoneLine} keys={phoneKeys} bottom={phoneCovered} onInsert={insertChar} />}
+      {phoneLine && <PhoneTyping key={phoneLine.id} line={phoneLine} keys={phoneKeys} foot={phoneFoot} onInsert={insertChar} />}
       {error && <p role="alert" className="mx-3 mt-3 shrink-0 text-sm text-danger">{error}</p>}
       {conflict && (
         <div className="mx-3 mt-3 shrink-0">
