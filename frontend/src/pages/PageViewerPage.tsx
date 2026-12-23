@@ -56,7 +56,7 @@ import { Splitter } from '../components/ui/Splitter'
 import { LineLoupe } from '../components/viewer/LineLoupe'
 import { stepPage } from '../components/viewer/pageSteps'
 import { PageReview } from '../components/viewer/PageReview'
-import { LineCandidates, MACHINE_ID, offeredReadings } from '../components/viewer/LineCandidates'
+import { LineCandidates, offeredReadings } from '../components/viewer/LineCandidates'
 import { LineReadings } from '../components/viewer/LineReadings'
 import { UnmatchedReadings } from '../components/viewer/UnmatchedReadings'
 import { isMachineAuthor, readerName } from '../components/viewer/readers'
@@ -3609,12 +3609,10 @@ export function PageViewerPage() {
 
   // Choosing a reading says it is the right text - the correction becomes yours, checked if
   // you may check lines, and a clash with someone else's edit is offered rather than
-  // overwritten. A reading from the pool displacing typed text has that text offered back;
-  // the model's own read is the line's and not a reading taken, so putting it back offers nothing.
+  // overwritten. Typed text it displaces is offered back, whichever reading is taken (#225).
   const acceptCandidate = async (line: Line, candidate: LineCandidate) => {
-    const fromPool = candidate.id !== MACHINE_ID
-    const saved = await saveText(line, candidate.text, line.revision, { fromReading: fromPool, checked: canCheck })
-    if (saved && fromPool) await reloadCandidates()
+    const saved = await saveText(line, candidate.text, line.revision, { fromReading: true, checked: canCheck })
+    if (saved) await reloadCandidates()
   }
 
   const lineRow = (line: Line) => {

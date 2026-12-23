@@ -205,6 +205,8 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- Taking the OCR model's own reading from a line's list offers the typed correction back, as taking
+  any other reading does (#225).
 - Double-keying from empty lines no longer checks a line neither keyer typed as an empty one: it
   keeps the text it was read with and waits for the reviewer (#37).
 - An open page shows at once that it was handed in, sent back or signed off, with the note (#223).

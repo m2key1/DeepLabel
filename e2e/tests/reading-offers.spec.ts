@@ -205,7 +205,18 @@ test.describe('Scenario: the model\'s own read stays one click away', () => {
       // What the line says is the line, and is not offered again.
       await expect(page.getByTestId('line-row').filter({ hasText: 'Sample Header line 1' }))
         .toHaveCount(1)
-      await expect(offered).toHaveCount(0)
+      // What was typed last takes its place among the choices, and is taken back the same way (#225).
+      await expect.poll(async () => (await pageCandidates(pageId)).filter((c) => c.line_id === header.id)
+        .map((c) => ({ text: c.text, source: c.source, author: c.author, dismissed: c.dismissed })))
+        .toEqual([{ text: 'And once more', source: 'human', author: DEV_USER, dismissed: false }])
+      await expect(offered).toHaveCount(1)
+      await expect(offered).toHaveAttribute('data-source', 'human')
+      await expect(offered.getByTestId('candidate-text')).toHaveText('And once more')
+      await expect(offered.getByTestId('candidate-reader')).toHaveText(DEV_USER)
+      await offered.getByTestId('accept-candidate').click()
+      await expect.poll(() => settled(jobId, pageId, header.id))
+        .toEqual({ corrected_text: 'And once more', checked: true, check_source: null })
+      await expectOnlyTheModelsRead()
     })
 })
 
