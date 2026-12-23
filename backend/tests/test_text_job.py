@@ -75,6 +75,14 @@ class Backend(BaseHTTPRequestHandler):
         self.answer({'decode': 'beam', 'conventions': [], 'results': results})
 
 
+@pytest.fixture(autouse=True)
+def no_run_left_behind():
+    """A text job records its run for the rest of its process, which here is the whole test run."""
+    before = store.revision_run.set(None)
+    yield
+    store.revision_run.reset(before)
+
+
 @pytest.fixture
 def backend(monkeypatch):
     Backend.calls = []
