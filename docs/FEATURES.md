@@ -1014,8 +1014,8 @@ in Authentik, which nobody has to see or visit.
   line outlined, to drag and pinch. The page viewer also has Whole page above its lines, and
   shows the scan at once on a page that has none yet.
 - On a phone the page viewer corrects text, checks lines and signs pages off: tap a line to
-  edit it, with the special characters in a row above the phone's keyboard, and turn pages at
-  the bottom. Drawing and reshaping need a larger screen, so Edit mode is not offered, and a
+  edit it, with the line's picture and the special characters above the phone's keyboard - swipe
+  the picture to move along a long line - and turn pages at the bottom. Drawing and reshaping need a larger screen, so Edit mode is not offered, and a
   map tile opens to look at and mark reviewed. The table's column picker, the entity exports
   and Download on a dataset's card are left out too.
 - On a tablet every button, tab and switch is at least 44 px, on a phone 36 px so that more

@@ -65,7 +65,7 @@ import { RemoveReadingsDialog } from '../components/job/RemoveReadingsDialog'
 import { RunMenu } from '../components/viewer/RunMenu'
 import { LlmReadDialog } from '../components/job/LlmReadDialog'
 import { CopyImageButton } from '../components/CopyImageButton'
-import { PhoneKeys } from '../components/viewer/PhoneKeys'
+import { PhoneTyping, useCoveredFoot } from '../components/viewer/PhoneTyping'
 import { ScanSheet, WholePage } from '../components/viewer/ScanSheet'
 import { useHasTouch, useIsPhone } from '../hooks/useMediaQuery'
 import { OrderOverlay } from '../components/viewer/OrderOverlay'
@@ -2262,7 +2262,13 @@ export function PageViewerPage() {
   const kbVisible =
     canEdit && hasKeys && !phone &&
     (keyboardMode === 'show' || (keyboardMode === 'auto' && editingId !== null))
-  const phoneKeys = phone && canEdit && hasKeys && keyboardMode !== 'hide' && editingId !== null
+  const editInputRef = useRef<HTMLTextAreaElement | null>(null)
+  const phoneLine = phone && canEdit ? pageLines.find((line) => line.id === editingId) : undefined
+  const phoneKeys = keyboardMode === 'hide' ? [] : palette
+  const onPhoneLine = phoneLine !== undefined
+  const phoneCovered = useCoveredFoot(onPhoneLine)
+  // What stands above the footer: the picture, the characters, and the phone's own keyboard.
+  const phoneTypingHeight = `calc(${phoneCovered}px + ${phoneKeys.length > 0 ? 5 : 2}rem)`
   useLayoutEffect(() => {
     const el = kbRef.current
     const area = el?.parentElement
@@ -2293,7 +2299,6 @@ export function PageViewerPage() {
   }
   useCommand('keyboardMode', cycleKeyboardMode, canEdit && hasKeys)
 
-  const editInputRef = useRef<HTMLTextAreaElement | null>(null)
   // The draft is held composed, like everything on screen, so a mark typed or inserted
   // after its letter folds into it - and the caret has to be put back where that leaves it.
   // Put back as the new draft is committed, not a frame later, or a key pressed in between
@@ -2328,7 +2333,8 @@ export function PageViewerPage() {
     // scrollHeight is the content alone, while the height set here is border-box, so the
     // borders have to be added back or the last row is clipped by them.
     el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
-  }, [draft, editingId])
+    if (onPhoneLine) el.scrollIntoView({ block: 'nearest' })
+  }, [draft, editingId, onPhoneLine, phoneCovered])
 
   const startEdit = (line: Line) => {
     setActiveLine(line.id)
@@ -4214,7 +4220,7 @@ export function PageViewerPage() {
     <EditorShell
       headerTestId="viewer-header"
       wideRail={outlines}
-      style={{ ['--vkbd-h' as string]: phoneKeys ? '0.5rem' : `${kbVisible ? kbHeight : 0}px` }}
+      style={{ ['--vkbd-h' as string]: phoneLine ? phoneTypingHeight : `${kbVisible ? kbHeight : 0}px` }}
       header={{
         left: (<>
           {page && (
@@ -4404,7 +4410,7 @@ export function PageViewerPage() {
           <Button onClick={() => setEditing(false)}>Back to the text</Button>
         </div>
       ) : <>
-      {phoneKeys && <PhoneKeys keys={palette} onInsert={insertChar} />}
+      {phoneLine && <PhoneTyping line={phoneLine} keys={phoneKeys} bottom={phoneCovered} onInsert={insertChar} />}
       {error && <p role="alert" className="mx-3 mt-3 shrink-0 text-sm text-danger">{error}</p>}
       {conflict && (
         <div className="mx-3 mt-3 shrink-0">

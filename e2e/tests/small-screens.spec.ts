@@ -285,6 +285,52 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
     await expect.poll(async () => (await pageLines(jobId, pageId))[0].corrected_text).toBe('Sample Header line 1ß')
   })
 
+  test('on a phone the picture of the line stays above the keyboard while it is typed', async ({ page }) => {
+    test.skip(!onPhone(page), 'a tablet shows the scan beside the lines')
+    const jobId = await seedCompletedJob(uniqueName('Small screens picture'), 1)
+    const [pageId] = await jobPageIds(jobId)
+    const lines = await pageLines(jobId, pageId)
+    // About what a phone's own keyboard leaves of the screen.
+    await page.setViewportSize({ width: 390, height: 440 })
+    await settle(page, `/jobs/${jobId}/pages/${pageId}`)
+    const picture = page.getByTestId('phone-line-picture')
+    const texts = page.getByTestId('line-text')
+    const editor = page.getByTestId('line-editor')
+    await expect(texts.first()).toBeVisible()
+    await expect(picture).toHaveCount(0)
+
+    const last = lines.length - 1
+    await texts.nth(last).tap()
+    await expect(picture.getByRole('img')).toHaveAttribute('src', new RegExp(`^/api/lines/${lines[last].id}/crop`))
+    await expect.poll(() => picture.getByRole('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+    const strip = (await picture.boundingBox())!
+    const typed = (await editor.boundingBox())!
+    expect((await picture.getByRole('img').boundingBox())!.height).toBe(56)
+    expect(strip.width).toBe(390)
+    expect(typed.y + typed.height).toBeLessThanOrEqual(strip.y)
+    // Its text wraps over two rows here, and neither is cut off by the end of the list.
+    expect(typed.height).toBeGreaterThan(40)
+    expect(await editor.evaluate((el) => {
+      let list = el.parentElement!
+      while (getComputedStyle(list).overflowY !== 'auto') list = list.parentElement!
+      return list.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom
+    })).toBeGreaterThanOrEqual(0)
+    expect(strip.y + strip.height).toBeLessThanOrEqual((await page.getByTestId('phone-keys').boundingBox())!.y)
+
+    // Touching the picture, to move along a long line, leaves the line open.
+    await picture.tap()
+    await expect(editor).toBeFocused()
+    await editor.fill('Vom Bild abgeschrieben')
+    // The next line is where it was, so a tap on it opens it, and saves this one.
+    await texts.first().tap()
+    await expect(editor).toHaveValue('Sample Header line 1')
+    await expect(picture.getByRole('img')).toHaveAttribute('src', new RegExp(`^/api/lines/${lines[0].id}/crop`))
+    await expect.poll(async () => (await pageLines(jobId, pageId))[last].corrected_text).toBe('Vom Bild abgeschrieben')
+
+    await editor.press('Enter')
+    await expect(picture).toHaveCount(0)
+  })
+
   test('on a phone a line of the page viewer is one row: its check, its text and its scan', async ({ page }) => {
     test.skip(!onPhone(page), 'a tablet shows the whole rail')
     const jobId = await seedCompletedJob(uniqueName('Small screens rows'), 1)
