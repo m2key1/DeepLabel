@@ -437,7 +437,7 @@ test.describe('Scenario: what you see of others, and what they see of you', () =
       await page.goto(`/jobs/${jobId}`)
       await expect(pageRow.getByTestId('presence-avatars').getByLabel(colleague)).toBeVisible()
       await page.goto(`/jobs/${jobId}/pages/${pageId}`)
-      await expect(page.getByTestId('presence-banner')).toHaveText(`${colleague} has this page open`)
+      await expect(page.getByTestId('presence-sentence')).toHaveText(`${colleague} has this page open`)
 
       // The other switch is about where you are being seen, and the state on the profile
       // reports it; whoever has DeepLabel open stays online either way.

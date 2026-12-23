@@ -125,7 +125,7 @@ test.describe('Scenario: seeing who is where', () => {
     await expect(pageRow.getByTestId('presence-avatars').getByLabel(username)).toBeVisible()
 
     await page.goto(`/jobs/${jobId}/pages/${pageId}`)
-    await expect(page.getByTestId('presence-banner')).toHaveText(`${username} has this page open`)
+    await expect(page.getByTestId('presence-sentence')).toHaveText(`${username} has this page open`)
 
     await theirTab.goto('/')
     await expect.poll(async () => (await whereIs(username))?.page_id ?? null).toBeNull()
@@ -133,13 +133,18 @@ test.describe('Scenario: seeing who is where', () => {
     await colleague.close()
   })
 
-  // The names are as long as people make them, so the notice gives way, not the controls (#224).
-  test('a long notice of who has the page open is cut short and leaves the controls whole', async ({ page, browser }) => {
+  // The names are as long as people make them, so the sentence gives way, not the controls (#224).
+  test('a notice of who has the page open too long for the header shows whole avatars and leaves the controls whole', async ({ page, browser }) => {
     const stamp = Date.now()
     const names = [`maria-theresia-von-hohenberg-${stamp}`, `ferdinand-maximilian-graf-${stamp}`]
     const jobId = await seedCompletedJob(uniqueName('Long names'))
     await shareJob(jobId, names)
     const [pageId] = await jobPageIds(jobId)
+    // A settled line adds the error rates, which take the room the sentence would have.
+    const [line] = (await getPageDetail(jobId, pageId)).elements.flatMap((e: { lines: { id: number }[] }) => e.lines)
+    await backendFetch(`/api/lines/${line.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json', ...identity('dev', 'admin') }, body: JSON.stringify({ corrected_text: 'Settled', checked: true }),
+    })
     const tabs = []
     for (const name of names) {
       const context = await browser.newContext()
@@ -152,14 +157,33 @@ test.describe('Scenario: seeing who is where', () => {
 
     const header = page.getByTestId('viewer-header')
     const banner = header.getByTestId('presence-banner')
+    const notice = banner.getByTestId('presence-sentence')
     const sentence = `${[...names].sort().join(' and ')} have this page open`
     const controls = ['page-info', 'page-rights', 'note-add', 'page-test-toggle']
-    for (const width of [1440, 1100, 393]) {
+    for (const width of [2400, 1920, 1440, 1100, 1024, 393]) {
       await page.setViewportSize({ width, height: 860 })
       await page.goto(`/jobs/${jobId}/pages/${pageId}`)
       await expect(banner).toBeVisible()
-      await expect.poll(async () => ((await banner.textContent()) ?? '').split(' ').sort())
+      await expect(header.getByTestId('page-error-rate')).toBeVisible()
+      const avatars = banner.getByTestId('person-link')
+      await expect(avatars).toHaveCount(2)
+      await expect.poll(async () => ((await notice.textContent()) ?? '').split(' ').sort())
         .toEqual(sentence.split(' ').sort())
+      // They overlap from left to right, so the last one being whole means they all are.
+      const lastIsWhole = await avatars.last().evaluate((el) => {
+        const { left, right, top, bottom } = el.getBoundingClientRect()
+        return right - left === 20 && el.contains(document.elementFromPoint(right - 2, (top + bottom) / 2))
+      })
+      expect(lastIsWhole, `avatars whole at ${width} px`).toBe(true)
+      // Whole, cut short with enough left to read, or gone - never a letter or two of it.
+      const { visible, whole, room } = await notice.evaluate((el) => {
+        const words = el.getBoundingClientRect()
+        return { visible: words.top < el.parentElement!.getBoundingClientRect().bottom,
+          whole: el.scrollWidth <= el.clientWidth, room: words.width }
+      })
+      expect({ visible, whole: visible && whole }, `sentence at ${width} px`)
+        .toEqual({ visible: width >= 1920, whole: width === 2400 })
+      if (visible) expect(room, `sentence at ${width} px`).toBeGreaterThanOrEqual(112)
       const boxes = []
       for (const id of controls) {
         const control = header.getByTestId(id)
@@ -177,8 +201,8 @@ test.describe('Scenario: seeing who is where', () => {
         if (i > 0) expect(box.left, `${box.id} after ${boxes[i - 1].id} at ${width} px`).toBeGreaterThanOrEqual(boxes[i - 1].right)
       }
     }
-    // Cut short, it says the whole of it when pointed at.
-    await expect(banner).toHaveAttribute('title', (await banner.textContent())!)
+    // Without room for the sentence, it says it when pointed at.
+    await expect(banner).toHaveAttribute('title', (await notice.textContent())!)
     for (const context of tabs) await context.close()
   })
 

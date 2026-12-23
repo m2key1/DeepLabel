@@ -4252,7 +4252,7 @@ export function PageViewerPage() {
                     + 'Lines language models checked among themselves do not count.'}
                   className="flex shrink-0 items-center gap-1.5 rounded bg-raised px-2 py-0.5 text-[11px] font-medium text-ink-muted">
               CER {percent(accuracy.cer)} <span className="opacity-40">·</span> WER {percent(accuracy.wer)}
-              <span className="opacity-60">{accuracy.lines} checked</span>
+              <span className={`opacity-60 ${page && onPage(page.id).length > 0 ? 'hidden 2xl:inline' : ''}`}>{accuracy.lines} checked</span>
             </span>
           )}
           {reading && (reading.active || reading.error > 0) && (

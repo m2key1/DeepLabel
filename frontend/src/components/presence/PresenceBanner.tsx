@@ -1,5 +1,6 @@
 import type { PresenceEntry } from '../../api'
 import { distinctPeople } from './location'
+import { PresenceAvatars } from './PresenceAvatars'
 
 function listNames(names: string[]): string {
   if (names.length <= 2) return names.join(' and ')
@@ -18,15 +19,24 @@ export function PresenceBanner({ entries, what = 'page' }: { entries: PresenceEn
   const object = verb.endsWith('editing') ? `this ${what}` : `this ${what} open`
   const sentence = `${names} ${verb} ${object}`
   return (
-    // Its names may be of any length, so in a full header it gives way before the controls do (#224).
+    // Its names may be of any length, so in a full header the sentence gives way before the controls do (#224).
     <span
       data-testid="presence-banner"
       role="status"
       title={sentence}
-      className="flex min-w-10 shrink-[99] items-center gap-1.5 rounded bg-warn/10 px-2 py-0.5 text-[11px] font-medium text-warn"
+      className="grid shrink-[99] grid-cols-[auto_minmax(0,max-content)] items-center"
     >
-      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-warn" />
-      <span className="min-w-0 truncate">{sentence}</span>
+      <PresenceAvatars entries={entries} />
+      {/* Cut short while enough of it is left to read; below that it wraps under the strut, out of sight. */}
+      <span className="flex h-5 flex-wrap overflow-hidden">
+        <span className="h-5 w-0" />
+        <span
+          data-testid="presence-sentence"
+          className="ml-1.5 h-5 grow basis-28 truncate rounded bg-warn/10 px-2 text-[11px] font-medium leading-5 text-warn"
+        >
+          {sentence}
+        </span>
+      </span>
     </span>
   )
 }
