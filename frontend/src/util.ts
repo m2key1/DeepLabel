@@ -343,6 +343,33 @@ export function setKeyboardPlace(place: KeyboardPlace | null): void {
   else localStorage.removeItem(KEYBOARD_PLACE_KEY)
 }
 
+const RECENT_KEYS_KEY = 'deeplabel.recentKeys'
+// More than are moved up, so that a dataset with characters of its own still finds some of them.
+const RECENT_KEPT = 24
+/** About what a phone shows of the character row without swiping. */
+const RECENT_FIRST = 8
+
+/** The characters last typed from a phone's character row, newest first. */
+export function getRecentKeys(): string[] {
+  try {
+    const held = JSON.parse(localStorage.getItem(RECENT_KEYS_KEY) ?? '[]') as unknown
+    return Array.isArray(held) ? held.filter((key) => typeof key === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+export function noteRecentKey(key: string): void {
+  const kept = [key, ...getRecentKeys().filter((other) => other !== key)].slice(0, RECENT_KEPT)
+  localStorage.setItem(RECENT_KEYS_KEY, JSON.stringify(kept))
+}
+
+/** `keys` with those last used leading, and the rest in their own order. */
+export function recentFirst(keys: string[], recent: string[]): string[] {
+  const leading = recent.filter((key) => keys.includes(key)).slice(0, RECENT_FIRST)
+  return [...leading, ...keys.filter((key) => !leading.includes(key))]
+}
+
 const PEN_CLASS_KEY = 'deeplabel.penClass'
 
 /** The class the next stroke draws. Which tool is in hand is not kept: an editor opens

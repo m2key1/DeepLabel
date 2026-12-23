@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { classHex, classInk, compactCount, formatRunTime, setClassColors } from './util'
+import { classHex, classInk, compactCount, formatRunTime, recentFirst, setClassColors } from './util'
 
 describe('compactCount', () => {
   it.each([
@@ -71,5 +71,20 @@ describe('classInk', () => {
     const chosen = steps.flatMap((r) => steps.flatMap((g) => steps.map((b) => `#${r}${g}${b}`)))
     setClassColors(Object.fromEntries(chosen.map((hex) => [hex, hex])))
     expect(chosen.filter((hex) => contrast(classInk(hex), hex) < 4.5)).toEqual([])
+  })
+})
+
+describe('recentFirst', () => {
+  it('leads with what was used last and keeps the rest in order', () => {
+    expect(recentFirst(['ä', 'ö', 'ß', 'æ'], ['æ', 'ö'])).toEqual(['æ', 'ö', 'ä', 'ß'])
+  })
+
+  it('leaves out what this keyboard does not have', () => {
+    expect(recentFirst(['ä', 'ö'], ['ſ', 'ö'])).toEqual(['ö', 'ä'])
+  })
+
+  it('moves up eight at most', () => {
+    const keys = [...'abcdefghijkl']
+    expect(recentFirst(keys, [...keys].reverse()).join('')).toBe('lkjihgfeabcd')
   })
 })

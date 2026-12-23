@@ -10,7 +10,8 @@ the version in the app's footer opens.
 
 ### Added
 
-- On a phone the line's picture stays above the keyboard while its text is typed.
+- On a phone the line's picture stays above the keyboard while its text is typed, and the special
+  characters used last come first.
 - **Try again** on a failed dataset and **Continue** on a cancelled one, beside Run and as a
   group action: the dataset is queued again as it stands and finishes what is still waiting,
   discarding nothing (#188).

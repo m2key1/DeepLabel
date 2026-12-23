@@ -331,6 +331,39 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
     await expect(picture).toHaveCount(0)
   })
 
+  test('on a phone the characters last used lead the row from the next line on', async ({ page }) => {
+    test.skip(!onPhone(page), 'a tablet has the whole keyboard')
+    const jobId = await seedCompletedJob(uniqueName('Small screens recent keys'), 1)
+    const [pageId] = await jobPageIds(jobId)
+    await settle(page, `/jobs/${jobId}/pages/${pageId}`)
+    const texts = page.getByTestId('line-text')
+    const editor = page.getByTestId('line-editor')
+    const keys = page.getByTestId('phone-keys').getByRole('button')
+    await texts.first().tap()
+    await expect(keys.first()).toBeVisible()
+    const usual = await keys.allTextContents()
+    const [late, last] = [usual[usual.length - 5], usual[usual.length - 1]]
+
+    await editor.press('End')
+    await keys.nth(usual.length - 5).tap()
+    await keys.nth(usual.length - 1).tap()
+    await expect(editor).toHaveValue(`Sample Header line 1${late}${last}`)
+    // Nothing moves while the line is open.
+    expect(await keys.allTextContents()).toEqual(usual)
+
+    // The first line's text gave way to its editor, so this is the second line.
+    await texts.first().tap()
+    await expect(editor).toHaveValue('Sample Header line 2')
+    const reordered = [last, late, ...usual.filter((key) => key !== last && key !== late)]
+    await expect.poll(() => keys.allTextContents()).toEqual(reordered)
+    await expect(keys.first()).toBeInViewport({ ratio: 1 })
+    await expect.poll(async () => (await pageLines(jobId, pageId))[0].corrected_text).toBe(`Sample Header line 1${late}${last}`)
+
+    await settle(page, `/jobs/${jobId}/pages/${pageId}`)
+    await texts.first().tap()
+    await expect.poll(() => keys.allTextContents()).toEqual(reordered)
+  })
+
   test('on a phone a line of the page viewer is one row: its check, its text and its scan', async ({ page }) => {
     test.skip(!onPhone(page), 'a tablet shows the whole rail')
     const jobId = await seedCompletedJob(uniqueName('Small screens rows'), 1)

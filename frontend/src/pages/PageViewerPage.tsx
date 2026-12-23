@@ -4410,7 +4410,7 @@ export function PageViewerPage() {
           <Button onClick={() => setEditing(false)}>Back to the text</Button>
         </div>
       ) : <>
-      {phoneLine && <PhoneTyping line={phoneLine} keys={phoneKeys} bottom={phoneCovered} onInsert={insertChar} />}
+      {phoneLine && <PhoneTyping key={phoneLine.id} line={phoneLine} keys={phoneKeys} bottom={phoneCovered} onInsert={insertChar} />}
       {error && <p role="alert" className="mx-3 mt-3 shrink-0 text-sm text-danger">{error}</p>}
       {conflict && (
         <div className="mx-3 mt-3 shrink-0">
