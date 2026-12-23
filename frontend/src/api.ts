@@ -550,6 +550,8 @@ export interface RevertResult {
 export interface PageChangeEvent {
   revision: number
   changes: PageChange[]
+  /** Where the page stands in review, which no revision records (#223). */
+  review: PageReview
 }
 
 /** The 409 body when an edit carried a stale revision: who saved since, and the row as it stands. */

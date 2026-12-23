@@ -242,6 +242,31 @@ class TestPageChanges:
         assert event['revision'] == 2
         assert [(c['kind'], c['id'], c['author']) for c in event['changes']] == [('line', 2, 'bob')]
 
+    def test_the_stream_tells_how_the_page_stands_in_review_and_when_that_changes(self, stack, monkeypatch):
+        """A send-back or sign-off writes no revision, so it is told beside them (#223). The first
+        event always says it: the page may have been sent back between its loading and this."""
+        client, conn = stack
+        monkeypatch.setattr('app.routes.pages.asyncio.sleep', _no_wait)
+        conn.execute("INSERT INTO page_assignees (page_id, username) VALUES (1, 'bob')")
+        conn.commit()
+
+        async def told():
+            events = page_change_events(1, 'j', 0, _Connected())
+            before = _data(await anext(events))
+            conn.execute("INSERT INTO page_reviews (page_id, state, by_user, at, note) "
+                         "VALUES (1, 'sent_back', 'alice', '2026-12-23 10:00:00', 'Line 2 is missing')")
+            conn.commit()
+            after = _data(await anext(events))
+            await events.aclose()
+            return before, after
+
+        before, after = asyncio.run(asyncio.wait_for(told(), 5))
+        assert before == {'revision': 0, 'changes': [],
+                          'review': {'state': None, 'by': None, 'at': None, 'note': None}}
+        assert after == {'revision': 0, 'changes': [],
+                         'review': {'state': 'sent_back', 'by': 'alice', 'at': '2026-12-23 10:00:00',
+                                    'note': 'Line 2 is missing'}}
+
     def test_the_stream_ends_once_the_browser_is_gone(self, stack):
         client, _ = stack
         patch_line(client, 2, BOB, corrected_text='Bobs reading')
@@ -271,6 +296,17 @@ class _Connected:
 class _Gone:
     async def is_disconnected(self) -> bool:
         return True
+
+
+_yield_to_others = asyncio.sleep
+
+
+async def _no_wait(_seconds) -> None:
+    await _yield_to_others(0)
+
+
+def _data(event: str) -> dict:
+    return json.loads(next(row for row in event.split('\n') if row.startswith('data: ')).removeprefix('data: '))
 
 
 async def _first_event(events) -> str:

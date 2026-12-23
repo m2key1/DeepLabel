@@ -851,7 +851,7 @@ polygons) and *line tracing* (boundary lines, open or closed).
   or Admin presses **Sign off** on a normal single-keyed page whose lines are all checked,
   handed in or not; with lines still unchecked the row above the lines says how many, and Sign
   off says so instead. **Send back…** returns a handed-in page to its assignee with a note they
-  see on the page; every edit and check made on it stays, and they hand it in again; given to
+  see on the page, at once if they have it open; every edit and check made on it stays, and they hand it in again; given to
   someone else, the page starts afresh. A line that loses its check afterwards - an edit, a new
   unchecked line, a re-read of a checked line - takes the sign-off back, and the page waits for
   sign-off again. Once any page has been handed in, the page table gains a

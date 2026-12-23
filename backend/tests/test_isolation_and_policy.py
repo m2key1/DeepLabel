@@ -256,7 +256,7 @@ def test_poll_page_changes_suppresses_line_events_for_blind_keyer(client, monkey
     conn.close()
 
     monkeypatch.setattr(config, 'DB_PATH', db)
-    _newest, blind_changes = page_routes._poll_page_changes(11, 'j1', 0, 'lena')
-    _newest2, reviewer_changes = page_routes._poll_page_changes(11, 'j1', 0, 'anna')
+    _newest, blind_changes, _review = page_routes._poll_page_changes(11, 'j1', 0, 'lena')
+    _newest2, reviewer_changes, _review2 = page_routes._poll_page_changes(11, 'j1', 0, 'anna')
     assert [c['kind'] for c in blind_changes] == ['element']
     assert sorted(c['kind'] for c in reviewer_changes) == ['element', 'line']

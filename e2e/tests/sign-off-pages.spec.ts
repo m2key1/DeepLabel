@@ -79,8 +79,8 @@ test.describe('Scenario: an assignee hands a page in and a Reviewer signs it off
       .toEqual({ state: 'sent_back', by: rita, note: 'Die Namen in Zeile 2 fehlen' })
     await expect(ritaReview.getByTestId('page-review-label')).toHaveText('Sent back')
 
-    // Lena reads the note and hands the page in again.
-    await lenaPage.reload()
+    // Lena, who still has the page open, reads the note without reloading (#223) and hands it in again.
+    await expect(lenaReview.getByTestId('page-review-label')).toHaveText('Sent back')
     await expect(lenaReview.getByTestId('page-review-note')).toHaveText('Die Namen in Zeile 2 fehlen')
     await lenaReview.getByRole('button', { name: 'Hand in' }).click()
     await expect.poll(() => reviewOf(jobId, ids[0])).toEqual({ state: 'handed_in', by: lena, note: null })
@@ -88,7 +88,6 @@ test.describe('Scenario: an assignee hands a page in and a Reviewer signs it off
 
     // With every line checked Rita signs it off.
     await checkEveryLine(jobId, ids[0])
-    await ritaPage.reload()
     await expect(ritaReview.getByTestId('page-review-label')).toHaveText('Handed in')
     await expect(ritaReview.getByTestId('page-review-unchecked')).toHaveCount(0)
     await ritaReview.getByRole('button', { name: 'Sign off' }).click()

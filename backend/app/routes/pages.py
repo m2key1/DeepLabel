@@ -173,7 +173,7 @@ def _poll_page_changes(page_id: int, job_id: str, cursor: int, username: str = '
         newest, changes = store.page_changes_since(conn, page_id, job_id, cursor)
         if changes and username and keying.blind(conn, page_id, username):
             changes = [c for c in changes if c['kind'] != 'line']
-        return newest, changes
+        return newest, changes, store.page_review(conn, page_id)
     finally:
         conn.close()
 
@@ -200,18 +200,21 @@ KEEPALIVE_EVERY = 15
 
 
 async def page_change_events(page_id: int, job_id: str, cursor: int, request: Request):
-    """The SSE body: one event per batch of new revisions on the page, a comment now and
-    then so idle proxies keep the connection, and an end as soon as the browser has gone
-    - otherwise a closed tab would keep polling the database until the next write failed -
-    or after deps.STREAM_SECONDS."""
+    """The SSE body: one event per batch of new revisions on the page and whenever it stands
+    elsewhere in review, which no revision records (#223), a comment now and then so idle
+    proxies keep the connection, and an end as soon as the browser has gone - otherwise a closed
+    tab would keep polling the database until the next write failed - or after
+    deps.STREAM_SECONDS."""
     username = (getattr(request, 'headers', None) or {}).get('X-Auth-User') or ''
     quiet = 0
+    told = None
     until = time.monotonic() + deps.STREAM_SECONDS
     while not await request.is_disconnected():
-        cursor, changes = await asyncio.to_thread(_poll_page_changes, page_id, job_id, cursor, username)
-        if changes:
+        cursor, changes, review = await asyncio.to_thread(_poll_page_changes, page_id, job_id, cursor, username)
+        if changes or review != told:
             quiet = 0
-            yield f'id: {cursor}\ndata: {json.dumps({"revision": cursor, "changes": changes})}\n\n'
+            told = review
+            yield f'id: {cursor}\ndata: {json.dumps({"revision": cursor, "changes": changes, "review": review})}\n\n'
         else:
             quiet += 1
             if quiet % KEEPALIVE_EVERY == 0:

@@ -1139,7 +1139,7 @@ export function PageViewerPage() {
     }
   }
 
-  usePageLiveFeed(page?.id, page?.job_revision ?? 0, reloadPage)
+  usePageLiveFeed(page?.id, page?.job_revision ?? 0, page?.review, reloadPage)
 
   const mounted = useRef(true)
   useEffect(() => {

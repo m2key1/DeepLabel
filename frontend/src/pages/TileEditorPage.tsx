@@ -460,7 +460,7 @@ export function TileEditorPage() {
       })
       .catch((e: Error) => { if (seq === reloadSeq.current) flash(e.message, 'error') })
   }, [livePageId, jobId, showTile, flash, edits])
-  usePageLiveFeed(livePageId, page?.job_revision ?? 0, reloadTile)
+  usePageLiveFeed(livePageId, page?.job_revision ?? 0, undefined, reloadTile)
 
   queueHooks.current = {
     onRefused: (label, error) => {
