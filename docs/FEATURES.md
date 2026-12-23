@@ -413,7 +413,7 @@ beside it.
   model reads.
 - The footer names the layout, line and OCR models that produced the page, says what the
   tool in hand does and lists the keys; a hint cut short by a narrow window shows all of it
-  on hover.
+  on hover. On a phone a Models button there opens the names, once a model has read the page.
 - Copy any scan to the clipboard as an image from the corner of the viewer.
 
 Press `e` to edit the page.
@@ -1006,7 +1006,8 @@ in Authentik, which nobody has to see or visit.
 - On a phone the transcript and the page viewer show the text alone. Tap a line in the
   transcript, or the scan button beside a line in the page viewer, for its scan: the line
   magnified with the lines above and below it, and Whole page for the full scan with the
-  line outlined, to drag and pinch.
+  line outlined, to drag and pinch. The page viewer also has Whole page above its lines, and
+  shows the scan at once on a page that has none yet.
 - On a phone the page viewer corrects text, checks lines and signs pages off: tap a line to
   edit it, with the special characters in a row above the phone's keyboard, and turn pages at
   the bottom. Drawing and reshaping need a larger screen, so Edit mode is not offered, and a

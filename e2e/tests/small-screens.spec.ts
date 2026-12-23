@@ -1,7 +1,8 @@
 import type { Locator, Page } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 import {
-  createGroup, getPageDetail, jobPageIds, moveJobToGroup, pageLines, seedCompletedJob, shareGroup, uniqueName,
+  createGroup, getPageDetail, jobPageIds, moveJobToGroup, pageLines, seedCompletedJob, seedJobWithoutPipeline,
+  shareGroup, uniqueName,
 } from '../helpers/api'
 import { seedMapJob, tileIds } from '../helpers/map'
 import { overlapping, unreachable } from '../helpers/smallScreens'
@@ -137,6 +138,52 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
     await expect(page.getByTestId('overlay-box')).toBeHidden()
     await row.getByTestId('line-scan').tap()
     await expectScanSheet(page, 'Sample Header line 2')
+  })
+
+  test('on a phone the whole scan opens from above the lines, and a page without lines shows it at once', async ({ page }) => {
+    test.skip(!onPhone(page), 'a tablet shows the scan beside the lines')
+    const jobId = await seedCompletedJob(uniqueName('Small screens whole page'), 1)
+    const [pageId] = await jobPageIds(jobId)
+    await settle(page, `/jobs/${jobId}/pages/${pageId}`)
+    const scan = page.getByTestId('scan-sheet-page')
+    await expect(page.getByTestId('line-row').first()).toBeVisible()
+    await expect(scan).toHaveCount(0)
+    await page.getByRole('button', { name: 'Whole page' }).tap()
+    const sheet = page.getByRole('dialog', { name: 'Page 1' })
+    await expectDrawn(page, sheet.getByTestId('scan-sheet-page'))
+    await expect(sheet.getByRole('button', { name: 'Line', exact: true })).toHaveCount(0)
+    await sheet.getByRole('button', { name: 'Close' }).tap()
+    await expect(scan).toHaveCount(0)
+
+    const unread = await seedJobWithoutPipeline(uniqueName('Small screens unread'), 1)
+    const [unreadId] = await jobPageIds(unread)
+    expect(await pageLines(unread, unreadId)).toEqual([])
+    await settle(page, `/jobs/${unread}/pages/${unreadId}`)
+    await expect(page.getByText('No lines yet.')).toBeVisible()
+    await expect(page.getByTestId('page-at')).toHaveText('Page 1 of 1')
+    await expect(page.getByTestId('model-provenance')).toHaveCount(0)
+    await expectDrawn(page, scan)
+    expect((await scan.boundingBox())!.height).toBeGreaterThan(page.viewportSize()!.height * 0.5)
+    await expect(page.getByRole('button', { name: 'Whole page' })).toHaveCount(0)
+  })
+
+  test('on a phone the models that read a page are behind one button, and their list fits the screen', async ({ page }) => {
+    test.skip(!onPhone(page), 'a tablet shows their numbers')
+    const jobId = await seedCompletedJob(uniqueName('Small screens models'), 1)
+    const [pageId] = await jobPageIds(jobId)
+    const { provenance } = await getPageDetail(jobId, pageId)
+    await settle(page, `/jobs/${jobId}/pages/${pageId}`)
+    const button = page.getByTestId('model-provenance')
+    await expect(button).toHaveText('Models')
+    await button.tap()
+    const list = page.getByTestId('provenance-popover')
+    for (const [stage, id] of [['layout', provenance.layout.id], ['lines', provenance.lines.id], ['ocr', provenance.ocr[0].model.id]]) {
+      await expect(list.locator(`[data-stage="${stage}"]`)).toHaveAttribute('data-model-id', String(id))
+    }
+    const box = (await list.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+    expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
   })
 
   test('on a phone a workspace heading is one line with its whole name, and one menu for the rest', async ({ page }) => {
@@ -352,6 +399,17 @@ function textLines(element: Locator): Promise<number> {
     }
     return tops.length
   })
+}
+
+/** The scan is on the canvas: a surface that never got its tiles is one blank colour. */
+async function expectDrawn(page: Page, scan: Locator) {
+  await expect(scan).toBeVisible()
+  expect((await scan.boundingBox())!.width).toBeGreaterThan(page.viewportSize()!.width * 0.8)
+  await expect.poll(() => scan.locator('canvas').first().evaluate((el) => {
+    const canvas = el as HTMLCanvasElement
+    const { data } = canvas.getContext('2d')!.getImageData(canvas.width / 2, canvas.height / 2, 1, 1)
+    return data[3]
+  })).toBe(255)
 }
 
 async function expectScanSheet(page: Page, line: string) {

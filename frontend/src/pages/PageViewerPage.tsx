@@ -66,7 +66,7 @@ import { RunMenu } from '../components/viewer/RunMenu'
 import { LlmReadDialog } from '../components/job/LlmReadDialog'
 import { CopyImageButton } from '../components/CopyImageButton'
 import { PhoneKeys } from '../components/viewer/PhoneKeys'
-import { ScanSheet } from '../components/viewer/ScanSheet'
+import { ScanSheet, WholePage } from '../components/viewer/ScanSheet'
 import { useHasTouch, useIsPhone } from '../hooks/useMediaQuery'
 import { OrderOverlay } from '../components/viewer/OrderOverlay'
 import { EditorShell } from '../editor/EditorShell'
@@ -374,7 +374,7 @@ export function PageViewerPage() {
   // while editing, narrow enough to be one, gets a note in its place.
   const phone = useIsPhone()
   const textOnly = phone
-  const [sheetFor, setSheetFor] = useState<number | null>(null)
+  const [sheetFor, setSheetFor] = useState<number | 'page' | null>(null)
   // Which of selectedId / activeLine the one editor is currently acting on.
   const [selKind, setSelKind] = useState<'element' | 'line'>('element')
   const [mergeSet, setMergeSet] = useState<Set<number>>(new Set())
@@ -4654,6 +4654,9 @@ export function PageViewerPage() {
                   <span className="text-[11px] font-medium text-ink-muted">
                     {reviewMode ? `Flagged here (${reviewLines.length})` : `All lines (${pageLines.length})`}
                   </span>
+                  {textOnly && pageLines.length > 0 && (
+                    <Button size="xs" className="ml-auto" onClick={() => setSheetFor('page')}>Whole page</Button>
+                  )}
                   {!reviewMode && (
                     <Select
                       size="xs"
@@ -4675,6 +4678,9 @@ export function PageViewerPage() {
                 {!reviewMode && pageLines.length === 0 && (
                   <p className="shrink-0 text-sm text-ink-muted">No lines yet.</p>
                 )}
+                {textOnly && page && pageLines.length === 0 && (
+                  <WholePage key={page.id} page={page} className="mt-1.5 min-h-0 flex-1" />
+                )}
 
                 {/* Readings that matched no line get a scroller of their own, so one of them
                     and the line it belongs to can be on screen together however long the
@@ -4687,7 +4693,8 @@ export function PageViewerPage() {
                     Tailwind's `@container`, whose class is `.\@container` and comes out of
                     the CSS minifier as a bare `@container` at-rule that matches nothing -
                     it works in dev and silently does not in a build. */}
-                <div className="[container-type:inline-size] min-h-0 flex-1">
+                <div className={`[container-type:inline-size] min-h-0 flex-1 ${
+                  textOnly && pageLines.length === 0 && unmatchedReadings.length === 0 ? 'hidden' : ''}`}>
                 {unmatchedReadings.length > 0 ? (
                   <div ref={listRef} className="flex h-full flex-col">
                     {/* As much room as they need, up to the share the divider gives them:
@@ -4819,6 +4826,9 @@ export function PageViewerPage() {
       }
     />
     {sheetOpen && <ShortcutSheet groups={shortcutGroups} onClose={() => setSheetOpen(false)} />}
+    {sheetFor === 'page' && page && (
+      <ScanSheet page={page} title={`Page ${page.idx + 1}`} onClose={() => setSheetFor(null)} />
+    )}
     {sheetFor !== null && page && (() => {
       const i = pageLines.findIndex((l) => l.id === sheetFor)
       if (i === -1) return null

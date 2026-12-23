@@ -13,42 +13,45 @@ export interface SheetPage {
 
 type Polygon = number[][]
 
+const scanSize = (page: SheetPage): [number, number] => [page.width || 2000, page.height || 3000]
+
 /** How much of the page shows round the lines in the crop, as a share of its width. */
 const MARGIN = 0.02
 
 /** A line's scan on a phone, where the page and its text no longer fit side by side: the
  *  line magnified with the lines above and below it for context, and on asking the whole
- *  page with the line outlined, to pan and pinch. */
+ *  page with the line outlined, to pan and pinch. Without a line it is the page alone. */
 export function ScanSheet({ page, line, title, above, below, onClose }: {
   page: SheetPage
-  line: Polygon
+  line?: Polygon
   title: string
   above?: Polygon
   below?: Polygon
   onClose: () => void
 }) {
   const [whole, setWhole] = useState(false)
-  const size: [number, number] = [page.width || 2000, page.height || 3000]
   return (
     <Modal title={title} width="lg" onClose={onClose}>
-      {whole ? <WholePage page={page} size={size} line={line} />
-        : <LineCrop page={page} size={size} lines={[above, line, below]} line={line} />}
+      {whole || !line ? <WholePage page={page} line={line} className="h-[65vh]" />
+        : <LineCrop page={page} lines={[above, line, below]} line={line} />}
       <div className="mt-3 flex justify-end gap-2">
-        <button type="button" className={modalBtn} onClick={() => setWhole((w) => !w)}>
-          {whole ? 'Line' : 'Whole page'}
-        </button>
+        {line && (
+          <button type="button" className={modalBtn} onClick={() => setWhole((w) => !w)}>
+            {whole ? 'Line' : 'Whole page'}
+          </button>
+        )}
         <button type="button" className={modalBtn} onClick={onClose}>Close</button>
       </div>
     </Modal>
   )
 }
 
-function LineCrop({ page, size, lines, line }: {
+function LineCrop({ page, lines, line }: {
   page: SheetPage
-  size: [number, number]
   lines: (Polygon | undefined)[]
   line: Polygon
 }) {
+  const size = scanSize(page)
   const [w, h] = size
   const points = lines.flatMap((l) => l ?? [])
   const xs = points.map(([x]) => x)
@@ -66,7 +69,7 @@ function LineCrop({ page, size, lines, line }: {
   )
 }
 
-function WholePage({ page, size, line }: { page: SheetPage; size: [number, number]; line: Polygon }) {
+export function WholePage({ page, line, className = '' }: { page: SheetPage; line?: Polygon; className?: string }) {
   const scan = useMemo(
     () => (page.width && page.height
       ? { tiles: tilesUrl(page.id, page.rotation), width: page.width, height: page.height }
@@ -78,10 +81,10 @@ function WholePage({ page, size, line }: { page: SheetPage; size: [number, numbe
   return (
     <div data-testid="scan-sheet-page"
          onPointerDown={onPanStart} onPointerMove={onPanMove} onPointerUp={onPanEnd} onPointerCancel={onPanEnd}
-         className="relative h-[65vh] w-full touch-none overflow-hidden rounded bg-raised">
+         className={`relative w-full touch-none overflow-hidden rounded bg-raised ${className}`}>
       <div ref={refs.host} className="absolute inset-0" />
       <div ref={refs.box} className="invisible absolute left-0 top-0 z-10 origin-top-left">
-        <LineInk size={size} polygon={line} testId="scan-sheet-line" />
+        {line && <LineInk size={scanSize(page)} polygon={line} testId="scan-sheet-line" />}
       </div>
     </div>
   )
