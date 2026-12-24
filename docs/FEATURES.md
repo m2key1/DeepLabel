@@ -997,7 +997,7 @@ in Authentik, which nobody has to see or visit.
   your profile and the theme.
 - A phone is a narrow touch screen. A narrow window on a computer gets the menu and the
   fitting below, but keeps the scan beside the text. In the editors, the header takes two
-  rows in a window narrower than 1024 px, with the buttons under the page's name; what still
+  rows in a window narrower than 1024 px, 1280 px on a tablet, with the buttons under the page's name; what still
   does not fit a row scrolls along it, and the editor itself stays in place.
 - Below a tablet's width, on a phone or in a narrow window, the dataset list shows cards and
   keeps its controls in one row: the button that slides the workspaces in from the left, the
@@ -1019,9 +1019,11 @@ in Authentik, which nobody has to see or visit.
   and turn pages at the bottom. Drawing and reshaping need a larger screen, so Edit mode is not
   offered, and a map tile opens to look at and mark reviewed. The table's column picker, the
   entity exports and Download on a dataset's card are left out too.
-- On a tablet every button, tab and switch is at least 44 px, on a phone 36 px so that more
+- On a tablet and a phone every button, tab and switch is at least 36 px, so that more
   of the page fits. Checkboxes are larger on both, and the splitters and the transcript's page
   spine take a tap well beside them. With a mouse the layout is as dense as before.
+- On a tablet the dataset list makes room for those larger controls by leaving out columns,
+  Pages and Pipeline first and Reviewed last. Fold the workspaces away for more of them.
 - On a tablet the editors' rail is wider, so a class's name fits beside its buttons. The class
   lists show every class and scroll with the rail; the list of regions scrolls in its own box,
   about six rows tall, and follows what is selected on the scan.
@@ -1036,6 +1038,10 @@ in Authentik, which nobody has to see or visit.
   **Add corner** and **Remove corner**. A device without a touch screen shows none of them.
   **Finish shape** ends an outline on every device, and the character keyboard responds to
   touch and stylus taps.
+- With the stylus, a rotated box is drawn in two strokes: along one side, then away from it for
+  the height, both shown before the stylus lifts. While the pen tool is in hand on a touch screen
+  a drawn shape shows no handles, so a stroke beside it starts a new one; the select tool brings
+  them back, and **Free** with them. **Cancel shape** drops what is being drawn.
 
 ## Keyboard shortcuts
 

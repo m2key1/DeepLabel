@@ -16,7 +16,7 @@ import {
 } from '../lib/geometry/region'
 import type { EdgeHit } from '../lib/geometry/region'
 import { useImageSurface } from '../hooks/useImageSurface'
-import { useHasTouch, useIsPhone } from '../hooks/useMediaQuery'
+import { useHasTouch, useIsCoarse, useIsPhone } from '../hooks/useMediaQuery'
 import { usePointerDrag } from '../hooks/usePointerDrag'
 import { useEditHistory } from '../editor/useEditHistory'
 import { RevisionBook } from '../editor/guardedSave'
@@ -244,6 +244,7 @@ export function TileEditorPage() {
   // and right-click (remove corner).
   const [multiToggle, setMultiToggle] = useState(false)
   const hasTouch = useHasTouch()
+  const coarse = useIsCoarse()
   const [vertexMode, setVertexMode] = useState<'drag' | 'add' | 'remove'>('drag')
   const lastPointerTypeRef = useRef<string>('mouse')
   const insertVertexAtCursorRef = useRef<(e: { stopPropagation(): void; clientX: number; clientY: number }) => void>(
@@ -2026,7 +2027,15 @@ export function TileEditorPage() {
       [`${key(hotkeys.prevPage)} · ${key(hotkeys.nextPage)}`, 'previous · next tile'], ['?', 'this sheet'],
     ] as [string, string][] },
   ]
-  const sentence = tool === 'hand'
+  const touchSentence = tool === 'hand' ? 'drag to move the tile - a finger does so in any tool'
+    : tool === 'detect' ? 'draw round an area with the pen to trace its edges'
+    : tool === 'erase' ? 'sweep over corners to rub them out'
+    : tool === 'draw' ? 'trace with the pen or tap each corner - fingers move and zoom'
+    : cutArmed ? 'tap the selected line where it should be cut'
+    : draft?.redraw ? 'tap points, then another dot of the outline to finish'
+    : mergeSet.size ? `${mergeSet.size} gathered`
+    : 'tap to select, drag to move - fingers move and zoom'
+  const sentence = coarse ? touchSentence : tool === 'hand'
     ? 'Hand - drag to move the tile; holding Space does the same in any tool'
     : tool === 'detect'
             ? areaShape === 'polygon'

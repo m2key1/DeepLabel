@@ -6,7 +6,7 @@ export type ButtonSize = 'xs' | 'sm' | 'md' | 'icon'
 const BASE =
   'inline-flex items-center justify-center gap-1.5 rounded font-medium ' +
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ' +
-  'disabled:pointer-events-none disabled:opacity-40 pointer-coarse:min-h-11 phone:min-h-9'
+  'disabled:pointer-events-none disabled:opacity-40 pointer-coarse:min-h-9'
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primary: 'border border-transparent bg-accent text-on-accent hover:brightness-110',
@@ -19,7 +19,7 @@ const SIZES: Record<ButtonSize, string> = {
   xs: 'px-2 py-1 text-xs',
   sm: 'px-2.5 py-1 text-sm',
   md: 'px-3 py-1.5 text-sm',
-  icon: 'p-1.5 pointer-coarse:min-w-11 phone:min-w-9',
+  icon: 'p-1.5 pointer-coarse:min-w-9',
 }
 
 interface ButtonStyle {
@@ -69,7 +69,7 @@ export function groupButtonClass({ on, strong = false }: { on?: boolean; strong?
   const state = on === undefined ? 'text-ink-muted hover:bg-raised hover:text-ink'
     : on ? (strong ? 'bg-accent text-on-accent' : 'bg-accent-wash text-accent-ink')
     : 'text-ink-subtle hover:bg-raised hover:text-ink'
-  return `inline-flex items-center gap-1 px-2 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40 ${state} ${extra}`.trim()
+  return `inline-flex items-center justify-center gap-1 px-2 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-40 ${state} ${extra}`.trim()
 }
 
 /** A button inside a ButtonGroup. Given `on` it is a toggle, filled while on - in the

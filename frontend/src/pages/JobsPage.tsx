@@ -10,7 +10,7 @@ import { useAuth } from '../auth'
 import { useSettings } from '../settings'
 import { JobActions, menuItem } from '../components/job/JobActions'
 import { DatasetSidebar } from '../components/job/DatasetSidebar'
-import { useIsNarrow } from '../hooks/useMediaQuery'
+import { useIsCoarse, useIsNarrow } from '../hooks/useMediaQuery'
 import { DROP_LIT, useDatasetDrag } from '../components/job/datasetDrag'
 import type { DropTarget } from '../components/job/datasetDrag'
 import { FolderDialog } from '../components/job/FolderDialogs'
@@ -18,7 +18,7 @@ import type { FolderAction } from '../components/job/FolderDialogs'
 import { ancestry, filedIn, flatten, folderTree, itselfAndBelow } from '../components/job/folders'
 import type { FolderNode } from '../components/job/folders'
 import { AccessStack, reachOf } from '../components/job/AccessStack'
-import { COLUMNS, DEFAULT_COLUMNS, NAME_MIN, columnWidths, columnsForWidth, loadColumns,
+import { COLUMNS, DEFAULT_COLUMNS, MOUSE_ENDS, NAME_MIN, TOUCH_ENDS, columnWidths, columnsForWidth, loadColumns,
   phasesOf, saveColumns }
   from '../components/job/columns'
 import { MembersDialog } from '../components/job/MembersDialog'
@@ -326,6 +326,7 @@ export function JobsPage() {
     }, { replace: true })
   }
   const narrow = useIsNarrow()
+  const coarse = useIsCoarse()
   // The table's columns do not fit a narrow list, so there every dataset is a card.
   const view = narrow || params.get('view') === 'cards' ? 'cards' : 'table'
   const setView = (value: 'table' | 'cards') => param('view', value, 'table')
@@ -547,8 +548,9 @@ export function JobsPage() {
   // The picked columns, minus the ones this window cannot hold. `listWidth` is the
   // table's own room, which is what decides whether a column fits - the rail folding is
   // as much a change to that as the window resizing.
-  const shown = columnsForWidth(COLUMNS.filter((c) => columns.includes(c.key)), listWidth)
-  const { widths, overflows: tableOverflows } = columnWidths(shown, listWidth)
+  const ends = coarse ? TOUCH_ENDS : MOUSE_ENDS
+  const shown = columnsForWidth(COLUMNS.filter((c) => columns.includes(c.key)), listWidth, ends)
+  const { widths, overflows: tableOverflows } = columnWidths(shown, listWidth, ends)
   const overflows = view === 'table' ? tableOverflows : null
 
   // Folding is a casual click and saving rewrites the whole settings document, so a burst
@@ -896,9 +898,9 @@ export function JobsPage() {
     // An explicit background: the name cell pins itself over the scrolled columns and
     // inherits this, and transparent they would show through it.
     <tr key={job.id} data-testid="job-card" data-status={job.status} {...dragSource(job.id)}
-        className={`h-9 border-b border-line/60 border-l-4 ${surface(job)} hover:bg-ground ${
+        className={`h-9 border-b border-line/60 border-l-4 pointer-coarse:h-11 ${surface(job)} hover:bg-ground ${
           STATUS_ACCENT[STATUS_TONE[job.status]]}`}>
-      <td className="w-8 pl-2">{selectBox(job)}</td>
+      <td className="pl-2 pointer-coarse:pl-0">{selectBox(job)}</td>
       <td className={`min-w-0 overflow-hidden px-2 ${
           overflows ? 'sticky left-0 z-10 bg-inherit' : ''}`}>
         <div className="flex min-w-0 items-center gap-2">
@@ -917,11 +919,11 @@ export function JobsPage() {
           being clipped by it. */}
       {shown.map((c) => (
         <td key={c.key} data-col={c.key}
-            className={`overflow-hidden px-2 ${c.align === 'right' ? 'text-right' : ''}`}>
+            className={`overflow-hidden px-2 *:align-middle ${c.align === 'right' ? 'text-right' : ''}`}>
           {cellFor(job, c.key)}
         </td>
       ))}
-      <td className="w-[116px] px-2">
+      <td className="px-2">
         <JobActions {...actionsFor(job)} />
       </td>
     </tr>
@@ -958,7 +960,7 @@ export function JobsPage() {
            style={overflows ? { width: overflows } : undefined}>
       <thead>
         <tr className="text-[10px] uppercase tracking-widest text-ink-subtle">
-          <th className="w-8" />
+          <th style={{ width: ends.pick }} />
           <th className={`px-2 py-1.5 text-left font-semibold ${
                 overflows ? 'sticky left-0 z-10 bg-surface' : ''}`}
               style={overflows ? { width: NAME_MIN } : undefined}>Dataset</th>
@@ -969,7 +971,7 @@ export function JobsPage() {
               {c.label}
             </th>
           ))}
-          <th className="w-[116px]" />
+          <th style={{ width: ends.actions }} />
         </tr>
       </thead>
     </table>
@@ -993,10 +995,10 @@ export function JobsPage() {
     <table className="w-full table-fixed border-collapse"
            style={overflows ? { width: overflows } : undefined}>
       <colgroup>
-        <col className="w-8" />
+        <col style={{ width: ends.pick }} />
         <col style={overflows ? { width: NAME_MIN } : undefined} />
         {shown.map((c, i) => <col key={c.key} style={{ width: widths[i] }} />)}
-        <col className="w-[116px]" />
+        <col style={{ width: ends.actions }} />
       </colgroup>
       <tbody>{rows.map((job) => jobRow(job, prefix))}</tbody>
     </table>
@@ -1265,7 +1267,7 @@ export function JobsPage() {
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Search datasets"
         aria-label="Search datasets"
-        className="h-7 min-w-0 flex-1 rounded border border-line bg-ground px-2 text-xs focus:border-accent focus:outline-none sm:max-w-72 phone:h-9"
+        className="h-7 min-w-28 flex-1 rounded border border-line bg-ground px-2 text-xs focus:border-accent focus:outline-none sm:max-w-72 pointer-coarse:h-9"
       />
       <div className="relative">
         <Button size="xs" data-testid="filter-menu" aria-label="Filter" {...menuTrigger(toolbarMenu === 'filter')}
@@ -1350,7 +1352,8 @@ export function JobsPage() {
       )}
       {narrow && creatingGroup && <div className="basis-full">{newWorkspaceName}</div>}
       {!narrow && <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
-        <span className="text-[11px] text-ink-subtle" data-testid="result-count">
+        <span data-testid="result-count"
+              className={`text-[11px] text-ink-subtle ${filtering ? '' : 'pointer-coarse:max-xl:hidden'}`}>
           {visible.length} of {jobs?.length ?? 0}
         </span>
         <div role="group" aria-label="View" className={joined}>

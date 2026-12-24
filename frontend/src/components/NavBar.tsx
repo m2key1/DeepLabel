@@ -100,7 +100,7 @@ function QueuePill({ queue, compact }: { queue: QueueState | null; compact: bool
   if (compact) {
     return (
       <Link to="/queue" data-testid="queue-pill" aria-label={`Queue: ${queueSummary(queue)}`}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full pointer-coarse:h-11 pointer-coarse:w-11 phone:h-9 phone:w-9">
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full pointer-coarse:size-9">
         {dot}
       </Link>
     )

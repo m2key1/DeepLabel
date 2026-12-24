@@ -28,5 +28,7 @@ export default defineConfig({
     // A phone and a tablet, touch and all, drawn by Chromium: the layout is what is tested.
     { name: 'phone', use: { ...devices['iPhone 13'], browserName: 'chromium' }, testMatch: /small-screens\.spec\.ts/ },
     { name: 'tablet', use: { ...devices['iPad (gen 7)'], browserName: 'chromium' }, testMatch: /small-screens\.spec\.ts/ },
+    // Safari's own engine, which draws and lays out some things as Chromium does not.
+    { name: 'ipad', use: { ...devices['iPad (gen 7)'], viewport: { width: 1032, height: 1376 } }, testMatch: /(small-screens|ipad-pencil)\.spec\.ts/ },
   ],
 })

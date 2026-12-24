@@ -458,8 +458,8 @@ function Transcript({ jobId }: { jobId: string }) {
   const pageSize: [number, number] = [page?.width || 2000, page?.height || 3000]
 
   const stepBtn =
-    'rounded p-1 text-ink-muted hover:bg-raised hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent'
-  const toolBtn = (on: boolean) => `rounded p-1 ${
+    'flex items-center justify-center rounded p-1 text-ink-muted hover:bg-raised hover:text-ink disabled:opacity-30 disabled:hover:bg-transparent'
+  const toolBtn = (on: boolean) => `flex items-center justify-center rounded p-1 ${
     on
       ? 'bg-accent-wash text-accent-ink'
       : 'text-ink-muted hover:bg-raised hover:text-ink'
@@ -551,7 +551,7 @@ function Transcript({ jobId }: { jobId: string }) {
           aria-label="Every page along the foot"
           title="Every page along the foot"
           onClick={() => keepStrip(!strip)}
-          className={`${toolBtn(strip)} ${phone ? 'hidden' : ''}`}
+          className={`${toolBtn(strip)} ${phone ? 'max-md:hidden' : ''}`}
         >
           <PagesIcon />
         </button>

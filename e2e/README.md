@@ -9,7 +9,7 @@ streams. Only the models are replaced, by a stub model backend and a stub langua
 ```bash
 cd e2e
 npm install
-npx playwright install chromium
+npx playwright install chromium firefox webkit
 
 npm run e2e          # headless
 npm run e2e:headed   # watch a real browser execute each scenario

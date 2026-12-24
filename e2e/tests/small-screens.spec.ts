@@ -10,11 +10,42 @@ import { overlapping, unreachable } from '../helpers/smallScreens'
 // Runs in the phone and tablet projects only (playwright.config.ts).
 const onPhone = (page: Page) => page.viewportSize()!.width < 768
 
+// The tablet project is the smallest iPad held upright; the largest has room for the sidebar and
+// the whole top bar beside controls that are still sized for a finger.
+const LARGE_IPAD = [{ width: 1032, height: 1376 }, { width: 1376, height: 1032 }]
+
 async function settle(page: Page, path: string) {
   await page.goto(path)
   await page.waitForLoadState('networkidle')
   // Lazy panels and the queue chip arrive a moment after the network goes quiet.
   await page.waitForTimeout(500)
+}
+
+async function expectEveryPageFits(page: Page) {
+  const jobId = await seedCompletedJob(uniqueName('Small screens'), 2)
+  const workspace = await createGroup(uniqueName('Letters and account books of the monastery at Koenigsfelden'))
+  await shareGroup(workspace.id, ['anna', 'ben'])
+  await moveJobToGroup(jobId, workspace.id)
+  const [pageId] = await jobPageIds(jobId)
+  const mapJobId = await seedMapJob(uniqueName('Small screens map'))
+  const [tileId] = await tileIds(mapJobId)
+  const pages = [
+    '/', `/jobs/${jobId}`, `/jobs/${jobId}/transcript`, `/jobs/${jobId}/pages/${pageId}`,
+    `/jobs/${jobId}/settings`, `/jobs/${jobId}/entities`, `/jobs/${jobId}/history`, `/jobs/${mapJobId}`, '/models', '/models/evaluations', '/queue', '/new', '/admin',
+    '/profile', '/conventions', '/templates', '/augmentations',
+  ]
+  pages.push(`/jobs/${mapJobId}/tiles/${tileId}`)
+  for (const path of pages) {
+    await settle(page, path)
+    expect.soft(await unreachable(page), path).toEqual([])
+    expect.soft(await overlapping(page), path).toEqual([])
+  }
+  if (!onPhone(page)) {
+    await settle(page, `/jobs/${jobId}/pages/${pageId}`)
+    await page.getByRole('button', { name: /^Edit/ }).click()
+    await expect(page.getByText('Layout complete')).toBeVisible()
+    expect.soft(await unreachable(page), 'page editor').toEqual([])
+  }
 }
 
 test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
@@ -39,30 +70,95 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
   })
 
   test('every page fits the screen: nothing is cut off and no page scrolls sideways', async ({ page }) => {
-    const jobId = await seedCompletedJob(uniqueName('Small screens'), 2)
-    const workspace = await createGroup(uniqueName('Letters and account books of the monastery at Koenigsfelden'))
-    await shareGroup(workspace.id, ['anna', 'ben'])
+    await expectEveryPageFits(page)
+  })
+
+  for (const size of LARGE_IPAD) {
+    test(`every page fits a large iPad at ${size.width} px`, async ({ page }) => {
+      test.skip(onPhone(page), 'a tablet size')
+      test.setTimeout(120_000)
+      await page.setViewportSize(size)
+      await expectEveryPageFits(page)
+    })
+  }
+
+  test('on a tablet of any size a dataset row is whole, its controls clear of one another (#226)', async ({ page }) => {
+    test.skip(onPhone(page), 'a phone shows cards')
+    const name = uniqueName('Tablet row')
+    const jobId = await seedCompletedJob(name)
+    const workspace = await createGroup(uniqueName('Tablet workspace'))
     await moveJobToGroup(jobId, workspace.id)
+    for (const size of [{ width: 810, height: 1080 }, ...LARGE_IPAD]) {
+      await page.setViewportSize(size)
+      await settle(page, '/')
+      const at = `${size.width} px`
+      const list = page.getByTestId('jobs-scroller')
+      expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth), `list scrolls sideways at ${at}`).toBe(0)
+      const row = page.getByTestId('job-card').filter({ hasText: name })
+      const edge = (await list.boundingBox())!
+      const pick = (await row.getByRole('checkbox').boundingBox())!
+      const title = (await row.getByRole('link', { name }).boundingBox())!
+      expect(title.x - (pick.x + pick.width), `checkbox to name at ${at}`).toBeGreaterThanOrEqual(8)
+      const buttons = ['Info', 'Download', 'Dataset actions'].map((label) =>
+        label === 'Dataset actions' ? row.getByTestId('job-menu') : row.getByRole('button', { name: label }))
+      let from = 0
+      for (const button of buttons) {
+        const box = (await button.boundingBox())!
+        expect(box.width, `row button at ${at}`).toBeGreaterThanOrEqual(36)
+        expect(box.x, `row button at ${at}`).toBeGreaterThanOrEqual(from)
+        from = box.x + box.width
+      }
+      expect(from, `last row button at ${at}`).toBeLessThanOrEqual(edge.x + edge.width)
+      // A cell hides what outgrows its column, so its content is measured against it.
+      const cut = await row.locator('td[data-col]').evaluateAll((cells) =>
+        cells.filter((c) => c.scrollWidth > c.clientWidth).map((c) => c.getAttribute('data-col')))
+      expect(cut, `cells cut off at ${at}`).toEqual([])
+      await expect(row.locator('td[data-col="progress"]')).toBeVisible()
+      expect((await row.boundingBox())!.height, `room between rows' buttons at ${at}`).toBeGreaterThanOrEqual(42)
+      expect((await page.getByLabel('Search datasets').boundingBox())!.width, `search at ${at}`).toBeGreaterThanOrEqual(112)
+
+      const entry = page.getByTestId('dataset-sidebar').getByRole('button', { name: workspace.name })
+      const add = page.getByTestId('dataset-sidebar').getByRole('link', { name: `New dataset in ${workspace.name}` })
+      const [line, plus] = [(await entry.boundingBox())!, (await add.boundingBox())!]
+      expect(Math.abs((line.y + line.height / 2) - (plus.y + plus.height / 2)), `+ beside its workspace at ${at}`).toBeLessThanOrEqual(1)
+      expect(Math.min(plus.width, plus.height), `+ at ${at}`).toBeGreaterThanOrEqual(36)
+    }
+  })
+
+  test('on a tablet an icon sits in the middle of its larger button (#226)', async ({ page }) => {
+    test.skip(onPhone(page), 'a tablet size')
+    const jobId = await seedCompletedJob(uniqueName('Tablet icons'))
     const [pageId] = await jobPageIds(jobId)
-    const mapJobId = await seedMapJob(uniqueName('Small screens map'))
-    const [tileId] = await tileIds(mapJobId)
-    const pages = [
-      '/', `/jobs/${jobId}`, `/jobs/${jobId}/transcript`, `/jobs/${jobId}/pages/${pageId}`,
-      `/jobs/${jobId}/settings`, `/jobs/${jobId}/entities`, `/jobs/${jobId}/history`, `/jobs/${mapJobId}`, '/models', '/models/evaluations', '/queue', '/new', '/admin',
-      '/profile', '/conventions', '/templates', '/augmentations',
-    ]
-    pages.push(`/jobs/${mapJobId}/tiles/${tileId}`)
-    for (const path of pages) {
-      await settle(page, path)
-      expect.soft(await unreachable(page), path).toEqual([])
-      expect.soft(await overlapping(page), path).toEqual([])
-    }
-    if (!onPhone(page)) {
-      await settle(page, `/jobs/${jobId}/pages/${pageId}`)
-      await page.getByRole('button', { name: /^Edit/ }).click()
-      await expect(page.getByText('Layout complete')).toBeVisible()
-      expect.soft(await unreachable(page), 'page editor').toEqual([])
-    }
+    await page.setViewportSize(LARGE_IPAD[0])
+    const offCentre = (button: Locator) => button.evaluate((el) => {
+      const [box, icon] = [el, el.querySelector('svg')!].map((e) => e.getBoundingClientRect())
+      return Math.round(Math.abs((box.left + box.width / 2) - (icon.left + icon.width / 2)))
+    })
+    await settle(page, `/jobs/${jobId}/pages/${pageId}`)
+    await expect(page.getByTestId('turn-page')).toHaveCount(2)
+    for (const turn of await page.getByTestId('turn-page').all()) expect(await offCentre(turn)).toBeLessThanOrEqual(1)
+    expect(await offCentre(page.getByRole('button', { name: 'Re-run OCR on this line' }).first())).toBeLessThanOrEqual(1)
+    expect(await offCentre(page.getByTestId('delete-line').first())).toBeLessThanOrEqual(1)
+    await settle(page, `/jobs/${jobId}/transcript`)
+    expect(await offCentre(page.getByTestId('transcript-immersive'))).toBeLessThanOrEqual(1)
+  })
+
+  test('text and the icon beside it stand level in every browser (#226)', async ({ page }) => {
+    await settle(page, '/')
+    // The strut of a line is its reading font's, whatever faces come first in the stack.
+    const drop = await page.evaluate(() => {
+      const top = (family: string) => {
+        const line = document.createElement('div')
+        line.style.cssText = `font: 12px/16px ${family}; height: 16px`
+        line.innerHTML = '<span style="display: inline-block; width: 1px"></span>x'
+        document.body.append(line)
+        const at = line.firstElementChild!.getBoundingClientRect().bottom - line.getBoundingClientRect().top
+        line.remove()
+        return at
+      }
+      return [top(getComputedStyle(document.body).fontFamily), top("'IBM Plex Sans'")]
+    })
+    expect(drop[0]).toBe(drop[1])
   })
 
   test('the top bar keeps to one line, and on a phone the menu holds the rest', async ({ page }) => {
@@ -468,7 +564,7 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
     await expect(outline).toHaveCount(1)
   })
 
-  test('on a touch screen every control is a target: 44 px across on a tablet, 36 on a phone', async ({ page }) => {
+  test('on a touch screen every control is a target 36 px across', async ({ page }) => {
     const jobId = await seedCompletedJob(uniqueName('Small screens touch'), 1)
     const [pageId] = await jobPageIds(jobId)
     for (const path of [`/jobs/${jobId}`, `/jobs/${jobId}/transcript`, `/jobs/${jobId}/pages/${pageId}`]) {
@@ -476,7 +572,7 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
       const controls = page.locator('button, input[type="checkbox"], select, [role="button"], [role="switch"], '
         + '[role="slider"], [role="separator"], [role="tab"]')
       await expect(controls.first()).toBeVisible()
-      expect.soft(await missedTaps(page, onPhone(page) ? 36 : 44), path).toEqual([])
+      expect.soft(await missedTaps(page, 36), path).toEqual([])
     }
   })
 })

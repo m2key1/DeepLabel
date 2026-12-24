@@ -9,7 +9,7 @@ const BUTTONS = ['loupe-true-scale', 'line-rotate-ccw', 'line-rotate-cw']
 const overlap = (a: Box, b: Box) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
-for (const { hasTouch, size } of [{ hasTouch: false, size: 32 }, { hasTouch: true, size: 44 }]) {
+for (const { hasTouch, size } of [{ hasTouch: false, size: 32 }, { hasTouch: true, size: 36 }]) {
   test.describe(`Scenario: the loupe's buttons ${hasTouch ? 'under a finger' : 'with a mouse'}`, () => {
     test.use({ hasTouch })
 

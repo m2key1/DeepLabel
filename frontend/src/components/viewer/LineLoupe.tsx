@@ -4,9 +4,11 @@ import type { Line } from '../../api'
 import { profileStops } from '../../lib/confidence'
 import type { CropPlan } from '../../lib/geometry/quad'
 import { useAuth } from '../../auth'
+import { useIsCoarse } from '../../hooks/useMediaQuery'
 import { comboLabel, useSettings } from '../../settings'
 import { LOUPE_HEIGHT, clampLoupeHeight } from '../../util'
 import { boxChrome } from '../chrome'
+import { RotateIcon } from '../icons'
 import { Splitter } from '../ui/Splitter'
 
 interface LineLoupeProps {
@@ -52,6 +54,7 @@ export function LineLoupe({ line, editing, showConfidence, orientation, onRotate
                            height, onResize, onHeight,
                            plan, targetHeight, maxWidth }: LineLoupeProps) {
   const { canEdit } = useAuth()
+  const coarse = useIsCoarse()
   // Off by default: fitted is the useful view, and true scale is for answering "why is this
   // line read so badly" rather than for reading along.
   const [trueScale, setTrueScale] = useState(false)
@@ -72,7 +75,7 @@ export function LineLoupe({ line, editing, showConfidence, orientation, onRotate
   const quarter = orientation % 180 === 90 // rotated to portrait: fit its width to the box height
   const button = 'flex h-8 w-8 items-center justify-center rounded-md border leading-none shadow-sm'
   const resting = 'border-line-strong bg-surface/90 text-ink hover:border-accent hover:text-accent-ink'
-  const rotBtn = `${button} ${resting} text-xl`
+  const rotBtn = `${button} ${resting}`
 
   return (
     <div className="mb-3 shrink-0">
@@ -83,7 +86,8 @@ export function LineLoupe({ line, editing, showConfidence, orientation, onRotate
             <div className={`flex h-full items-center ${
               trueScale ? 'justify-start overflow-auto' : 'justify-center overflow-hidden'}`}>
               <div className="relative flex h-full max-w-full items-center">
-                <img
+                {/* A line still being saved has no crop to ask for, and Safari marks the gap. */}
+                {line.id > 0 && <img
                   src={lineCropUrl(line)}
                   alt=""
                   // Scale the crop's height to the loupe, upscaling short crops too - unless
@@ -98,7 +102,7 @@ export function LineLoupe({ line, editing, showConfidence, orientation, onRotate
                     ? { transform: `rotate(${orientation}deg)`, height: targetHeight }
                     : { transform: `rotate(${orientation}deg)`,
                         ...(quarter ? { width: height } : { height: '100%' }) }}
-                />
+                />}
                 {heat && (
                   <div className="pointer-events-none absolute inset-0"
                        style={{ background: heat, opacity: 0.4 }} />
@@ -141,7 +145,7 @@ export function LineLoupe({ line, editing, showConfidence, orientation, onRotate
                     title={`Rotate counter-clockwise (${comboLabel(hk.rotateCcw)})`}
                     className={rotBtn}
                   >
-                    ⟲
+                    <RotateIcon way="anticlockwise" />
                   </button>
                   <button
                     type="button"
@@ -151,7 +155,7 @@ export function LineLoupe({ line, editing, showConfidence, orientation, onRotate
                     title={`Rotate clockwise (${comboLabel(hk.rotateCw)})`}
                     className={rotBtn}
                   >
-                    ⟳
+                    <RotateIcon way="clockwise" />
                   </button>
                 </>
               )}
@@ -160,7 +164,7 @@ export function LineLoupe({ line, editing, showConfidence, orientation, onRotate
         ) : (
           <div className="flex h-full items-center justify-center">
             <span className="text-xs text-ink-subtle">
-              {editing ? 'Select a line to magnify it' : 'Hover a line to magnify it'}
+              {editing || coarse ? 'Select a line to magnify it' : 'Hover a line to magnify it'}
             </span>
           </div>
         )}

@@ -9,7 +9,7 @@ interface CopyImageButtonProps {
 }
 
 const CHROME =
-  'rounded border border-line-strong bg-surface/90 px-1.5 py-0.5 text-[11px] font-medium '
+  'inline-flex items-center justify-center rounded border border-line-strong bg-surface/90 px-1.5 py-0.5 text-[11px] font-medium pointer-coarse:min-h-9 pointer-coarse:px-2.5 '
   + 'text-ink-muted shadow-sm backdrop-blur hover:border-accent hover:text-accent-ink'
 
 /** Copies a scan so it can be pasted straight into whatever else is being asked about it.

@@ -67,7 +67,7 @@ import { LlmReadDialog } from '../components/job/LlmReadDialog'
 import { CopyImageButton } from '../components/CopyImageButton'
 import { PhoneTyping, useVisibleFoot } from '../components/viewer/PhoneTyping'
 import { ScanSheet, WholePage } from '../components/viewer/ScanSheet'
-import { useHasTouch, useIsPhone } from '../hooks/useMediaQuery'
+import { useHasTouch, useIsCoarse, useIsPhone } from '../hooks/useMediaQuery'
 import { OrderOverlay } from '../components/viewer/OrderOverlay'
 import { EditorShell } from '../editor/EditorShell'
 import { ObjectList } from '../editor/ObjectList'
@@ -193,6 +193,9 @@ const MODIFIER_KEYS = new Set(['Control', 'Meta', 'Shift'])
 
 // A press that travels less than this (screen px) before release is a click.
 const CLICK_SLOP_PX = 6
+// A tap on a side gives a rotated box no height, only the tremor of the hand; a line of text on
+// a page shown whole is not much more than this.
+const LEAST_HEIGHT_PX = 3
 
 const gathered = (count: number, kind: 'element' | 'line') =>
   `${count} ${kind === 'line' ? (count === 1 ? 'line' : 'lines') : (count === 1 ? 'box' : 'boxes')}`
@@ -406,6 +409,7 @@ export function PageViewerPage() {
   const touchModsRef = useRef({ free: false, snap: false })
   touchModsRef.current = { free: freeToggle, snap: snapToggle }
   const hasTouch = useHasTouch()
+  const coarse = useIsCoarse()
   useEffect(() => {
     if (editing) return
     setMultiToggle(false)
@@ -414,6 +418,9 @@ export function PageViewerPage() {
     setEraseCheckedToggle(false)
     setRemoveVertexMode(false)
   }, [editing])
+  // A traced shape carries a handle every few millimetres, each larger under a finger, so a
+  // stroke set down beside it would bend it instead: there the pen only draws.
+  const penOnlyDraws = coarse && tool === 'draw' && !removeVertexMode
   const forcingDraw = tool === 'draw' && (ctrlHeld || freeToggle)
   const handKey = tool === 'hand' || spaceHeld || altHeld
   // The corners clicked so far, first one first. Closed by clicking that first corner again.
@@ -1849,16 +1856,39 @@ export function PageViewerPage() {
     setMergeSet(new Set(ids))
   }
 
-  // The Line pen's later clicks: the second fixes the side, the third the height.
+  const dropDraft = () => {
+    setLineDraft(null)
+    setBoxDraft(null)
+    setPolyDraft(null)
+    setDrawCursor(null)
+  }
+
+  // A shape's later points are taken where the press lets go, not where it lands: a pen
+  // has no hover, so holding it down is the only way to see the shape before it is made.
+  const beginDraftStroke = (e: React.PointerEvent, pt: Pt, place: (at: Pt) => void) => {
+    let at = pt
+    setDrawCursor(pt)
+    drag.begin(e, {
+      onMove: (ev) => {
+        at = toNorm(ev) ?? at
+        setDrawCursor(at)
+      },
+      onEnd: () => place(at),
+    })
+  }
+
+  // The Line pen's later points: the second fixes the side, the third the height. One that
+  // gives it no height leaves the side waiting for the next.
   const advanceLineDraft = (draft: LineDraft, pt: Pt) => {
     if (!draft.b) {
       if (screenDistance(draft.a, pt) >= CLICK_SLOP_PX) setLineDraft({ a: draft.a, b: pt })
       return
     }
     const quad = angledQuad(draft.a, draft.b, pt, aspect)
-    setLineDraft(null)
-    setDrawCursor(null)
-    if (quad && polyBigEnough(quad)) (drawingLines ? commitLineCreate(quad) : commitOutlineCreate(quad))
+    if (!quad || screenDistance(quad[0], quad[3]) < LEAST_HEIGHT_PX || !polyBigEnough(quad)) return
+    dropDraft()
+    if (drawingLines) commitLineCreate(quad)
+    else commitOutlineCreate(quad)
   }
 
   // Clicking the first corner again closes the polygon; anywhere else adds a corner. A
@@ -1953,9 +1983,9 @@ export function PageViewerPage() {
   const finishBoxDraft = (pt: Pt) => {
     if (!boxDraft) return
     const bbox = orderBbox(boxDraft[0], boxDraft[1], pt[0], pt[1])
-    setBoxDraft(null)
-    setDrawCursor(null)
-    if (bigEnough(bbox)) commitCreate(bbox)
+    if (!bigEnough(bbox)) return
+    dropDraft()
+    commitCreate(bbox)
   }
 
   // A line is either a turned box - four corners that stay square to each other - or a
@@ -2158,11 +2188,11 @@ export function PageViewerPage() {
       return
     }
     if (lineDraft) {
-      advanceLineDraft(lineDraft, pt)
+      beginDraftStroke(e, pt, (at) => advanceLineDraft(lineDraft, at))
       return
     }
     if (boxDraft) {
-      finishBoxDraft(pt)
+      beginDraftStroke(e, pt, finishBoxDraft)
       return
     }
     // Armed scissors: the press starts the cut stroke, wherever it lands.
@@ -2562,12 +2592,8 @@ export function PageViewerPage() {
         else if (editingId !== null) setEditingId(null)
         else if (drag.isDragging()) drag.cancel()
         else if (tool === 'hand') setTool('select')
-        else if (lineDraft || boxDraft || polyDraft) {
-          setLineDraft(null)
-          setBoxDraft(null)
-          setPolyDraft(null)
-          setDrawCursor(null)
-        } else if (cutArmed) {
+        else if (lineDraft || boxDraft || polyDraft) dropDraft()
+        else if (cutArmed) {
           setCutArmed(false)
           setCutPos(null)
         } else if (mergeSet.size) setMergeSet(new Set())
@@ -2840,7 +2866,7 @@ export function PageViewerPage() {
     const closing = !!polyDraft && polyDraft.length >= 3 && !!aim
       && screenDistance(polyDraft[0], aim) <= CLOSE_SLOP_PX
     const rotateHandle = poly ? rotateHandleAnchor(poly, aspect) : null
-    const handlesShown = !forcingDraw || !!liveBox || !!livePoly
+    const handlesShown = !(forcingDraw || penOnlyDraws) || !!liveBox || !!livePoly
     const turning = dragView?.mode === 'lrotate' ? dragView : null
     // The scissors' preview: the stroke being drawn, and the cut it will make - across
     // the line where the stroke crosses it, or along one axis of a box.
@@ -3015,13 +3041,19 @@ export function PageViewerPage() {
                   fill="color-mix(in srgb, var(--ui-warn) 12%, transparent)" stroke="var(--ui-warn)" strokeWidth={1.5} strokeDasharray="4 3"
                   vectorEffect="non-scaling-stroke" pointerEvents="none" />
           )}
+          {/* Under each line being drawn, so its colour shows on paper and ink alike. */}
+          {[draftPoly, draftQuad && [...draftQuad, draftQuad[0]], draftSide].map((path, i) => path && path.length > 1 && (
+            <polyline key={`c${i}`} points={path.map(([x, y]) => `${x},${y}`).join(' ')}
+                      fill="none" stroke="white" strokeOpacity={0.85} strokeWidth={5} strokeLinejoin="round"
+                      vectorEffect="non-scaling-stroke" pointerEvents="none" />
+          ))}
           {draftQuad && (
             <polygon data-testid="line-draft" points={draftQuad.map(([x, y]) => `${x},${y}`).join(' ')}
                      fill={classColor(LINE_CLASS, 0.15)} stroke={classColor(LINE_CLASS)} strokeWidth={1.5}
                      vectorEffect="non-scaling-stroke" pointerEvents="none" />
           )}
           {draftSide && (
-            <line x1={draftSide[0][0]} y1={draftSide[0][1]} x2={draftSide[1][0]} y2={draftSide[1][1]}
+            <line data-testid="line-draft-side" x1={draftSide[0][0]} y1={draftSide[0][1]} x2={draftSide[1][0]} y2={draftSide[1][1]}
                   stroke={classColor(LINE_CLASS)} strokeWidth={2.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />
           )}
           {draftPoly && draftPoly.length > 1 && (
@@ -3462,8 +3494,8 @@ export function PageViewerPage() {
   const SLOT = 'flex shrink-0 items-center justify-end'
   // Narrow, nothing gives way: the row stacks instead, the reading on a line of its own and
   // the rail right-aligned under it, so the columns still line up down the panel.
-  const ACTION_SLOT = `${SLOT} w-5 pointer-coarse:w-11 phone:w-9`
-  const RAIL_BUTTON = 'rounded text-ink-subtle group-data-[hot]:text-ink-muted'
+  const ACTION_SLOT = `${SLOT} w-5 pointer-coarse:w-9`
+  const RAIL_BUTTON = 'flex shrink-0 items-center justify-center rounded text-ink-subtle group-data-[hot]:text-ink-muted'
 
   // Settled by the models agreeing, checked by nobody: review work, and badged as such.
   // Once a person checks it, it is theirs and reads as any other correction.
@@ -3531,7 +3563,7 @@ export function PageViewerPage() {
       )}
       {/* Narrow, the row stacks: this ends the reading's line, and the rail wraps under it. */}
       <span aria-hidden="true" className={`hidden h-0 basis-full ${phone ? '' : '@max-md:block'}`} />
-      <span data-testid="edited-slot" className={`${SLOT} ${phone ? '' : 'w-14 @max-md:ml-auto'}`}>
+      <span data-testid="edited-slot" className={`${SLOT} ${phone ? '' : 'w-14 @max-md:ml-auto pointer-coarse:@max-md:w-auto'}`}>
         {(isSettled(line) || line.corrected_text !== null) && editingId !== line.id && (
           // The chip that says the line was changed is also how the change is undone.
           <button
@@ -3552,7 +3584,7 @@ export function PageViewerPage() {
           </button>
         )}
       </span>
-      <span className={`${SLOT} ${phone ? '' : 'w-7'}`}>
+      <span className={`${SLOT} ${phone ? '' : 'w-7 pointer-coarse:@max-md:w-auto'}`}>
       {line.llm_agree_count >= 2 && (
         // Where the models agree and the local model reads something else is exactly the
         // line worth a person's eyes - and the most useful line to train on.
@@ -3674,7 +3706,7 @@ export function PageViewerPage() {
                     e.stopPropagation()
                     setSheetFor(line.id)
                   }}
-                  className={`${RAIL_BUTTON} flex shrink-0 items-center justify-center`}>
+                  className={RAIL_BUTTON}>
             <BoxZoomIcon />
           </button>
         )}
@@ -3976,7 +4008,7 @@ export function PageViewerPage() {
           {canCheck && (
             <>
               <Toggle on={!!page?.layout_checked} onClick={toggleLayoutChecked} className="w-full">
-                Layout complete <span className="opacity-60">{comboLabel(hk.verify)}</span>
+                Layout complete <span className="opacity-60 pointer-coarse:hidden">{comboLabel(hk.verify)}</span>
               </Toggle>
               <Toggle on={!!page?.lines_checked} onClick={toggleLinesChecked} className="w-full">
                 Lines complete
@@ -4014,7 +4046,7 @@ export function PageViewerPage() {
                 >
                   Multi
                 </Toggle>
-                <Toggle
+                {!penOnlyDraws && <Toggle
                   on={freeToggle}
                   data-testid="toggle-free-reshape"
                   title="Free corner/edge drag or draw over selection without holding Ctrl"
@@ -4022,7 +4054,7 @@ export function PageViewerPage() {
                   className="flex-1 justify-center text-[11px]"
                 >
                   Free
-                </Toggle>
+                </Toggle>}
                 <Toggle
                   on={snapToggle}
                   data-testid="toggle-snap-angle"
@@ -4056,13 +4088,18 @@ export function PageViewerPage() {
                 )}
               </>
             )}
+            {hasTouch && (lineDraft || boxDraft || polyDraft) && (
+              <Button size="xs" data-testid="cancel-draft" onClick={dropDraft} className="flex-1">
+                Cancel shape
+              </Button>
+            )}
             {polyFinishable && (
               <Button
                 size="xs"
                 variant="primary"
                 data-testid="finish-poly-draft"
                 onClick={() => finishPolyDraft()}
-                className="w-full"
+                className="flex-1"
               >
                 Finish shape
               </Button>
@@ -4186,7 +4223,20 @@ export function PageViewerPage() {
       [comboLabel(hk.verify), 'layout complete'], [comboLabel(hk.reocr), 're-read the focused line'], ['?', 'this sheet'],
     ] as [string, string][] },
   ]
-  const sentence = editing
+  // Under a finger the sentence speaks of the pen and of taps, not of keys nobody has there.
+  const touchSentence = !editing ? null
+    : tool === 'hand' ? 'drag to move the page - a finger does so in any tool'
+    : tool === 'erase' ? "sweep over a line's corners to rub them out"
+    : polyDraft ? 'go on tracing or tap each corner - back at the first one closes it'
+    : lineDraft ? (lineDraft.b ? 'drag away from the side to give it its height' : 'tap the other end of the side')
+    : boxDraft ? 'tap the opposite corner'
+    : cutArmed ? 'drag a cut across the selection, or tap to cut straight across there'
+    : mergeSet.size ? `${gathered(mergeSet.size, mergeKind.current)} selected`
+    : tool !== 'draw' ? 'tap to select, drag to edit - fingers move and zoom'
+    : (drawingLines && linePenShape !== 'polygon') || drawingTurnedBox
+      ? 'draw one side with the pen, then drag out the height'
+      : 'draw with the pen - fingers move and zoom'
+  const sentence = coarse ? touchSentence : editing
               ? tool === 'hand'
                 ? 'Hand - drag to move the page; holding Space does the same in any tool'
                 : tool === 'erase'
@@ -4392,7 +4442,7 @@ export function PageViewerPage() {
                 </GroupButton>
                 <GroupButton on={editing} onClick={() => setEditing((v) => !v)} title="Edit boxes and lines - e" strong>
                   {/* Below xl the bar has no room for the hint; the footer and the title still give the key (#175). */}
-                  Edit <span className="hidden xl:inline [&_svg]:size-3"><PenIcon /></span> <span className="hidden opacity-60 xl:inline">e</span>
+                  Edit <span className="hidden xl:inline [&_svg]:size-3"><PenIcon /></span> <span className="hidden opacity-60 xl:inline pointer-coarse:hidden">e</span>
                 </GroupButton>
               </ButtonGroup>
             )}

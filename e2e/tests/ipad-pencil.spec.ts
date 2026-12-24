@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 import { getPageDetail, jobPageIds, seedCompletedJob, uniqueName } from '../helpers/api'
 import { LANDSCAPE, center, clickAt, enterEditMode, openViewer } from '../helpers/viewer'
@@ -6,7 +7,7 @@ import { openTileEditor, seedMapJob, tileIds, tileRegions } from '../helpers/map
 /** Dispatch a real PointerEvent sequence with the requested pointerType ('pen' | 'touch' | 'mouse')
  *  on the element underneath the coordinates, honoring pointer capture. */
 async function pointerStroke(
-  page: import('@playwright/test').Page,
+  page: Page,
   points: [number, number][],
   pointerType: 'pen' | 'touch' | 'mouse',
   opts?: { pointerId?: number; palmMidStroke?: [number, number] },
@@ -44,6 +45,21 @@ async function pointerStroke(
   }, { pts: points, pType: pointerType, pId: pointerId, palm: opts?.palmMidStroke })
 }
 
+/** One step of a pen stroke, so what is on screen halfway through can be looked at. */
+async function penStep(page: Page, type: 'pointerdown' | 'pointermove' | 'pointerup', [x, y]: [number, number]) {
+  await page.evaluate(({ type, x, y }) => {
+    const held = window as unknown as { penTarget: Element }
+    if (type === 'pointerdown') held.penTarget = document.elementFromPoint(x, y)!
+    held.penTarget.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: type === 'pointermove' ? -1 : 0,
+      buttons: type === 'pointerup' ? 0 : 1, pointerId: 201, pointerType: 'pen', isPrimary: true,
+    }))
+  }, { type, x, y })
+}
+
+const linesOf = async (jobId: string, pageId: number) =>
+  (await getPageDetail(jobId, pageId)).elements.flatMap((e) => e.lines)
+
 test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
   test.use({ hasTouch: true })
 
@@ -76,11 +92,13 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     })
     await expect.poll(async () => (await getPageDetail(jobId, pageId)).elements.length).toBe(initialCount + 1)
 
-    // 3. On-screen Free toggle replaces Ctrl and hides handles so pen can draw over a selection.
-    await expect(page.getByTestId('element-handle')).toHaveCount(8)
-    await page.getByTestId('toggle-free-reshape').click()
+    // 3. The pen only draws: the new box shows no handles to catch the next stroke, until
+    // the select tool takes it. Free, which stands for Ctrl, comes with it.
+    await expect(page.getByTestId('toggle-free-reshape')).toHaveCount(0)
     await expect(page.getByTestId('element-handle')).toHaveCount(0)
-    await page.getByTestId('toggle-free-reshape').click()
+    await page.getByTestId('tool-select').click()
+    await expect(page.getByTestId('toggle-free-reshape')).toBeVisible()
+    await pointerStroke(page, [at2(0.06, 0.42)], 'pen')
     await expect(page.getByTestId('element-handle')).toHaveCount(8)
     await page.getByTestId('tool-erase').click()
     await expect(page.getByTestId('toggle-erase-checked')).toBeVisible()
@@ -104,6 +122,99 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     const firstCorner = (await page.getByTestId('line-vertex-handle').first().boundingBox())!
     await pointerStroke(page, [[firstCorner.x + firstCorner.width / 2, firstCorner.y + firstCorner.height / 2]], 'pen')
     await expect(page.getByTestId('line-vertex-handle')).toHaveCount(3)
+  })
+
+  test('Page viewer: the pen draws a rotated box in two strokes, seen before it is let go (#227)', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('iPad rotated box'), 1, LANDSCAPE)
+    const [pageId] = await jobPageIds(jobId)
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    const before = await linesOf(jobId, pageId)
+    await page.getByTestId('line-pen-box').click()
+    const box = (await page.getByTestId('overlay-box').boundingBox())!
+    const at = (nx: number, ny: number): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
+
+    await penStep(page, 'pointerdown', at(0.02, 0.6))
+    await penStep(page, 'pointermove', at(0.05, 0.6))
+    await penStep(page, 'pointermove', at(0.09, 0.6))
+    await expect(page.getByTestId('line-draft-side')).toHaveCount(1)
+    await penStep(page, 'pointerup', at(0.09, 0.6))
+
+    // The height starts on the side itself, where a pen naturally picks it up again.
+    await penStep(page, 'pointerdown', at(0.09, 0.6))
+    await penStep(page, 'pointermove', at(0.09, 0.66))
+    await expect(page.getByTestId('line-draft')).toHaveCount(1)
+    expect(await linesOf(jobId, pageId)).toHaveLength(before.length)
+    await penStep(page, 'pointermove', at(0.09, 0.7))
+    await penStep(page, 'pointerup', at(0.09, 0.7))
+
+    await expect.poll(async () => (await linesOf(jobId, pageId)).length).toBe(before.length + 1)
+    const known = new Set(before.map((l) => l.id))
+    const drawn = (await linesOf(jobId, pageId)).find((l) => !known.has(l.id))!
+    const wanted = [[0.02, 0.6], [0.09, 0.6], [0.09, 0.7], [0.02, 0.7]]
+    drawn.polygon.forEach(([x, y], i) => {
+      expect(x).toBeCloseTo(wanted[i][0], 2)
+      expect(y).toBeCloseTo(wanted[i][1], 2)
+    })
+    await expect(page.getByTestId('line-draft')).toHaveCount(0)
+  })
+
+  test('Page viewer: a tap of the pen that gives a rotated box no height keeps its side, and Cancel shape drops it (#227)', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('iPad rotated box tap'), 1, LANDSCAPE)
+    const [pageId] = await jobPageIds(jobId)
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    const before = await linesOf(jobId, pageId)
+    await page.getByTestId('line-pen-box').click()
+    const box = (await page.getByTestId('overlay-box').boundingBox())!
+    const at = (nx: number, ny: number): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
+
+    await pointerStroke(page, [at(0.02, 0.6), at(0.05, 0.6), at(0.09, 0.6)], 'pen')
+    await expect(page.getByTestId('line-draft-side')).toHaveCount(1)
+    await pointerStroke(page, [at(0.09, 0.6)], 'pen')
+    await expect(page.getByTestId('line-draft-side')).toHaveCount(1)
+    await page.getByTestId('cancel-draft').click()
+    await expect(page.getByTestId('line-draft-side')).toHaveCount(0)
+    await expect(page.getByTestId('cancel-draft')).toHaveCount(0)
+    expect(await linesOf(jobId, pageId)).toHaveLength(before.length)
+  })
+
+  test('Page viewer: a pen stroke beside the shape just drawn draws a new one and leaves that one alone (#227)', async ({ page }) => {
+    const unsavedCrops: string[] = []
+    page.on('request', (r) => { if (/\/lines\/-\d+\/crop/.test(r.url())) unsavedCrops.push(r.url()) })
+    const jobId = await seedCompletedJob(uniqueName('iPad pen beside'), 1, LANDSCAPE)
+    const [pageId] = await jobPageIds(jobId)
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    const before = await linesOf(jobId, pageId)
+    await page.getByTestId('line-pen-polygon').click()
+    const box = (await page.getByTestId('overlay-box').boundingBox())!
+    const at = (nx: number, ny: number): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
+
+    await pointerStroke(page, [at(0.02, 0.6), at(0.06, 0.6), at(0.06, 0.7), at(0.02, 0.7), at(0.02, 0.6)], 'pen')
+    await expect.poll(async () => (await linesOf(jobId, pageId)).length).toBe(before.length + 1)
+    const known = new Set(before.map((l) => l.id))
+    const first = (await linesOf(jobId, pageId)).find((l) => !known.has(l.id))!
+
+    // Until it was saved it had no picture to ask for.
+    await expect(page.getByTestId('loupe-crop')).toBeVisible()
+    expect(unsavedCrops).toEqual([])
+
+    // It is still selected: the next stroke sets off from its very corner.
+    await penStep(page, 'pointerdown', at(0.06, 0.7))
+    await penStep(page, 'pointermove', at(0.09, 0.7))
+    await penStep(page, 'pointermove', at(0.09, 0.8))
+    await expect(page.getByTestId('line-poly-draft')).toHaveCount(1)
+    await penStep(page, 'pointermove', at(0.06, 0.8))
+    await penStep(page, 'pointermove', at(0.06, 0.7))
+    await penStep(page, 'pointerup', at(0.06, 0.7))
+    await expect.poll(async () => (await linesOf(jobId, pageId)).length).toBe(before.length + 2)
+    expect((await linesOf(jobId, pageId)).find((l) => l.id === first.id)!.polygon).toEqual(first.polygon)
+
+    // Picked with the select tool, its handles are back.
+    await page.getByTestId('tool-select').click()
+    await pointerStroke(page, [at(0.04, 0.65)], 'pen')
+    await expect(page.getByTestId('line-vertex-handle')).toHaveCount(first.polygon.length)
   })
 
   test('Tile editor: touch pans instead of drawing, pen draws and edits corners via touch controls', async ({ page }) => {
@@ -156,6 +267,8 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
 })
 
 test.describe('Without a touch screen', () => {
+  test.skip(({ hasTouch }) => hasTouch, 'a mouse alone')
+
   test('the page editor offers no stand-ins for keys, and Finish shape still ends an outline', async ({ page }) => {
     const jobId = await seedCompletedJob(uniqueName('Desktop Page Editor'), 1, LANDSCAPE)
     const [pageId] = await jobPageIds(jobId)

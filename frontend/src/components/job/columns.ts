@@ -14,12 +14,12 @@ export interface ColumnDef {
 }
 
 export const COLUMNS: ColumnDef[] = [
-  { key: 'phases', label: 'Pipeline', width: 140, min: 118, drop: 4 },
+  { key: 'phases', label: 'Pipeline', width: 144, min: 144, drop: 4 },
   { key: 'pages', label: 'Pages', width: 76, min: 62, align: 'right', drop: 3 },
   { key: 'lines', label: 'Lines', width: 84, min: 68, align: 'right', drop: 1 },
   { key: 'unread', label: 'Unreviewed', width: 92, min: 76, align: 'right', drop: 2 },
-  { key: 'progress', label: 'Reviewed', width: 200, min: 128, drop: 6 },
-  { key: 'access', label: 'Access', width: 104, min: 84, drop: 7 },
+  { key: 'progress', label: 'Reviewed', width: 200, min: 128, drop: 7 },
+  { key: 'access', label: 'Access', width: 104, min: 84, drop: 6 },
   { key: 'when', label: 'Added', width: 96, min: 88, align: 'right', drop: 5 },
 ]
 
@@ -28,10 +28,10 @@ export const COLUMNS: ColumnDef[] = [
  *  columns fit this particular width, which a fixed pixel threshold can only guess at -
  *  and the guess is wrong as soon as somebody picks a different set. What a person chose
  *  is never overwritten; widen the window, or fold the rail, and the rest come back. */
-export function columnsForWidth(chosen: ColumnDef[], available: number): ColumnDef[] {
+export function columnsForWidth(chosen: ColumnDef[], available: number, ends: RowEnds = MOUSE_ENDS): ColumnDef[] {
   if (!available) return chosen
   let kept = [...chosen]
-  while (kept.length > 1 && columnWidths(kept, available).overflows !== null) {
+  while (kept.length > 1 && columnWidths(kept, available, ends).overflows !== null) {
     const droppable = kept.filter((c) => c.drop !== undefined)
     if (droppable.length === 0) break
     const goes = droppable.reduce((worst, c) => (c.drop! < worst.drop! ? c : worst))
@@ -72,8 +72,13 @@ export function saveColumnsFor(store: string, keys: string[]): void {
 export const loadColumns = () => loadColumnsFor(STORE, COLUMNS, DEFAULT_COLUMNS)
 export const saveColumns = (keys: string[]) => saveColumnsFor(STORE, keys)
 
-/** Room taken by the checkbox and the actions cell, which never shrink. */
-const CHROME = 162
+/** The checkbox and the actions cell, which never shrink. */
+export interface RowEnds { pick: number; actions: number }
+export const MOUSE_ENDS: RowEnds = { pick: 32, actions: 116 }
+/** A finger's: an 18px checkbox in its 9px margins, and three 36px buttons. */
+export const TOUCH_ENDS: RowEnds = { pick: 36, actions: 136 }
+/** What the borders and rounded widths may take beside them. */
+const SLACK = 14
 /** The narrowest a dataset name may be squeezed to before the table scrolls instead. */
 export const NAME_MIN = 190
 
@@ -82,16 +87,17 @@ export const NAME_MIN = 190
  *  floors; past that the chosen columns genuinely do not fit, and the caller is told so
  *  rather than the name being squeezed to nothing. */
 export function columnWidths(
-  columns: ColumnDef[], available: number,
+  columns: ColumnDef[], available: number, ends: RowEnds = MOUSE_ENDS,
 ): { widths: number[]; overflows: number | null } {
+  const chrome = ends.pick + ends.actions + SLACK
   const natural = columns.reduce((sum, c) => sum + c.width, 0)
-  if (!available || natural + CHROME + NAME_MIN <= available) {
+  if (!available || natural + chrome + NAME_MIN <= available) {
     return { widths: columns.map((c) => c.width), overflows: null }
   }
-  const room = available - CHROME - NAME_MIN
+  const room = available - chrome - NAME_MIN
   const floor = columns.reduce((sum, c) => sum + c.min, 0)
   if (room <= floor) {
-    return { widths: columns.map((c) => c.min), overflows: CHROME + NAME_MIN + floor }
+    return { widths: columns.map((c) => c.min), overflows: chrome + NAME_MIN + floor }
   }
   const t = (room - floor) / (natural - floor)
   return { widths: columns.map((c) => Math.round(c.min + (c.width - c.min) * t)), overflows: null }

@@ -1434,10 +1434,10 @@ function JobDetailView({ jobId }: { jobId: string }) {
             />
           </div>
         </div>
-        <div data-testid="job-state" className="mt-2.5 flex flex-wrap items-center gap-1.5 phone:mt-2">
+        <div data-testid="job-state" className="mt-2.5 flex flex-wrap items-center gap-1.5 pointer-coarse:*:min-h-9 phone:mt-2">
           <PhaseStrip job={job} />
           {/* On a phone one row that scrolls along, rather than three. */}
-          <div className="contents phone:flex phone:w-full phone:items-center phone:gap-1.5 phone:overflow-x-auto phone:no-scrollbar phone:*:min-h-9">
+          <div className="contents phone:flex phone:w-full phone:items-center phone:gap-1.5 phone:overflow-x-auto phone:no-scrollbar pointer-coarse:*:min-h-9">
           <ReviewProgress done={job.pages_checked ?? 0} total={(isMap ? job.tiles_total : job.pages_live) ?? 0}
                           unit={isMap ? 'tiles reviewed' : 'pages with every line checked'} />
           <RightsChip jobId={jobId} status={job.rights_status ?? null} canEdit={canWork}

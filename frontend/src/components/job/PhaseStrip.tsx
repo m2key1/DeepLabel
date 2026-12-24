@@ -112,7 +112,7 @@ export function PhaseStrip({ job }: { job: Phased }) {
         return (
           <span key={p.key} role="listitem" data-phase={p.key} data-state={state} className="flex shrink-0">
           <Step {...(opener ? { ...opener, 'data-testid': 'phase-error-open' } : {})}
-                className={`flex items-center gap-1.5 px-2.5 py-0.5 phone:gap-1 phone:px-1.5 phone:py-1 ${STEP_LOOK[state]} ${
+                className={`flex items-center gap-1.5 px-2.5 py-0.5 pointer-coarse:min-h-[34px] phone:gap-1 phone:px-1.5 phone:py-1 ${STEP_LOOK[state]} ${
                   opener ? 'cursor-pointer hover:bg-danger/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-danger' : ''}`}>
             <StepMark state={state} />
             <span className="font-medium">{p.label}</span>

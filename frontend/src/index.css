@@ -14,14 +14,12 @@
   src: url('/fonts/schematismus-marks.woff2') format('woff2');
   font-display: swap;
   /* It has to come first in the stack to win those codepoints back from any system font
-     that also draws them - but the first family in a stack is also the one whose metrics
-     set the line box's strut, and this face is tall (ascender 1313 of 1024 upem). Left
-     alone it grew every line in the app by a few pixels. Overriding the metrics to less
-     than any real text font keeps the strut out of the way, so line height stays with
-     the font the text is actually rendered in. */
-  ascent-override: 80%;
-  descent-override: 20%;
-  line-gap-override: 0%;
+     that also draws them - but the first family in a stack also sets the line box's strut,
+     and this face is tall. A range without the space keeps it out of the strut, so line
+     height stays with the font the text is rendered in. Overriding its metrics instead
+     does nothing in Safari, which drew all text 2px too low. */
+  unicode-range: U+0298, U+2295, U+2460-246E, U+24B7-24B8, U+24C0, U+24C2, U+2687, U+2690,
+    U+2715, U+2B2F, U+32B5, U+33CB;
 }
 
 /* The palette offers the Latin Extended-D abbreviation letters - the per/pro/qui marks and
@@ -34,10 +32,9 @@
   font-family: 'Abbreviation Marks';
   src: url('/fonts/abbreviation-marks.woff2') format('woff2');
   font-display: swap;
-  /* Kept out of the strut for the same reason as the face above it. */
-  ascent-override: 80%;
-  descent-override: 20%;
-  line-gap-override: 0%;
+  /* Kept out of the strut as the face above it is. */
+  unicode-range: U+2C73, U+A750-A753, U+A756-A759, U+A75F, U+A76B, U+A76D, U+A76F-A770, U+A775,
+    U+A7A6;
 }
 
 @theme {
@@ -209,30 +206,23 @@ body {
   display: none; /* Chrome, Safari, Edge */
 }
 
-/* A finger needs about 44px to land on what it aims at, so on a touch screen every control
-   is at least that big, and a checkbox big enough to see what it says; a mouse keeps the
-   dense layout. In the base layer, so a utility on a control still has the last word. */
+/* On a touch screen every control is at least 36px, past WCAG 2.2's 24px minimum, and a
+   checkbox big enough to see what it says; a mouse keeps the dense layout. One size for a
+   tablet and a phone, near enough to the mouse's that a bar keeps its proportions. In the
+   base layer, so a utility on a control still has the last word. */
 @layer base {
   @media (pointer: coarse) {
-    button, select, summary, [role='button'], [role='tab'], [role='switch'], [role='menuitem'] {
-      min-height: 44px;
-      min-width: 44px;
-    }
-    /* The margin makes the label round a checkbox take a tap 44px across, whatever the
-       label holds; a checkbox with no label round it gets one where it stands. */
-    input[type='checkbox'], input[type='radio'] {
-      width: 20px;
-      height: 20px;
-      margin: 12px;
-    }
-  }
-  /* A phone has no room for 44px rows of controls: 36px still clears WCAG 2.2's 24px
-     minimum, and leaves the screen to the datasets and the text. */
-  @media (max-width: 767px) and (pointer: coarse) {
     button, select, summary, [role='button'], [role='tab'], [role='switch'], [role='menuitem'] {
       min-height: 36px;
       min-width: 36px;
     }
+    /* A button wider than the icon it holds would leave the icon at its left. */
+    button:has(> svg:only-child) {
+      display: inline-grid;
+      place-items: center;
+    }
+    /* The margin makes the label round a checkbox take a tap 36px across, whatever the
+       label holds; a checkbox with no label round it gets one where it stands. */
     input[type='checkbox'], input[type='radio'] {
       width: 18px;
       height: 18px;

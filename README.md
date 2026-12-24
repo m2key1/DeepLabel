@@ -89,7 +89,7 @@ cd backend  && uv run --group dev pytest
 cd auth     && uv run --group dev pytest
 cd client   && uv run --group dev pytest
 cd frontend && npm install && npx tsc -b && npx vitest run
-cd e2e      && npm install && npx playwright install chromium && npm run e2e
+cd e2e      && npm install && npx playwright install chromium firefox webkit && npm run e2e
 ```
 
 The e2e suite starts and stops the stub stack itself; see [e2e/README.md](e2e/README.md).

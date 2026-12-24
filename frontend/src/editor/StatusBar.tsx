@@ -51,8 +51,8 @@ export function StatusBar({ zoom, pager, sentence, notice, keys, onShortcuts, pr
       <span className="ml-auto flex min-w-0 items-center gap-2">
         {provenance}
         {/* The keys a mouse and keyboard reach for, cut short where the footer runs out
-            and left out on a phone, which has neither. */}
-        <span onMouseEnter={wholeIfCut} className="min-w-0 truncate pointer-coarse:max-md:hidden">{keys}</span>
+            and left out under a finger, which has neither. */}
+        <span onMouseEnter={wholeIfCut} className="min-w-0 truncate pointer-coarse:hidden">{keys}</span>
         <Button variant="ghost" size="xs" onClick={onShortcuts} className="phone:hidden" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
           ?
         </Button>

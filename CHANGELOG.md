@@ -242,6 +242,12 @@ the version in the app's footer opens.
   touch screen (#214).
 - The loupe's notes, such as "upscaled 2.3x", have a nearly solid background, so they stay
   readable over the scan in dark mode (#215).
+- The iPad version is even throughout: every control is 36 px instead of a mix of sizes, icons sit
+  in the middle of their buttons, text stands level with them in Safari, the dataset list fits the
+  screen, and the footer speaks of the pen and of taps rather than of keys (#226).
+- Drawing with an Apple Pencil: a rotated box takes two strokes, a side and then its height, shown
+  before the pen is lifted; a stroke beside a drawn shape starts a new one instead of bending it;
+  the line being drawn stands out on light paper; **Cancel shape** drops it (#227).
 - On a tablet the editors' rail is wider, so class names show in full beside its larger buttons.
   On any touch screen its class lists scroll with it instead of in boxes a row or two tall, and
   the list of regions is always about six rows tall (#213).

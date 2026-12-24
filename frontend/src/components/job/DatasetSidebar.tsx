@@ -62,10 +62,10 @@ function useUnfolded() {
  *  empty beside one without, so names at one depth line up. */
 const Disclosure = ({ name, open, onToggle }: { name: string; open: boolean; onToggle?: () => void }) => onToggle ? (
   <button aria-label={`${open ? 'Hide' : 'Show'} the folders of ${name}`} aria-expanded={open} onClick={onToggle}
-          className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded text-ink-subtle hover:bg-raised hover:text-ink">
+          className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded text-ink-subtle hover:bg-raised hover:text-ink pointer-coarse:mt-0 pointer-coarse:w-7 pointer-coarse:min-w-7">
     <span className={`transition-transform ${open ? '' : '-rotate-90'}`}><CaretIcon /></span>
   </button>
-) : <span aria-hidden className="size-5 shrink-0" />
+) : <span aria-hidden className="size-5 shrink-0 pointer-coarse:w-7" />
 
 /** A nav, deliberately not a section: the dataset list is made of sections, and a spec
  *  that looks for "the section about this group" must not find this one too. */
@@ -91,7 +91,7 @@ interface DatasetSidebarProps {
 const heading = 'px-2 pb-1 pt-4 text-[10px] font-semibold uppercase tracking-widest text-ink-subtle'
 
 const item =
-  'flex w-full items-center gap-2 rounded px-2 py-1 text-left text-ink-muted hover:bg-raised hover:text-ink'
+  'flex w-full items-center gap-2 rounded px-2 py-1 text-left text-ink-muted hover:bg-raised hover:text-ink pointer-coarse:min-h-9'
 const active = 'bg-accent-wash text-ink font-medium'
 
 export function DatasetSidebar({ groups, jobs, scope, folderScope, needsReview, recent, collapsed,
@@ -167,7 +167,7 @@ export function DatasetSidebar({ groups, jobs, scope, folderScope, needsReview, 
           {canEdit && takesNewDatasets(group, user, isAdmin) && (
             <Link to={newDatasetIn(group)} data-testid="new-dataset-in" title={newDatasetTitle(group, user)}
                   aria-label={newDatasetTitle(group, user)}
-                  className="mt-0.5 shrink-0 rounded p-1 text-ink-subtle hover:bg-raised hover:text-ink">
+                  className="mt-0.5 flex shrink-0 items-center justify-center rounded p-1 text-ink-subtle hover:bg-raised hover:text-ink pointer-coarse:mt-0 pointer-coarse:size-9">
               <PlusIcon />
             </Link>
           )}
@@ -192,7 +192,7 @@ export function DatasetSidebar({ groups, jobs, scope, folderScope, needsReview, 
           title="Show the workspaces"
           aria-expanded={false}
           onClick={() => onCollapse(false)}
-          className="rounded p-1.5 text-ink-subtle hover:bg-raised hover:text-ink"
+          className="flex items-center justify-center rounded p-1.5 text-ink-subtle hover:bg-raised hover:text-ink"
         >
           <ChevronRight />
         </button>
@@ -212,7 +212,7 @@ export function DatasetSidebar({ groups, jobs, scope, folderScope, needsReview, 
           title="Hide the workspaces"
           aria-expanded
           onClick={() => onCollapse(true)}
-          className="rounded p-1 text-ink-subtle hover:bg-raised hover:text-ink"
+          className="flex items-center justify-center rounded p-1 text-ink-subtle hover:bg-raised hover:text-ink"
         >
           <ChevronLeft />
         </button>

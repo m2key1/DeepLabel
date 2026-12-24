@@ -44,8 +44,8 @@ export function PenPanel({
   return (
     // However many classes there are - there is no limit - they take the room they need
     // up to a share of the rail and scroll beyond it, so the list and the panels below
-    // stay within reach. Under a finger they show whole and the rail scrolls instead: at
-    // 44px a row, a share of the rail is a row or two.
+    // stay within reach. Under a finger, whose rows are taller, they show whole and
+    // the rail scrolls instead.
     <div className={`flex max-h-[40%] min-h-0 flex-col pointer-coarse:max-h-none pointer-coarse:shrink-0 ${className}`.trim()}>
       {/* Padded and bordered as the rows are, so the heading's eye stands over theirs. */}
       <div className="mb-1 flex shrink-0 items-center justify-between border-r border-transparent pr-1.5">
@@ -73,7 +73,7 @@ export function PenPanel({
               data-active={on}
               data-selected={marked}
               title={marked ? `The selected shape is a ${pen.label}` : undefined}
-              className={`flex items-center gap-1.5 rounded border px-1.5 py-1 text-xs ${
+              className={`flex items-center gap-1.5 rounded border px-1.5 py-1 text-xs pointer-coarse:py-0 ${
                 on ? 'border-accent bg-accent-wash' : 'border-transparent hover:bg-raised'
               } ${marked ? 'border-l-2 border-l-accent' : ''} ${pen.hidden ? 'opacity-40' : ''}`}
             >

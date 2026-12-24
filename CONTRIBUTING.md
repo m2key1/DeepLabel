@@ -43,7 +43,7 @@ cd backend && uv run --group dev pytest       # backend unit tests
 cd auth && uv run --group dev pytest          # auth service tests
 cd client && uv run --group dev pytest        # Python client tests
 cd frontend && npm install && npx tsc -b && npx vitest run   # type-check and unit tests
-cd e2e && npm install && npx playwright install chromium && npm run e2e   # end-to-end, on the stub stack
+cd e2e && npm install && npx playwright install chromium firefox webkit && npm run e2e   # end-to-end, on the stub stack
 ```
 
 See [e2e/README.md](e2e/README.md) for running the end-to-end suite beside another stack.
