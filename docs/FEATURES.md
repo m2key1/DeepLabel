@@ -746,8 +746,13 @@ local GPU or on a Slurm cluster (marked *highly experimental*).
   console) and set your cluster username. Each person unlocks their own second-factor session
   and picks the project account the run is charged to from their own `sacctmgr` associations.
   Both are required: without a cluster username and a project account no cluster run starts.
-  An admin can assign someone a project account, which is then preselected. Cluster images live
-  in a group-readable folder (`MODEL_BACKEND_*_CLUSTER_IMAGE` takes the absolute path). If
+  An admin can assign someone a project account, which is then preselected. **Store the run in**
+  picks where the run's pictures and checkpoints are kept: the folder of that project
+  (recommended), another project folder you can write to, or your home folder, each with its
+  free space. Only you can open the run's folder there, a run that does not fit is refused before
+  the upload, and the folder is deleted once the model is fetched. The choice appears when
+  `SLURM_PROJECTS_DIR` is set. Cluster images live in a folder every cluster user can read
+  (`MODEL_BACKEND_*_CLUSTER_IMAGE` takes the absolute path). If
   your session drops while a cluster job is running, the job keeps running and shows
   **waiting for \<owner\> to reconnect** with an unlock banner for you, catching up as soon
   as you unlock. Only the owner can cancel a cluster run. Admins grant training per person

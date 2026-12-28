@@ -819,6 +819,21 @@ class TestSlurmAccountColumn:
         conn.close()
 
 
+class TestStorageProjectColumn:
+    def test_an_older_database_gains_it_empty(self, tmp_path):
+        """Empty means the home folder, where those runs already are."""
+        db = tmp_path / 'app.db'
+        conn = store.connect(db)
+        conn.execute("INSERT INTO trainings (id, task, name, target) VALUES (5, 'ocr', 't', 'slurm')")
+        conn.commit()
+        strip_column(db, 'trainings', ['id', 'task', 'name', 'target'])
+        conn.close()
+
+        conn = store.connect(db)
+        assert conn.execute('SELECT storage_project FROM trainings WHERE id = 5').fetchone()[0] == ''
+        conn.close()
+
+
 class TestLlmTables:
     def test_fresh_database_has_the_connection_and_model_tables(self, tmp_path):
         conn = store.connect(tmp_path / 'app.db')

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  createTraining, getSlurmAccounts, getTrainingOptions, LINE_SHAPES, listAugmentPipelines, listGroups, listJobs,
+  createTraining, getClusterStorage, getSlurmAccounts, getTrainingOptions, LINE_SHAPES, listAugmentPipelines, listGroups, listJobs,
   trainingPreview,
 } from '../../api'
 import type {
-  AugmentPipeline, AugmentSpec, ClusterSession, Group, Job, LineShape, ModelTask, RegistryModel,
+  AugmentPipeline, AugmentSpec, ClusterSession, ClusterStorage, Group, Job, LineShape, ModelTask, RegistryModel,
   LeftOut, SplitStrategy, Training, TrainingMaterial, TrainingOptions, TrainingTargets, Tunable, TunableValue,
 } from '../../api'
 import { modalBtn, modalPrimaryBtn } from '../Modal'
@@ -15,6 +15,7 @@ import { Hint } from '../ui/Hint'
 import { AugmentOverlay } from './AugmentOverlay'
 import { EMPTY_STACK, isEmptyStack } from '../augment/pipeline'
 import { ClusterUnlock } from './ClusterUnlock'
+import { StorageFolder, storageFor } from './StorageFolder'
 import { NO_HARDWARE, mayTrain } from './trainingTargets'
 import { modelDecoder, readsWithOwnDecoder } from './families'
 import { useAutoClear } from '../../messages'
@@ -254,9 +255,12 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
   const [session, setSession] = useState<ClusterSession | null>(null)
   const [slurmAccounts, setSlurmAccounts] = useState<string[]>([])
   const [slurmAccount, setSlurmAccount] = useState(from?.slurm_account ?? '')
+  const [storage, setStorage] = useState<ClusterStorage | null>(null)
+  const [pickedStorage, setPickedStorage] = useState(from?.storage_project || null)
+  const storageProject = storage ? storageFor(storage, slurmAccount.trim(), pickedStorage) : ''
 
   const clusterReady = target === 'slurm' && !!session && (session.connected || !session.enabled)
-  const clusterBlocked = target === 'slurm' && (!clusterReady || !slurmAccount.trim())
+  const clusterBlocked = target === 'slurm' && (!clusterReady || !slurmAccount.trim() || !storage)
 
   useEffect(() => {
     if (!clusterReady) return
@@ -269,6 +273,7 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
         setSlurmAccount((cur) => (offered.length === 0 || offered.includes(cur) ? cur : assigned || only))
       })
       .catch(() => undefined)
+    getClusterStorage().then(setStorage).catch(() => setStorage({ home_free: null, projects: [] }))
   }, [clusterReady])
 
   // The knobs and their defaults come from the model backend the run would train on; with
@@ -493,6 +498,7 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
         description: description.trim() === '' ? null : description.trim(),
         preflight_id: reviewed.id,
         ...(target === 'slurm' && slurmAccount.trim() ? { slurm_account: slurmAccount.trim() } : {}),
+        ...(target === 'slurm' && storageProject ? { storage_project: storageProject } : {}),
       })
       onClose()
       onStarted()
@@ -778,6 +784,13 @@ export function TrainForm({ task, models, targets, gpuTypes, from, takenNames, o
                 )}
                 <p className="mt-1 text-xs text-ink-muted">The GPU hours of this run are charged to it.</p>
               </div>
+            )}
+            {clusterReady && !storage && (
+              <p className="text-xs text-ink-muted">Looking up the folders on the cluster…</p>
+            )}
+            {clusterReady && storage && storage.projects.length > 0 && (
+              <StorageFolder storage={storage} account={slurmAccount.trim()} value={storageProject}
+                             onChange={setPickedStorage} className={inputClass} />
             )}
           </div>
         )}

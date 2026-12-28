@@ -465,6 +465,8 @@ CREATE TABLE IF NOT EXISTS trainings (
     -- same account even if theirs has changed since.
     slurm_account TEXT NOT NULL DEFAULT '',
     cluster_user TEXT NOT NULL DEFAULT '',
+    -- The project folder a cluster run keeps its data in, empty for the submitter's home.
+    storage_project TEXT NOT NULL DEFAULT '',
     snapshot_counts TEXT,
     -- {done, total} while the snapshot is being cut, so a long preparation reads as
     -- progress rather than a hang. Cleared once the training itself starts.
@@ -1319,6 +1321,8 @@ def _prepare_connection(conn: sqlite3.Connection, db_path: Path) -> sqlite3.Conn
         conn.execute('ALTER TABLE trainings ADD COLUMN build_lm INTEGER NOT NULL DEFAULT 0')
     if 'slurm_account' not in training_cols:
         conn.execute("ALTER TABLE trainings ADD COLUMN slurm_account TEXT NOT NULL DEFAULT ''")
+    if 'storage_project' not in training_cols:
+        conn.execute("ALTER TABLE trainings ADD COLUMN storage_project TEXT NOT NULL DEFAULT ''")
     if 'augmentation' not in training_cols:
         conn.execute('ALTER TABLE trainings ADD COLUMN augmentation TEXT')
         conn.execute("ALTER TABLE trainings ADD COLUMN augmentation_name TEXT NOT NULL DEFAULT ''")

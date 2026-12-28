@@ -133,6 +133,11 @@ SLURM_HOST = os.environ.get('SLURM_HOST', '')
 SLURM_USER = os.environ.get('SLURM_USER', '')
 SLURM_PARTITION = os.environ.get('SLURM_PARTITION', '')
 SLURM_REMOTE_DIR = os.environ.get('SLURM_REMOTE_DIR', 'deeplabel-trainings')
+# The folder holding one folder per project, where a run may keep its data instead of its
+# submitter's home. Unset offers the home folder only.
+SLURM_PROJECTS_DIR = os.environ.get('SLURM_PROJECTS_DIR', '').rstrip('/')
+# The same folder as the compute nodes see it, where that differs from the login node.
+SLURM_PROJECTS_DIR_ON_NODES = os.environ.get('SLURM_PROJECTS_DIR_ON_NODES', '').rstrip('/') or SLURM_PROJECTS_DIR
 SLURM_SSH_KEY = os.environ.get('SLURM_SSH_KEY', '')
 # Socket for the multiplexed ssh master. A cluster that demands a second factor is
 # unlocked once from the training dialog; every later call rides this socket. Empty

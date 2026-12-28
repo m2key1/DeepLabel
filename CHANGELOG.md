@@ -10,6 +10,9 @@ the version in the app's footer opens.
 
 ### Added
 
+- **Store the run in** in the training form: a cluster run keeps its data in a project folder or in
+  the home folder, with the free space shown, and is refused before the upload if it does not
+  fit (#231).
 - **Finger** switch in the page and the map editor for a tablet without a pen: one finger draws and
   selects, two fingers move and zoom (#229).
 - The editors' touch buttons carry an icon beside their name, three to a row (#229).

@@ -16,6 +16,7 @@ services:
       # dialog to offer the target, so the admin-only rule can be pinned in the UI.
       SLURM_HOST: cluster.invalid
       SLURM_USER: e2e
+      SLURM_PROJECTS_DIR: /projects
       SLURM_GPUS: rtx6000bb:7,h200:8,l40s:4:inference
       # Encrypts the API keys the LLM connections keep in app.db. Any string works; the
       # Fernet key is derived from it.

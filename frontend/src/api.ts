@@ -867,6 +867,7 @@ export interface Training {
   gpu_count: number | null
   cluster_user?: string
   slurm_account?: string
+  storage_project?: string
   val_fraction: number
   hyperparams: Record<string, TunableValue>
   snapshot_counts: Record<string, number> | null
@@ -2970,6 +2971,8 @@ export interface TrainingRequest {
   preflight_id?: number | null
   /** Project account picked from the submitter's own sacctmgr associations. */
   slurm_account?: string | null
+  /** The project folder a cluster run keeps its data in; left out it is the home folder. */
+  storage_project?: string | null
   /** A lines run's line shape; left out it takes the model's default. */
   line_shape?: LineShape | null
 }
@@ -3779,6 +3782,18 @@ export function patchUser(
 /** Every token in the instance, for the Admin page. Own tokens are listApiTokens. */
 export function listAllApiTokens(): Promise<{ tokens: ApiToken[] }> {
   return request('/api/admin/tokens')
+}
+
+export interface ClusterStorage {
+  /** Bytes free in the home folder; null when the cluster did not say. */
+  home_free: number | null
+  /** The project folders the cluster login can write to. */
+  projects: { name: string; free: number }[]
+}
+
+/** The cluster folders a run may keep its data in; no projects when the deployment has none. */
+export function getClusterStorage(): Promise<ClusterStorage> {
+  return request('/api/slurm/storage')
 }
 
 /** SLURM accounts the cluster login may charge to; empty when it is locked or unset. */

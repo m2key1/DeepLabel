@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from app import (backend_client, caches, config, conventions, data_use, decode, evaluator, layout_comparison,
                  line_shapes, registry, remote_training, slurm_session, store, train_snapshot, weights)
@@ -615,7 +615,7 @@ def finish(conn, training: dict) -> None:
         raise CannotFinish(f'model backend "{client.backend.name}" cannot end a run early - cancel it instead')
     if training['target'] == 'slurm':
         session = session_for(conn, training)
-        _check(_run_ssh(['touch', f'{config.SLURM_REMOTE_DIR}/{training["id"]}/output/{FINISH_NAME}'], session),
+        _check(_run_ssh(['touch', f'{remote_dir(training)}/output/{FINISH_NAME}'], session),
                'asking the cluster run to finish')
     else:
         backend_client.Training(client, training['backend_train_id']).finish()
@@ -661,7 +661,7 @@ def delete(conn, training: dict):
     shutil.rmtree(config.training_dir(training['id']), ignore_errors=True)
     if training['target'] == 'slurm' and slurm_available():
         try:
-            _run_ssh(['rm', '-rf', f'{config.SLURM_REMOTE_DIR}/{training["id"]}'], session)
+            _run_ssh(['rm', '-rf', remote_dir(training)], session)
         except Exception:
             pass
 
@@ -741,6 +741,80 @@ def cluster_accounts(session: SlurmSession | None = None) -> list[str]:
         return []
     found = {line.strip() for line in proc.stdout.splitlines() if line.strip()}
     return sorted(a for a in found if SLURM_ACCOUNT_RE.match(a))
+
+
+PROJECT_FOLDER_RE = re.compile(r'[A-Za-z0-9_][A-Za-z0-9._-]{0,127}')
+
+STORAGE_SCRIPT = """
+free() { printf '%s\\t%s\\n' "$(df --output=avail -B1 "$1" | tail -n 1 | tr -d ' ')" "$2"; }
+free "$HOME" ''
+for dir in "$1"/*/; do
+  dir=${dir%/}
+  if [ -w "$dir" ] && [ -x "$dir" ]; then free "$dir" "${dir##*/}"; fi
+done
+"""
+
+ROOM_SCRIPT = """
+printf '%s\\t%s\\n' "$(df --output=avail -B1 "$1" | tail -n 1 | tr -d ' ')" "$(du -sb "$1" | cut -f1)"
+"""
+
+
+def cluster_storage(session: SlurmSession | None = None) -> dict:
+    """The folders on the cluster this person's login may keep a run in, with the bytes free
+    in each: their home, and the project folders they can write to."""
+    nothing = {'home_free': None, 'projects': []}
+    if not slurm_available() or not config.SLURM_PROJECTS_DIR:
+        return nothing
+    try:
+        proc = _run_ssh(['bash', '-c', STORAGE_SCRIPT, 'storage', config.SLURM_PROJECTS_DIR], session)
+    except (subprocess.TimeoutExpired, OSError):
+        return nothing
+    if proc.returncode:
+        return nothing
+    free = {name: int(size) for size, name in re.findall(r'^(\d+)\t(.*)$', proc.stdout, re.MULTILINE)}
+    return {'home_free': free.get(''),
+            'projects': [{'name': name, 'free': free[name]} for name in sorted(free)
+                         if PROJECT_FOLDER_RE.fullmatch(name)]}
+
+
+def _run_folder(training: dict, projects_dir: str) -> str:
+    # One folder per person: whoever came first would own a shared one, and lock the others out.
+    folder = f'{PurePosixPath(config.SLURM_REMOTE_DIR).name}-{training["cluster_user"]}'
+    return f'{projects_dir}/{training["storage_project"]}/{folder}/{training["id"]}'
+
+
+def remote_dir(training: dict) -> str:
+    """The run's folder on the cluster, as the login node sees it."""
+    if training.get('storage_project'):
+        return _run_folder(training, config.SLURM_PROJECTS_DIR)
+    return f'{config.SLURM_REMOTE_DIR}/{training["id"]}'
+
+
+def _readable_size(size: float) -> str:
+    for unit in ('B', 'kB', 'MB', 'GB'):
+        if size < 1024:
+            return f'{size:.1f} {unit}'
+        size /= 1024
+    return f'{size:.1f} TB'
+
+
+def _require_room(training: dict, tdir: Path, remote: str, session: SlurmSession | None) -> None:
+    """Refuse a run whose upload does not fit, counting what an earlier attempt already sent.
+    Where the cluster does not say how much is free, the upload finds out."""
+    try:
+        answer = re.fullmatch(r'(\d+)\t(\d+)', _run_ssh(['bash', '-c', ROOM_SCRIPT, 'room', remote], session).stdout.strip())
+    except subprocess.TimeoutExpired:
+        return
+    if answer is None:
+        return
+    free, held = (int(value) for value in answer.groups())
+    needed = sum(f.stat().st_size for f in tdir.rglob('*') if f.is_file())
+    if needed > free + held:
+        project = training['storage_project']
+        place = f'the project folder {project}' if project else 'your home folder on the cluster'
+        raise RuntimeError(f'the run needs {_readable_size(needed)}, but {place} has only '
+                           f'{_readable_size(free)} free - make room there and retry, '
+                           'or start it again with another folder')
 
 
 def _ssh_target(session: SlurmSession | None = None) -> str:
@@ -920,11 +994,18 @@ def _backend_sbatch_script(training: dict, image: str, entrypoint: list[str], re
     output directory as TRAIN_RESUME, where the entrypoint finds its last checkpoint (6.9).
     The job asks for the cores and memory the backend declares it needs per GPU."""
     directives, gpu_count = _sbatch_directives(training, resources)
+    submit_dir = []
+    if training.get('storage_project'):
+        # Slurm would name the folder as the login node sees it, which the nodes may not have.
+        on_nodes = shlex.quote(_run_folder(training, config.SLURM_PROJECTS_DIR_ON_NODES))
+        directives.append(f'#SBATCH --chdir={on_nodes}')
+        submit_dir = [f'export SLURM_SUBMIT_DIR={on_nodes}']
     command = ' '.join(shlex.quote(part) for part in entrypoint)
     return '\n'.join([
         '#!/bin/bash',
         *directives,
         'set -euo pipefail',
+        *submit_dir,
         # The nodes start a job at 1024 open files, which RF-DETR's data-loader workers exhaust.
         'ulimit -n "$(ulimit -Hn)"',
         'cd "${SLURM_SUBMIT_DIR}"',
@@ -1000,8 +1081,13 @@ def submit_slurm(conn, training_id: int, attempt: int | None = None):
         unreachable = _call_probe_cluster(session)
         if unreachable:
             raise RuntimeError(unreachable)
-        remote = f'{config.SLURM_REMOTE_DIR}/{training_id}'
+        remote = remote_dir(training)
+        # Everyone in a project can read its folder, and the crops may come from a dataset
+        # they cannot open here.
+        _check(_run_ssh(['mkdir', '-p', '-m', '700', str(PurePosixPath(remote).parent)], session),
+               'creating the run folder on the cluster')
         _check(_run_ssh(['mkdir', '-p', remote], session), 'ssh to the cluster')
+        _require_room(training, tdir, remote, session)
         # The pid goes on the row for as long as the transfer runs, because that is what a
         # cancel signals; hours of uplink are otherwise spent on a run nobody wants.
         transfer = _run_rsync(f'{tdir}/', f'{_call_ssh_target(session)}:{remote}/',
@@ -1129,7 +1215,7 @@ def _squeue_state(slurm_job_id: str, session: SlurmSession | None = None) -> str
 
 
 def _poll_one_slurm(conn, training: dict) -> None:
-    remote = f'{config.SLURM_REMOTE_DIR}/{training["id"]}'
+    remote = remote_dir(training)
     session = session_for(conn, training)
     owner = (training.get('owner') or '').strip()
     try:

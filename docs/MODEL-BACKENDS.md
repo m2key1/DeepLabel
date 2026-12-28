@@ -966,7 +966,10 @@ srun --container-image=<MODEL_BACKEND_<NAME>_CLUSTER_IMAGE> --container-mounts="
 ```
 
 A backend that declares no `cpus_per_gpu` or `memory_per_gpu_gb` gets `SLURM_CPUS_PER_GPU`
-and `SLURM_MEM_PER_GPU`. The run directory goes to `SLURM_REMOTE_DIR/<id>` on the cluster.
+and `SLURM_MEM_PER_GPU`. The run directory goes to `SLURM_REMOTE_DIR/<id>` in the submitter's
+home on the cluster, or to `SLURM_PROJECTS_DIR/<project>/<SLURM_REMOTE_DIR>-<username>/<id>` when
+they keep the run in a project folder. The script then also sets `--chdir` and `SLURM_SUBMIT_DIR`
+to that directory as the compute nodes see it (`SLURM_PROJECTS_DIR_ON_NODES`).
 
 The image is a squashfs file the admin places on the cluster and names in
 `MODEL_BACKEND_<NAME>_CLUSTER_IMAGE`; a backend without one cannot train there.

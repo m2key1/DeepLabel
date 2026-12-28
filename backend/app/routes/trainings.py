@@ -81,6 +81,14 @@ def cluster_accounts(conn=Depends(get_db), user: dict = Depends(current_user)):
     return {'accounts': trainer.cluster_accounts(session), 'assigned': user.get('slurm_account') or ''}
 
 
+@router.get('/api/slurm/storage')
+def cluster_storage(conn=Depends(get_db), user: dict = Depends(current_user)):
+    """The cluster folders this person's own login may keep a run in, and their free space."""
+    if not _can_cluster(user):
+        raise HTTPException(403, 'not permitted')
+    return trainer.cluster_storage(trainer.session_for_user(conn, user['username']))
+
+
 def _require_personal_cluster_login(conn, user: dict) -> tuple[str, str, str]:
     owner, cluster_user, key_path = slurm_session.resolve_user_session(conn, user['username'])
     if not cluster_user:
@@ -147,7 +155,7 @@ def _seen_by(training: dict, user: dict) -> dict:
     """Everyone sees every run, but whose cluster login and account it ran under is the
     business of its owner and the admins."""
     if training['owner'] != user['username'] and not _is_admin(user):
-        training = {**training, 'cluster_user': None, 'slurm_account': None}
+        training = {**training, 'cluster_user': None, 'slurm_account': None, 'storage_project': None}
     return training
 
 
@@ -279,6 +287,8 @@ class TrainingCreate(BaseModel):
     line_shape: str | None = None
     # Project account picked from the submitter's own sacctmgr associations (#10).
     slurm_account: str | None = None
+    # The project folder the cluster run keeps its data in; unset is the submitter's home.
+    storage_project: str | None = None
 
 
 class PreflightCreate(TrainingCreate):
@@ -287,8 +297,8 @@ class PreflightCreate(TrainingCreate):
 
 def _preflight_request(body: TrainingCreate) -> dict:
     """The settings a pre-flight is computed for: the whole training body, less what
-    only labels the run."""
-    return body.model_dump(exclude={'name', 'description', 'preflight_id'})
+    only labels, charges or stores the run."""
+    return body.model_dump(exclude={'name', 'description', 'preflight_id', 'slurm_account', 'storage_project'})
 
 
 def _dataset_names(conn, job_ids, user: dict) -> tuple[dict[str, str], set[str]]:
@@ -511,6 +521,15 @@ def _own_login_and_account(conn, body: TrainingCreate, user: dict) -> tuple[str,
     return cluster_user, account
 
 
+def _storage_project(body: TrainingCreate) -> str:
+    project = body.storage_project or ''
+    if project and not trainer.PROJECT_FOLDER_RE.fullmatch(project):
+        raise HTTPException(400, 'invalid project folder')
+    if project and not config.SLURM_PROJECTS_DIR:
+        raise HTTPException(400, 'this deployment has no project folders on the cluster')
+    return project
+
+
 @router.post('/api/trainings')
 def create_training(body: TrainingCreate, conn=Depends(get_db),
                     user: dict = Depends(require_role(*WRITERS))):
@@ -526,9 +545,10 @@ def create_training(body: TrainingCreate, conn=Depends(get_db),
                                   body.base_model_id, body.batch_size, body.hyperparams)
     augmentation, augmentation_name = _augmentation_for(conn, body, user)
     chosen_account = user.get('slurm_account') or ''
-    cluster_user = ''
+    cluster_user = storage_project = ''
     if body.target == 'slurm':
         cluster_user, chosen_account = _own_login_and_account(conn, body, user)
+        storage_project = _storage_project(body)
     settings = _preflight_request(body)
     preflight_id = (preflight.adopt(conn, body.preflight_id, user['username'], settings)
                     or preflight.begin(conn, user['username'], settings, kept=True))
@@ -537,16 +557,16 @@ def create_training(body: TrainingCreate, conn=Depends(get_db),
         'INSERT INTO trainings (task, name, owner, base_model_id, target, dataset_job_ids, '
         'description, epochs, batch_size, gpu_type, gpu_count, hyperparams, val_fraction, '
         'split_strategy, valid_job_ids, test_job_ids, build_lm, human_checked_only, signed_off_only, '
-        'slurm_account, cluster_user, augmentation, augmentation_name, preflight_id, grad_accum_steps, '
+        'slurm_account, cluster_user, storage_project, augmentation, augmentation_name, preflight_id, grad_accum_steps, '
         'lr_scale, line_shape, default_epochs) '
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         (body.task, name, user['username'], body.base_model_id, body.target,
          json.dumps(body.dataset_job_ids), (body.description or '').strip() or None,
          body.epochs, scaling['batch_size'], body.gpu_type, body.gpu_count,
          json.dumps(hyperparams), body.val_fraction,
          body.split_strategy, json.dumps(body.valid_job_ids), json.dumps(body.test_job_ids),
          int(body.build_lm), int(body.human_checked_only), int(body.signed_off_only),
-         chosen_account, cluster_user,
+         chosen_account, cluster_user, storage_project,
          json.dumps(augmentation) if augmentation is not None else None, augmentation_name,
          preflight_id, scaling['grad_accum_steps'], scaling['lr_scale'],
          trainer.line_shape_for(conn, body.task, body.base_model_id, body.line_shape),

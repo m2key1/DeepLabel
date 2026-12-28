@@ -120,6 +120,11 @@ cluster run, everyone saves their own cluster username under Settings -> Cluster
 picks a project account in the training form. The two settings now only serve runs started
 before the upgrade.
 
+Runs go to the submitter's home folder on the cluster. Where homes are small, set
+`SLURM_PROJECTS_DIR` (and `SLURM_PROJECTS_DIR_ON_NODES`, if the compute nodes have it under another
+path) so people can keep a run in a project folder. The cluster images must lie where every
+cluster user can read them, not in one person's home.
+
 LLM connections to a private or internal address, such as a vLLM or Ollama server on your own
 network, are refused unless `LLM_ALLOWED_HOSTS` in `.env` names their host. Set it before starting
 the new version.
