@@ -47,7 +47,8 @@ import { BarDivider, Button, ButtonGroup, GroupButton, Toggle } from '../compone
 import { Select } from '../components/ui/Field'
 import { Segmented } from '../components/ui/Segmented'
 import {
-  BoxZoomIcon, KeyboardIcon, PanelIcon, PenIcon, PolygonIcon, RereadIcon, RevertIcon, RotateIcon, TrashIcon, TurnedBoxIcon,
+  BoxZoomIcon, CutIcon, EraserIcon, FingerIcon, FreeIcon, KeyboardIcon, MergeIcon, MultiIcon, PanelIcon, PenIcon, PolygonIcon,
+  RemoveCornerIcon, RereadIcon, RevertIcon, RotateIcon, SnapAngleIcon, TrashIcon, TurnedBoxIcon,
   UprightBoxIcon,
   ChevronIcon,
 } from '../components/icons'
@@ -83,6 +84,7 @@ import { PageInfo } from '../components/viewer/PageInfo'
 import { PageRightsChip } from '../components/job/RightsDialog'
 import type { Notice } from '../editor/StatusBar'
 import { useZoomReadout } from '../editor/useZoomReadout'
+import { TOUCH_GRID, TouchButton } from '../editor/TouchButton'
 import { FINGER_SLOP_PX, coalescedPointers, isDrawPointer, isPenEraser, mergeModifiers } from '../editor/pointerInput'
 import { useImageSurface } from '../hooks/useImageSurface'
 import { fingerWords, useFingerDraws } from '../hooks/useFingerDraws'
@@ -4053,109 +4055,114 @@ export function PageViewerPage() {
           bindings={{ select: hk.toolSelect, hand: hk.toolHand, draw: hk.toolDraw, erase: hk.toolErase }}
         />
         {(hasTouch || polyFinishable) && (
-          <div data-testid="touch-edit-controls" className="flex shrink-0 flex-wrap gap-1">
+          <div data-testid="touch-edit-controls" className={TOUCH_GRID}>
             {hasTouch && (
               <>
-                <Toggle
+                <TouchButton
+                  icon={<FingerIcon />}
                   on={fingerDraws}
                   data-testid="toggle-finger"
                   title="Without a pen: one finger draws and selects, two fingers move and zoom"
                   onClick={toggleFingerDraws}
-                  className="flex-1 justify-center text-[11px]"
                 >
                   Finger
-                </Toggle>
-                <Toggle
+                </TouchButton>
+                <TouchButton
+                  icon={<MultiIcon />}
                   on={multiToggle}
                   data-testid="toggle-multi-select"
                   title="Multi-select / lasso without holding Shift"
                   onClick={() => setMultiToggle((v) => !v)}
-                  className="flex-1 justify-center text-[11px]"
                 >
                   Multi
-                </Toggle>
-                {!penOnlyDraws && <Toggle
-                  on={freeToggle}
-                  data-testid="toggle-free-reshape"
-                  title="Free corner/edge drag or draw over selection without holding Ctrl"
-                  onClick={() => setFreeToggle((v) => !v)}
-                  className="flex-1 justify-center text-[11px]"
-                >
-                  Free
-                </Toggle>}
-                <Toggle
-                  on={snapToggle}
-                  data-testid="toggle-snap-angle"
-                  title={`Snap turns to ${TURN_SNAP_DEG}° steps and keep proportions when scaling, without holding Shift`}
-                  onClick={() => setSnapToggle((v) => !v)}
-                  className="flex-1 justify-center text-[11px]"
-                >
-                  Snap
-                </Toggle>
+                </TouchButton>
                 {tool !== 'erase' && (
-                  <div className="flex w-full gap-1">
-                    <Button
-                      size="xs"
+                  <>
+                    <TouchButton
+                      icon={<MergeIcon />}
                       data-testid="merge-selection"
                       title="Merge the shapes picked with Multi into one"
                       disabled={mergeSet.size < 2}
                       onClick={() => commitMerge(mergeKind.current, [...mergeSet])}
-                      className="flex-1 text-[11px]"
                     >
                       Merge
-                    </Button>
-                    <Toggle
+                    </TouchButton>
+                    <TouchButton
+                      icon={<CutIcon />}
                       on={cutArmed}
                       data-testid="toggle-cut"
                       title="Cut the selected shape: draw across it, or tap where it should be cut"
                       disabled={!cutArmed && (curSelId() === null || mergeSet.size > 1)}
                       onClick={toggleCut}
-                      className="flex-1 justify-center text-[11px]"
                     >
                       Cut
-                    </Toggle>
-                  </div>
+                    </TouchButton>
+                  </>
+                )}
+                <TouchButton
+                  icon={<SnapAngleIcon />}
+                  on={snapToggle}
+                  data-testid="toggle-snap-angle"
+                  title={`Snap turns to ${TURN_SNAP_DEG}° steps and keep proportions when scaling, without holding Shift`}
+                  onClick={() => setSnapToggle((v) => !v)}
+                >
+                  Snap
+                </TouchButton>
+                {!penOnlyDraws && (
+                  <TouchButton
+                    icon={<FreeIcon />}
+                    on={freeToggle}
+                    data-testid="toggle-free-reshape"
+                    title="Free corner/edge drag or draw over selection without holding Ctrl"
+                    onClick={() => setFreeToggle((v) => !v)}
+                  >
+                    Free
+                  </TouchButton>
                 )}
                 {tool === 'erase' && (
-                  <Toggle
+                  <TouchButton
+                    icon={<EraserIcon />}
                     on={eraseCheckedToggle}
+                    wide
                     data-testid="toggle-erase-checked"
                     title="Erase checked/edited lines without holding Shift"
                     onClick={() => setEraseCheckedToggle((v) => !v)}
-                    className="w-full justify-center text-[11px]"
                   >
                     Erase checked
-                  </Toggle>
+                  </TouchButton>
                 )}
                 {((curLine?.polygon.length ?? curOutlined?.polygon?.length ?? 0) > 3) && (
-                  <Toggle
+                  <TouchButton
+                    icon={<RemoveCornerIcon />}
                     on={removeVertexMode}
+                    wide
                     data-testid="toggle-remove-vertex"
                     title="Tap any corner to remove it without right-clicking"
                     onClick={() => setRemoveVertexMode((v) => !v)}
-                    className="w-full justify-center text-[11px]"
                   >
                     Remove corner
-                  </Toggle>
+                  </TouchButton>
                 )}
               </>
             )}
-            {hasTouch && (lineDraft || boxDraft || polyDraft) && (
-              <Button size="xs" data-testid="cancel-draft" onClick={dropDraft} className="flex-1">
-                Cancel shape
-              </Button>
-            )}
-            {polyFinishable && (
-              <Button
-                size="xs"
-                variant="primary"
-                data-testid="finish-poly-draft"
-                onClick={() => finishPolyDraft()}
-                className="flex-1"
-              >
-                Finish shape
-              </Button>
-            )}
+            <div className="col-span-3 flex gap-1 empty:hidden">
+              {hasTouch && (lineDraft || boxDraft || polyDraft) && (
+                <Button size="xs" data-testid="cancel-draft" onClick={dropDraft} className="flex-1">
+                  Cancel shape
+                </Button>
+              )}
+              {polyFinishable && (
+                <Button
+                  size="xs"
+                  variant="primary"
+                  data-testid="finish-poly-draft"
+                  onClick={() => finishPolyDraft()}
+                  className="flex-1"
+                >
+                  Finish shape
+                </Button>
+              )}
+            </div>
           </div>
         )}
         {tool === 'erase' && <BrushPanel radius={brushRadius} onRadius={setBrushRadius} />}

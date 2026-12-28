@@ -33,7 +33,8 @@ import { comboLabel, eventCombo, useSettings } from '../settings'
 import { PresenceBanner } from '../components/presence/PresenceBanner'
 import { usePresence, usePresenceLocation } from '../presence'
 import { AddClassDialog, RemoveClassDialog } from '../components/tile/ClassDialogs'
-import { Button, Toggle } from '../components/ui/Button'
+import { Button } from '../components/ui/Button'
+import { AddCornerIcon, CutIcon, FingerIcon, MergeIcon, MultiIcon, RemoveCornerIcon } from '../components/icons'
 import { Check, Select } from '../components/ui/Field'
 import { Segmented } from '../components/ui/Segmented'
 import { EditorShell } from '../editor/EditorShell'
@@ -46,6 +47,7 @@ import type { Tool } from '../editor/types'
 import { ShortcutSheet } from '../editor/ShortcutSheet'
 import { StatusBar } from '../editor/StatusBar'
 import { useZoomReadout } from '../editor/useZoomReadout'
+import { TOUCH_GRID, TouchButton } from '../editor/TouchButton'
 import { FINGER_SLOP_PX, coalescedPointers, isDirectPointer, isDrawPointer, isPenEraser } from '../editor/pointerInput'
 import { hexToRgb, rgbToHex } from '../lib/color'
 import { useAutoClear } from '../messages'
@@ -2120,75 +2122,72 @@ export function TileEditorPage() {
             readOnly={readOnly}
           />
           {!readOnly && (hasTouch || (draft && draft.pts.length >= (isRingDraft(draft) ? 3 : 2)) || (areaDraft && areaDraft.length >= 3)) && (
-            <div data-testid="tile-touch-controls" data-editor-control="true" className="flex shrink-0 flex-wrap gap-1">
+            <div data-testid="tile-touch-controls" data-editor-control="true" className={TOUCH_GRID}>
               {hasTouch && (
-                <Toggle
+                <TouchButton
+                  icon={<FingerIcon />}
                   on={fingerDraws}
                   data-testid="tile-toggle-finger"
                   title="Without a pen: one finger draws and selects, two fingers move and zoom"
                   onClick={toggleFingerDraws}
-                  className="flex-1 justify-center whitespace-nowrap px-1.5 text-[11px]"
                 >
                   Finger
-                </Toggle>
+                </TouchButton>
               )}
               {hasTouch && tool === 'select' && (
                 <>
-                  <Toggle
+                  <TouchButton
+                    icon={<MultiIcon />}
                     on={multiToggle}
                     data-testid="tile-toggle-multi"
                     title="Multi-pick corners or gather shapes without holding Shift"
                     onClick={() => setMultiToggle((v) => !v)}
-                    className="flex-1 justify-center whitespace-nowrap px-1.5 text-[11px]"
                   >
                     Multi
-                  </Toggle>
-                  {selected && (
-                    <>
-                      <Toggle
-                        on={vertexMode === 'add'}
-                        data-testid="tile-add-vertex"
-                        title="Tap an outline to add a corner without double-clicking"
-                        onClick={() => setVertexMode((m) => (m === 'add' ? 'drag' : 'add'))}
-                        className="flex-1 justify-center whitespace-nowrap px-1.5 text-[11px]"
-                      >
-                        + Corner
-                      </Toggle>
-                      <Toggle
-                        on={vertexMode === 'remove'}
-                        data-testid="tile-remove-vertex"
-                        title="Tap any corner to remove it without right-clicking"
-                        onClick={() => setVertexMode((m) => (m === 'remove' ? 'drag' : 'remove'))}
-                        className="flex-1 justify-center whitespace-nowrap px-1.5 text-[11px]"
-                      >
-                        - Corner
-                      </Toggle>
-                    </>
-                  )}
-                  <div className="flex w-full gap-1">
-                    <Button
-                      size="xs"
-                      data-testid="tile-merge"
-                      title="Merge the shapes picked with Multi into one"
-                      disabled={mergeSet.size < 2}
-                      onClick={mergeGathered}
-                      className="flex-1 text-[11px]"
+                  </TouchButton>
+                  <TouchButton
+                    icon={<MergeIcon />}
+                    data-testid="tile-merge"
+                    title="Merge the shapes picked with Multi into one"
+                    disabled={mergeSet.size < 2}
+                    onClick={mergeGathered}
+                  >
+                    Merge
+                  </TouchButton>
+                  <TouchButton
+                    icon={<AddCornerIcon />}
+                    aria-label="Add corner"
+                    on={vertexMode === 'add'}
+                    data-testid="tile-add-vertex"
+                    title="Tap an outline to add a corner without double-clicking"
+                    disabled={!selected}
+                    onClick={() => setVertexMode((m) => (m === 'add' ? 'drag' : 'add'))}
+                  >
+                    <span className="-mr-0.5 pointer-coarse:hidden">+</span>Corner
+                  </TouchButton>
+                  <TouchButton
+                    icon={<RemoveCornerIcon />}
+                    aria-label="Remove corner"
+                    on={vertexMode === 'remove'}
+                    data-testid="tile-remove-vertex"
+                    title="Tap any corner to remove it without right-clicking"
+                    disabled={!selected}
+                    onClick={() => setVertexMode((m) => (m === 'remove' ? 'drag' : 'remove'))}
+                  >
+                    <span className="-mr-0.5 pointer-coarse:hidden">-</span>Corner
+                  </TouchButton>
+                  {lineJob && (
+                    <TouchButton
+                      icon={<CutIcon />}
+                      on={cutArmed}
+                      data-testid="tile-cut"
+                      title="Cut the selected line: tap where it should be cut"
+                      disabled={!cutArmed && (!selected || !isLine(selected) || mergeSet.size > 1)}
+                      onClick={toggleCut}
                     >
-                      Merge
-                    </Button>
-                    {lineJob && (
-                      <Toggle
-                        on={cutArmed}
-                        data-testid="tile-cut"
-                        title="Cut the selected line: tap where it should be cut"
-                        disabled={!cutArmed && (!selected || !isLine(selected) || mergeSet.size > 1)}
-                        onClick={toggleCut}
-                        className="flex-1 justify-center text-[11px]"
-                      >
-                        Cut
-                      </Toggle>
-                    )}
-                  </div>
+                      Cut
+                    </TouchButton>
+                  )}
                 </>
               )}
               {((draft && draft.pts.length >= (isRingDraft(draft) ? 3 : 2)) || (areaDraft && areaDraft.length >= 3)) && (
@@ -2197,7 +2196,7 @@ export function TileEditorPage() {
                   variant="primary"
                   data-testid="tile-finish-draft"
                   onClick={() => finishDraft()}
-                  className="w-full"
+                  className="col-span-3"
                 >
                   Finish shape
                 </Button>

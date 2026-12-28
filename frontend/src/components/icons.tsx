@@ -389,3 +389,92 @@ export function FolderPlusIcon() {
     </svg>
   )
 }
+
+export function FingerIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 14V5a2 2 0 0 1 4 0v6l5 1.2a2.5 2.5 0 0 1 2 2.8l-.7 6H11l-5.2-5.6a1.8 1.8 0 0 1 2.4-2.6z" />
+    </svg>
+  )
+}
+
+export function MultiIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="3" width="12" height="12" rx="1" strokeDasharray="3 2.6" />
+      <path d="M19 9v11a1 1 0 0 1-1 1H9" />
+      <path d="M6.5 9l2 2 3.5-4" />
+    </svg>
+  )
+}
+
+export function FreeIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 9l11-5 3 9-12 6z" />
+      <circle cx="18" cy="13" r="2.4" fill="currentColor" stroke="none" />
+      <path d="M20.5 18l1 3-3-1" />
+    </svg>
+  )
+}
+
+export function SnapAngleIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 20L17 5" />
+      <path d="M4 20h17" />
+      <path d="M12.5 20a8.5 8.5 0 0 0-2.9-6.4" />
+    </svg>
+  )
+}
+
+export function MergeIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 5h4v14H3" />
+      <path d="M21 5h-4v14h4" />
+      <path d="M10 12h4" />
+      <path d="M12 10v4" />
+    </svg>
+  )
+}
+
+export function CutIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="6" cy="6" r="2.6" />
+      <circle cx="6" cy="18" r="2.6" />
+      <path d="M8.2 7.6L20 17" />
+      <path d="M8.2 16.4L20 7" />
+    </svg>
+  )
+}
+
+export function AddCornerIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 20V8L12 4" />
+      <circle cx="4" cy="8" r="2" fill="currentColor" stroke="none" />
+      <path d="M16 11v8" />
+      <path d="M12 15h8" />
+    </svg>
+  )
+}
+
+export function RemoveCornerIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 20V8L12 4" />
+      <circle cx="4" cy="8" r="2" fill="currentColor" stroke="none" />
+      <path d="M12 15h8" />
+    </svg>
+  )
+}
