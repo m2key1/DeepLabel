@@ -8,6 +8,8 @@ the version in the app's footer opens.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
 ### Added
 
 - **Store the run in** in the training form: a cluster run keeps its data in a project folder or in
@@ -132,7 +134,7 @@ the version in the app's footer opens.
   and trains where an admin has allowed it. A **Manager** also manages the people, assigns pages,
   moves and deletes, and may discard checked lines on a re-run. Deleting a workspace, handing one
   or a dataset over, and loosening restrictive rights or data use stay with the owner or an admin.
-- **Upgrading needs two steps by hand**, described under Upgrading in docs/DEPLOYMENT.md. Everyone
+- **Upgrading needs steps by hand**, all under Upgrading in docs/DEPLOYMENT.md. Everyone
   but the owner is an Editor on what is shared with them until `app.carry_roles` has run: it keeps
   former Viewers as Viewers and makes 0.1.0's Members Managers there, as they were (#216). An LLM
   connection to a private address is refused until `LLM_ALLOWED_HOSTS` names its host (#178).
@@ -397,5 +399,6 @@ the version in the app's footer opens.
 
 The first public release.
 
-[Unreleased]: https://github.com/m2key1/DeepLabel/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/m2key1/DeepLabel/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/m2key1/DeepLabel/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/m2key1/DeepLabel/releases/tag/v0.1.0
