@@ -5,7 +5,15 @@ import { inNextFrame, runWaitingWork } from './nextFrame'
 export interface DragHandlers {
   onMove: (e: PointerEvent) => void
   onEnd: (e: PointerEvent) => void
-  onCancel?: () => void
+  /** `dropped` when the gesture was never meant, rather than cut short. */
+  onCancel?: (dropped: boolean) => void
+}
+
+interface Press {
+  pointerId: number
+  pointerType: string
+  clientX: number
+  clientY: number
 }
 
 // One drag at a time, captured on a stable surface: once a pointer is captured its
@@ -15,26 +23,28 @@ export interface DragHandlers {
 //
 // `surface` is the element that captures - the overlay or canvas the shapes sit on,
 // never the handle that was pressed, because a handle can be re-rendered away while
-// the drag runs and would take its capture with it.
-export function usePointerDrag(surface: RefObject<(Element & GlobalEventHandlers) | null>) {
-  const release = useRef<(() => void) | null>(null)
+// the drag runs and would take its capture with it. `fingerSlop` is how far a finger may
+// roll before it moves anything, for a surface where a tap means something too.
+export function usePointerDrag(surface: RefObject<(Element & GlobalEventHandlers) | null>, fingerSlop = 0) {
+  const release = useRef<((dropped: boolean) => void) | null>(null)
 
-  const cancel = useCallback(() => {
+  const cancel = useCallback((dropped = false) => {
     const stop = release.current
     if (!stop) return false
-    stop()
+    stop(dropped)
     return true
   }, [])
 
   const isDragging = useCallback(() => release.current !== null, [])
 
   const begin = useCallback(
-    (e: { pointerId: number }, handlers: DragHandlers) => {
-      release.current?.()
+    (e: Press, handlers: DragHandlers) => {
+      release.current?.(false)
       const el = surface.current
       if (!el) return
-      const { pointerId } = e
+      const { pointerId, clientX, clientY } = e
       let live = true
+      let resting = e.pointerType === 'touch'
       const detach = () => {
         live = false
         release.current = null
@@ -45,6 +55,8 @@ export function usePointerDrag(surface: RefObject<(Element & GlobalEventHandlers
       }
       const onMove = (ev: PointerEvent) => {
         if (ev.pointerId !== pointerId) return
+        if (resting && Math.hypot(ev.clientX - clientX, ev.clientY - clientY) < fingerSlop) return
+        resting = false
         inNextFrame(() => {
           if (live) handlers.onMove(ev)
         })
@@ -58,7 +70,7 @@ export function usePointerDrag(surface: RefObject<(Element & GlobalEventHandlers
       const onCancel = (ev: PointerEvent) => {
         if (ev.pointerId !== pointerId) return
         detach()
-        handlers.onCancel?.()
+        handlers.onCancel?.(false)
       }
       el.addEventListener('pointermove', onMove)
       el.addEventListener('pointerup', onUp)
@@ -70,15 +82,19 @@ export function usePointerDrag(surface: RefObject<(Element & GlobalEventHandlers
       } catch {
         /* capture is an optimisation, not a requirement */
       }
-      release.current = () => {
+      release.current = (dropped) => {
         detach()
-        handlers.onCancel?.()
+        handlers.onCancel?.(dropped)
       }
     },
-    [surface],
+    [surface, fingerSlop],
   )
 
-  useEffect(() => () => void release.current?.(), [])
+  // What a press does where it lands waits for the release, so that the first of two
+  // fingers coming down to zoom does nothing.
+  const tap = useCallback((e: Press, action: () => void) => begin(e, { onMove: () => {}, onEnd: action }), [begin])
 
-  return useMemo(() => ({ begin, cancel, isDragging }), [begin, cancel, isDragging])
+  useEffect(() => () => void release.current?.(false), [])
+
+  return useMemo(() => ({ begin, tap, cancel, isDragging }), [begin, tap, cancel, isDragging])
 }

@@ -1037,7 +1037,8 @@ in Authentik, which nobody has to see or visit.
   Shift in a drag (turns snap to 5° steps, scaling keeps proportions), **Erase checked**,
   **Add corner** and **Remove corner**. **Merge** joins the shapes picked with Multi, and **Cut**
   cuts the selected one where the stylus draws across it or taps; in the map editor Cut is there
-  for traced lines only. A device without a touch screen shows none of them.
+  for traced lines only. Without a stylus, **Finger** lets one finger do all the stylus does while
+  two move and zoom; it is off at first and remembered on the device. A device without a touch screen shows none of them.
   **Finish shape** ends an outline on every device, and the character keyboard responds to
   touch and stylus taps.
 - With the stylus, a rotated box is drawn in two strokes: along one side, then away from it for

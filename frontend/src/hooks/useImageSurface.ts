@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import OpenSeadragon from 'openseadragon'
-import { isPanPointer } from '../editor/pointerInput'
+import { FINGER_SLOP_PX, isPanPointer } from '../editor/pointerInput'
 
 // Wheel deltas as d3-zoom normalizes them, so a notch means the same on every engine and
 // on a trackpad: pixels, lines and pages each scaled to an exponent of two, and the zoom
@@ -53,12 +53,19 @@ export interface ScanSource {
   height: number
 }
 
+/** Two fingers rarely land together; the second belongs to the first within this time. */
+const PINCH_MS = 300
+
 export interface SurfaceOptions {
   /** Zoom bounds, as a multiple of the scan drawn at the pane's width. */
   min?: number
   max?: number
   /** Whether a plain left drag pans, rather than only middle-drag and Alt-drag. */
   grab?: boolean
+  /** Set while one finger draws and only two move the view. `busy` tells whether a gesture
+   *  is running, `drop` calls it off when the finger that began it turns out to be the
+   *  first of two. */
+  finger?: { busy: () => boolean; drop: () => void } | null
   /** What zoom 1 means: the scan at the pane's width, which is how an editor reads a tall
    *  page, or the whole of it in view, which is how a gallery shows one. */
   frame?: 'width' | 'whole'
@@ -108,6 +115,11 @@ export interface ImageSurface {
   onPanStart: (e: React.PointerEvent<HTMLElement>) => void
   onPanMove: (e: React.PointerEvent<HTMLElement>) => void
   onPanEnd: (e: React.PointerEvent<HTMLElement>) => void
+  /** For a pane whose overlay draws, so one finger can draw on it and two can move it. */
+  fingerProps: {
+    onPointerDownCapture: (e: React.PointerEvent<HTMLElement>) => void
+    onContextMenuCapture: (e: React.MouseEvent) => void
+  }
   /** The mouse wheel button is down over a scan and panning it, whatever tool is in hand. */
   wheelHeld: boolean
 }
@@ -205,7 +217,7 @@ function shownBox(el: HTMLElement) {
 export function useImageSurface(
   scan: ScanSource | null,
   {
-    min = 0.25, max = 8, grab = false, rotate = false, frame = 'width', onSize, onZoom, onShiftWheel,
+    min = 0.25, max = 8, grab = false, rotate = false, finger = null, frame = 'width', onSize, onZoom, onShiftWheel,
   }: SurfaceOptions = {},
 ): ImageSurface {
   const panes = useRef(new Map<string, Pane>())
@@ -215,14 +227,18 @@ export function useImageSurface(
   // follower that mirrored back would push the pair apart a little on every frame.
   const driving = useRef<string | null>(null)
   // Every pointer currently down on a pane, so a second finger can be noticed arriving.
-  const down = useRef(new Map<number, { id: string; x: number; y: number; type: string }>())
+  const down = useRef(new Map<number, {
+    id: string; x: number; y: number; type: string
+    /** Where and when a finger that draws came down; gone once it moves the view instead. */
+    drawing?: { x: number; y: number; at: number }
+  }>())
   const pinch = useRef<
     { cx: number; cy: number; span: number; angle: number; from: number; turning: boolean } | null
   >(null)
   const reported = useRef(1)
   // Read during a gesture, which asks several times before React commits an answer.
-  const opts = useRef({ min, max, grab, rotate, frame, onSize, onZoom, onShiftWheel })
-  opts.current = { min, max, grab, rotate, frame, onSize, onZoom, onShiftWheel }
+  const opts = useRef({ min, max, grab, rotate, finger, frame, onSize, onZoom, onShiftWheel })
+  opts.current = { min, max, grab, rotate, finger, frame, onSize, onZoom, onShiftWheel }
 
   const each = (fn: (p: Pane) => void) => panes.current.forEach(fn)
 
@@ -775,6 +791,50 @@ export function useImageSurface(
     if (!handed && e.button === 1) setWheelHeld(true)
   }, [])
 
+  // While a finger draws, it is noted here before the editor sees it. A second one soon
+  // after, or while the first still rests, makes the two a pinch; one that comes later,
+  // with a stroke under way, is a hand set down and is ignored.
+  const onFingerCapture = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const { finger } = opts.current
+    const p = paneOf(e.currentTarget)
+    if (!finger || !p || e.pointerType !== 'touch') return
+    const others = [...down.current].filter(([, d]) => d.id === p.id && d.type === 'touch')
+    if (!others.length) {
+      if (finger.busy()) return
+      const at = { x: e.clientX, y: e.clientY }
+      down.current.set(e.pointerId, { ...at, id: p.id, type: 'touch', drawing: { ...at, at: performance.now() } })
+      return
+    }
+    e.preventDefault()
+    e.stopPropagation()
+    for (const [id, other] of others) {
+      const start = other.drawing
+      if (!start) continue
+      const moved = Math.hypot(other.x - start.x, other.y - start.y) >= FINGER_SLOP_PX
+      if (moved && performance.now() - start.at > PINCH_MS) return
+      finger.drop()
+      other.drawing = undefined
+      try {
+        p.pane.setPointerCapture(id)
+      } catch {
+        /* not capturable */
+      }
+    }
+    onPanStart(e)
+  }, [onPanStart])
+
+  // A finger held still raises the context menu, which here ends a shape or removes a corner.
+  const onFingerMenu = useCallback((e: React.MouseEvent) => {
+    if (!opts.current.finger || (e.nativeEvent as PointerEvent).pointerType !== 'touch') return
+    e.preventDefault()
+    e.stopPropagation()
+  }, [])
+
+  const fingerProps = useMemo(
+    () => ({ onPointerDownCapture: onFingerCapture, onContextMenuCapture: onFingerMenu }),
+    [onFingerCapture, onFingerMenu],
+  )
+
   // Clear tracked pointers if the tab loses focus mid-gesture (e.g. iPadOS app switcher),
   // so a missed pointerup never leaves a phantom finger behind.
   useEffect(() => {
@@ -807,6 +867,7 @@ export function useImageSurface(
     const fromY = held.y
     held.x = e.clientX
     held.y = e.clientY
+    if (held.drawing) return
     const p = panes.current.get(held.id)
     if (!p) return
 
@@ -962,8 +1023,8 @@ export function useImageSurface(
 
   return useMemo(
     () => ({ setZoom, setScale, setRotation, centerOn, toPage, screenDistance, register,
-             onPanStart, onPanMove, onPanEnd, wheelHeld }),
+             onPanStart, onPanMove, onPanEnd, fingerProps, wheelHeld }),
     [setZoom, setScale, setRotation, centerOn, toPage, screenDistance, register,
-     onPanStart, onPanMove, onPanEnd, wheelHeld],
+     onPanStart, onPanMove, onPanEnd, fingerProps, wheelHeld],
   )
 }

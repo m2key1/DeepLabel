@@ -83,8 +83,9 @@ import { PageInfo } from '../components/viewer/PageInfo'
 import { PageRightsChip } from '../components/job/RightsDialog'
 import type { Notice } from '../editor/StatusBar'
 import { useZoomReadout } from '../editor/useZoomReadout'
-import { coalescedPointers, isDrawPointer, isPenEraser, mergeModifiers } from '../editor/pointerInput'
+import { FINGER_SLOP_PX, coalescedPointers, isDrawPointer, isPenEraser, mergeModifiers } from '../editor/pointerInput'
 import { useImageSurface } from '../hooks/useImageSurface'
+import { fingerWords, useFingerDraws } from '../hooks/useFingerDraws'
 import { usePointerDrag } from '../hooks/usePointerDrag'
 import { inNextFrame } from '../hooks/nextFrame'
 import { usePolling } from '../hooks/usePolling'
@@ -410,6 +411,7 @@ export function PageViewerPage() {
   const [removeVertexMode, setRemoveVertexMode] = useState(false)
   const touchModsRef = useRef({ free: false, snap: false })
   touchModsRef.current = { free: freeToggle, snap: snapToggle }
+  const [fingerDraws, toggleFingerDraws] = useFingerDraws()
   const hasTouch = useHasTouch()
   const coarse = useIsCoarse()
   useEffect(() => {
@@ -492,7 +494,7 @@ export function PageViewerPage() {
   const dragRef = useRef<Drag | null>(null)
   const clickCycle = useRef({ x: -1, y: -1, index: 0 })
   const overlayBox = useRef<HTMLDivElement>(null)
-  const drag = usePointerDrag(overlayBox)
+  const drag = usePointerDrag(overlayBox, FINGER_SLOP_PX)
   const divider = useRef<HTMLDivElement>(null)
   const dividerDrag = usePointerDrag(divider)
   // The keyboard's handles capture the pointer themselves: a capture elsewhere would send
@@ -545,9 +547,11 @@ export function PageViewerPage() {
     setBrushRadius((px) => stepBrush(px, notch))
     return true
   }
+  const surfaceFinger = editing && fingerDraws && !handKey
+    ? { busy: drag.isDragging, drop: () => drag.cancel(true) } : null
   const { setZoom, setScale, setRotation, centerOn, toPage, screenDistance: pageDistance, register,
-          onPanStart, onPanMove, onPanEnd, wheelHeld } =
-    useImageSurface(scan, { min: 0.25, max: 8, grab: handKey, rotate: true, onSize, onShiftWheel })
+          onPanStart, onPanMove, onPanEnd, fingerProps, wheelHeld } =
+    useImageSurface(scan, { min: 0.25, max: 8, grab: handKey, rotate: true, finger: surfaceFinger, onSize, onShiftWheel })
   // The wheel button pans whatever tool is in hand, so while it is down the hand is held.
   const handTool = handKey || wheelHeld
   // Back to the scan at the pane's width, the right way up: the way out of a turn nobody
@@ -2125,7 +2129,7 @@ export function PageViewerPage() {
         }
       },
       onEnd: () => void persistStroke(stroke),
-      onCancel: () => void persistStroke(stroke),
+      onCancel: (dropped) => (dropped ? setEraseOverlay(null) : void persistStroke(stroke)),
     })
   }
 
@@ -2139,7 +2143,7 @@ export function PageViewerPage() {
       e.stopPropagation()
       return
     }
-    const erasing = editing && (tool === 'erase' || isPenEraser(e)) && isDrawPointer(e, handTool)
+    const erasing = editing && (tool === 'erase' || isPenEraser(e)) && isDrawPointer(e, handTool, fingerDraws)
     const pt = erasing ? toNorm(e) : null
     if (!pt) {
       onPanStart(e)
@@ -2177,7 +2181,7 @@ export function PageViewerPage() {
     }
     // Fingers/touch, Alt-drag, middle-drag and the hand tool all pan: left alone, the press
     // reaches the pane underneath, which handles pan and pinch-zoom.
-    if (!isDrawPointer(e, handTool)) return
+    if (!isDrawPointer(e, handTool, fingerDraws)) return
     e.preventDefault()
     e.stopPropagation()
     const pt = toNorm(e)
@@ -2187,7 +2191,8 @@ export function PageViewerPage() {
       return
     }
     if (removeVertexMode && target?.kind === 'line' && target.vi !== undefined && target.poly.length > 3) {
-      reshapeLine(dropVertex(target.poly, target.vi))
+      const { poly, vi } = target
+      drag.tap(e, () => reshapeLine(dropVertex(poly, vi)))
       return
     }
     // A shape in progress takes every click, wherever it lands - that is what makes it
@@ -2243,6 +2248,13 @@ export function PageViewerPage() {
           beginDrag(e, { mode: 'ledge', of, id: target.id, ei: target.ei, from: pt, origin: target.poly, poly: target.poly })
         else beginDrag(e, { mode: 'lmove', of, id: target.id, from: pt, origin: target.poly, poly: target.poly })
       }
+      return
+    }
+    if (tool !== 'draw' && e.pointerType === 'touch' && combinedStack(pt).length) {
+      drag.tap(e, () => {
+        setMergeSet(new Set())
+        selectAt(pt)
+      })
       return
     }
     if (mergeSet.size) setMergeSet(new Set())
@@ -4045,6 +4057,15 @@ export function PageViewerPage() {
             {hasTouch && (
               <>
                 <Toggle
+                  on={fingerDraws}
+                  data-testid="toggle-finger"
+                  title="Without a pen: one finger draws and selects, two fingers move and zoom"
+                  onClick={toggleFingerDraws}
+                  className="flex-1 justify-center text-[11px]"
+                >
+                  Finger
+                </Toggle>
+                <Toggle
                   on={multiToggle}
                   data-testid="toggle-multi-select"
                   title="Multi-select / lasso without holding Shift"
@@ -4255,18 +4276,19 @@ export function PageViewerPage() {
     ] as [string, string][] },
   ]
   // Under a finger the sentence speaks of the pen and of taps, not of keys nobody has there.
+  const [hand, movers, fingers] = fingerWords(fingerDraws)
   const touchSentence = !editing ? null
-    : tool === 'hand' ? 'drag to move the page - a finger does so in any tool'
+    : tool === 'hand' ? `drag to move the page - ${fingers} in any tool`
     : tool === 'erase' ? "sweep over a line's corners to rub them out"
     : polyDraft ? 'go on tracing or tap each corner - back at the first one closes it'
     : lineDraft ? (lineDraft.b ? 'drag away from the side to give it its height' : 'tap the other end of the side')
     : boxDraft ? 'tap the opposite corner'
     : cutArmed ? 'drag a cut across the selection, or tap to cut straight across there'
     : mergeSet.size ? `${gathered(mergeSet.size, mergeKind.current)} selected${mergeSet.size > 1 ? ' - Merge makes them one' : ''}`
-    : tool !== 'draw' ? 'tap to select, drag to edit - fingers move and zoom'
+    : tool !== 'draw' ? `tap to select, drag to edit - ${movers} move and zoom`
     : (drawingLines && linePenShape !== 'polygon') || drawingTurnedBox
-      ? 'draw one side with the pen, then drag out the height'
-      : 'draw with the pen - fingers move and zoom'
+      ? `draw one side with ${hand}, then drag out the height`
+      : `draw with ${hand} - ${movers} move and zoom`
   const sentence = coarse ? touchSentence : editing
               ? tool === 'hand'
                 ? 'Hand - drag to move the page; holding Space does the same in any tool'
@@ -4664,6 +4686,7 @@ export function PageViewerPage() {
             <div
               ref={overlayPane}
               data-testid="overlay-pane"
+              {...fingerProps}
               onPointerDown={onOverlayPanePointerDown}
               onPointerMove={onPanMove}
               onPointerUp={onPanEnd}

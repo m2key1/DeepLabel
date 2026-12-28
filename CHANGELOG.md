@@ -10,6 +10,8 @@ the version in the app's footer opens.
 
 ### Added
 
+- **Finger** switch in the page and the map editor for a tablet without a pen: one finger draws and
+  selects, two fingers move and zoom (#229).
 - **Merge** and **Cut** buttons beside Multi on a touch screen, in the page and the map editor, so
   neither needs a keyboard (#228).
 - On a phone the line's picture stays above the keyboard while its text is typed, and the special

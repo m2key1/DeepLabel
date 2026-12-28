@@ -18,12 +18,18 @@ export interface TouchModifierToggles {
   snap?: boolean
 }
 
+/** How far a finger may roll before it counts as moving: a tap is never quite still. */
+export const FINGER_SLOP_PX = 8
+
+/** A press that acts on the spot, with no hover before it and no click to wait for. */
+export const isDirectPointer = (e: PointerLike) => e.pointerType === 'pen' || e.pointerType === 'touch'
+
 /** Whether a pointer press should drive drawing, selection, erasing or handle dragging.
- *  Fingers/palm (`touch`) never draw - they always pan and pinch-zoom on the scan surface.
+ *  Fingers/palm (`touch`) pan and pinch-zoom the scan surface, unless `fingerDraws`.
  *  Apple Pencil (`pen`) and primary mouse button draw unless Hand tool or Alt is held. */
-export function isDrawPointer(e: PointerLike, handHeld: boolean): boolean {
+export function isDrawPointer(e: PointerLike, handHeld: boolean, fingerDraws = false): boolean {
   if (handHeld || e.altKey) return false
-  if (e.pointerType === 'touch') return false
+  if (e.pointerType === 'touch') return fingerDraws
   if (e.pointerType === 'pen') {
     return e.button === undefined || e.button === 0 || e.button === -1 || isPenEraser(e)
   }

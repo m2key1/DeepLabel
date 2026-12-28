@@ -403,6 +403,172 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
       .toEqual([[[0.2, 0.3], [0.5, 0.3]], [[0.5, 0.3], [0.8, 0.3]]])
     await expect(page.getByTestId('tile-cut')).toHaveAttribute('aria-pressed', 'false')
   })
+
+  /** A finger put down, moved or lifted by itself, so that two can be on the screen at once. */
+  const finger = (page: Page, id: number, type: 'pointerdown' | 'pointermove' | 'pointerup', [x, y]: [number, number]) =>
+    page.evaluate(({ id, type, x, y }) => {
+      const held = window as unknown as { fingers?: Record<number, Element> }
+      held.fingers ??= {}
+      if (type === 'pointerdown') held.fingers[id] = document.elementFromPoint(x, y)!
+      const target = held.fingers[id].isConnected ? held.fingers[id] : document.elementFromPoint(x, y)!
+      target.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: type === 'pointermove' ? -1 : 0,
+        buttons: type === 'pointerup' ? 0 : 1, pointerId: id, pointerType: 'touch', isPrimary: id === 301,
+      }))
+    }, { id, type, x, y })
+
+  /** Two fingers landing one after the other and spreading level, each by `spread` pixels. */
+  const pinch = async (page: Page, a: [number, number], b: [number, number], spread: number) => {
+    await finger(page, 301, 'pointerdown', a)
+    await finger(page, 302, 'pointerdown', b)
+    for (const part of [0.5, 1]) {
+      await finger(page, 301, 'pointermove', [a[0] - spread * part, a[1]])
+      await finger(page, 302, 'pointermove', [b[0] + spread * part, b[1]])
+    }
+    await finger(page, 301, 'pointerup', [a[0] - spread, a[1]])
+    await finger(page, 302, 'pointerup', [b[0] + spread, b[1]])
+  }
+
+  test('Page viewer: with Finger on, one finger draws and two zoom, and the switch outlives a reload (#229)', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('iPad finger'), 1, LANDSCAPE)
+    const [pageId] = await jobPageIds(jobId)
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    await page.getByTestId('toggle-finger').click()
+    await page.reload()
+    await enterEditMode(page)
+    await expect(page.getByTestId('toggle-finger')).toHaveAttribute('aria-pressed', 'true')
+    await page.locator('[data-testid="pen-pill"][data-class="Paragraph"]').click()
+
+    const elements = async () => (await getPageDetail(jobId, pageId)).elements
+    const before = (await elements()).map((e) => e.id)
+    const box = await restingBox(page, 'overlay-box')
+    const at = (nx: number, ny: number): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
+
+    // Landing together, two fingers zoom about their middle and leave nothing drawn.
+    const [a, b] = [at(0.4, 0.5), at(0.6, 0.5)]
+    await pinch(page, a, b, (b[0] - a[0]) / 4)
+    const zoomed = await restingBox(page, 'overlay-box')
+    expect(zoomed.width / box.width).toBeCloseTo(1.5, 1)
+    await expect(page.getByTestId('box-draft')).toHaveCount(0)
+    expect((await elements()).map((e) => e.id)).toEqual(before)
+
+    // The same press by one finger draws, and a hand set down later neither stops nor moves it.
+    const on = (nx: number, ny: number): [number, number] => [zoomed.x + nx * zoomed.width, zoomed.y + ny * zoomed.height]
+    await finger(page, 301, 'pointerdown', on(0.4, 0.4))
+    await finger(page, 301, 'pointermove', on(0.5, 0.5))
+    await expect(page.getByTestId('box-draft')).toHaveCount(1)
+    await page.waitForTimeout(350)
+    await finger(page, 302, 'pointerdown', on(0.55, 0.7))
+    await finger(page, 302, 'pointermove', on(0.65, 0.75))
+    await finger(page, 301, 'pointermove', on(0.6, 0.6))
+    await finger(page, 301, 'pointerup', on(0.6, 0.6))
+    await finger(page, 302, 'pointerup', on(0.65, 0.75))
+    await expect.poll(async () => (await elements()).length).toBe(before.length + 1)
+    const drawn = (await elements()).find((e) => !before.includes(e.id))!
+    expect(drawn.bbox).toEqual([0.4, 0.4, 0.6, 0.6].map((v) => expect.closeTo(v, 2)))
+    expect((await restingBox(page, 'overlay-box'))).toEqual(zoomed)
+
+    // Off again, the finger moves the page.
+    await page.getByTestId('toggle-finger').click()
+    await pointerStroke(page, [on(0.5, 0.5), on(0.52, 0.5), on(0.55, 0.5)], 'touch')
+    expect((await restingBox(page, 'overlay-box')).x).toBeGreaterThan(zoomed.x + 10)
+    expect(await elements()).toHaveLength(before.length + 1)
+  })
+
+  test('Page viewer: a finger that rolls as it taps selects without moving, merges and cuts (#229)', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('iPad finger select'), 1, LANDSCAPE)
+    const [pageId] = await jobPageIds(jobId)
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    await page.getByTestId('toggle-finger').click()
+    const paragraph = async () =>
+      (await getPageDetail(jobId, pageId)).elements.find((e) => e.class_name === 'Paragraph')!.lines
+    const [first, second, third] = await paragraph()
+    const box = await restingBox(page, 'overlay-box')
+    const at = ([nx, ny]: [number, number]): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
+    const roll = async ([x, y]: [number, number]) => pointerStroke(page, [[x, y], [x + 4, y + 3], [x + 5, y + 4]], 'touch')
+
+    // Two fingers resting on a line pick nothing.
+    const [x, y] = at(center(first.polygon))
+    await pinch(page, [x - 20, y], [x + 20, y], 0)
+    await expect(page.getByTestId('line-vertex-handle')).toHaveCount(0)
+
+    // Twice, as the second tap lands on the shape's own body, which a drag would move.
+    await roll([x, y])
+    await expect(page.getByTestId('line-vertex-handle')).toHaveCount(4)
+    await page.getByTestId('toggle-multi-select').click()
+    await roll(at(center(second.polygon)))
+    await page.getByTestId('merge-selection').click()
+    await expect.poll(async () => (await paragraph()).map((l) => l.id)).toEqual([first.id, third.id])
+
+    await roll(at(center(third.polygon)))
+    await roll(at(center(third.polygon)))
+    await roll(at(center(third.polygon)))
+    await expect(page.getByTestId('toggle-cut')).toBeEnabled()
+    await page.getByTestId('toggle-cut').click()
+    await pointerStroke(page, [at(center(third.polygon))], 'touch')
+    await expect.poll(async () => (await paragraph()).length).toBe(3)
+    const [a, b, c, d] = third.polygon
+    const [cx] = center(third.polygon)
+    expect((await paragraph()).find((l) => l.id === third.id)!.polygon)
+      .toEqual([a, [cx, b[1]], [cx, c[1]], d].map(([px, py]) => [expect.closeTo(px, 2), expect.closeTo(py, 2)]))
+  })
+
+  test('Page viewer: two fingers with the eraser zoom and rub nothing out (#229)', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('iPad finger erase'), 1, LANDSCAPE)
+    const [pageId] = await jobPageIds(jobId)
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    await page.getByTestId('toggle-finger').click()
+    await page.getByTestId('tool-erase').click()
+    const before = await linesOf(jobId, pageId)
+    const target = before.find((l) => l.text === 'Sample Paragraph line 3')!
+    const box = await restingBox(page, 'overlay-box')
+    const corner = ([nx, ny]: [number, number]): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
+    // The lower corners, which no other line comes near.
+    const [, , br, bl] = target.polygon
+
+    await pinch(page, corner(bl), corner(br), 0)
+    await expect(page.getByTestId('line-poly')).toHaveCount(before.length)
+    // One finger on the first of them does rub it out, and that is the only edit made.
+    await pointerStroke(page, [corner(bl)], 'touch')
+    await expect.poll(async () => (await linesOf(jobId, pageId)).find((l) => l.id === target.id)?.polygon.length).toBe(3)
+    expect((await linesOf(jobId, pageId)).filter((l) => l.id !== target.id)).toEqual(before.filter((l) => l.id !== target.id))
+  })
+
+  test('Tile editor: with Finger on, taps draw and edit corners, and two fingers only zoom (#229)', async ({ page }) => {
+    const jobId = await seedMapJob(uniqueName('iPad finger tile'))
+    const [tileId] = await tileIds(jobId)
+    await openTileEditor(page, jobId, tileId)
+    await page.getByTestId('tile-toggle-finger').click()
+    let box = await restingBox(page, 'tile-canvas')
+    const at = (nx: number, ny: number): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
+    const points = async () => (await tileRegions(jobId, tileId)).map((r) => roundPoints(r.points))
+
+    await pinch(page, at(0.4, 0.5), at(0.6, 0.5), -10)
+    await expect(page.getByTestId('draft-dot')).toHaveCount(0)
+    const smaller = await restingBox(page, 'tile-canvas')
+    expect(smaller.width).toBeLessThan(box.width - 20)
+    box = smaller
+
+    for (const [x, y] of [[0.2, 0.2], [0.6, 0.2], [0.6, 0.6]] as const) await page.touchscreen.tap(...at(x, y))
+    await expect(page.getByTestId('draft-dot')).toHaveCount(3)
+    await page.getByTestId('tile-finish-draft').click()
+    await expect.poll(points).toEqual([[[0.2, 0.2], [0.6, 0.2], [0.6, 0.6]]])
+
+    await page.getByTestId('tool-select').click()
+    await page.getByTestId('tile-add-vertex').click()
+    await page.touchscreen.tap(...at(0.3, 0.2))
+    await expect.poll(points).toEqual([[[0.2, 0.2], [0.3, 0.2], [0.6, 0.2], [0.6, 0.6]]])
+
+    // The first of two fingers lands on a corner in Remove corner: only a single one takes it.
+    await page.getByTestId('tile-remove-vertex').click()
+    await pinch(page, at(0.3, 0.2), at(0.5, 0.4), 0)
+    await expect(page.getByTestId('vertex-handle')).toHaveCount(4)
+    await page.touchscreen.tap(...at(0.6, 0.2))
+    await expect.poll(points).toEqual([[[0.2, 0.2], [0.3, 0.2], [0.6, 0.6]]])
+  })
 })
 
 test.describe('Without a touch screen', () => {
@@ -416,7 +582,7 @@ test.describe('Without a touch screen', () => {
     const lineCount = async () => (await getPageDetail(jobId, pageId)).elements.reduce((n, e) => n + e.lines.length, 0)
 
     await expect(page.getByTestId('tool-select')).toBeVisible()
-    for (const toggle of ['toggle-multi-select', 'toggle-free-reshape', 'toggle-snap-angle', 'merge-selection', 'toggle-cut']) {
+    for (const toggle of ['toggle-multi-select', 'toggle-free-reshape', 'toggle-snap-angle', 'merge-selection', 'toggle-cut', 'toggle-finger']) {
       await expect(page.getByTestId(toggle)).toHaveCount(0)
     }
     await page.getByTestId('tool-erase').click()
@@ -449,7 +615,7 @@ test.describe('Without a touch screen', () => {
 
     await page.getByTestId('tool-select').click()
     await expect(page.getByTestId('vertex-handle')).toHaveCount(3)
-    for (const control of ['tile-toggle-multi', 'tile-add-vertex', 'tile-remove-vertex', 'tile-merge']) {
+    for (const control of ['tile-toggle-multi', 'tile-add-vertex', 'tile-remove-vertex', 'tile-merge', 'tile-toggle-finger']) {
       await expect(page.getByTestId(control)).toHaveCount(0)
     }
   })

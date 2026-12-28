@@ -8,6 +8,9 @@ describe('pointerInput (#84 iPad pencil & palm rejection)', () => {
     expect(isDrawPointer({ pointerType: 'mouse', button: 0, altKey: false }, false)).toBe(true)
     expect(isDrawPointer({ pointerType: 'mouse', button: 2, altKey: false }, false)).toBe(false)
     expect(isDrawPointer({ pointerType: 'touch', button: 0, altKey: false }, false)).toBe(false)
+    // With the Finger switch on a finger draws too, but not with the hand tool.
+    expect(isDrawPointer({ pointerType: 'touch', button: 0, altKey: false }, false, true)).toBe(true)
+    expect(isDrawPointer({ pointerType: 'touch', button: 0, altKey: false }, true, true)).toBe(false)
     // Hand tool or Alt suppresses drawing for all pointers.
     expect(isDrawPointer({ pointerType: 'pen', button: 0, altKey: false }, true)).toBe(false)
     expect(isDrawPointer({ pointerType: 'pen', button: 0, altKey: true }, false)).toBe(false)
