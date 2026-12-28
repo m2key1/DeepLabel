@@ -12,6 +12,9 @@ the version in the app's footer opens.
 
 ### Added
 
+- **Tag all** in Entities suggests a tag's class wherever the dataset has the same text, and
+  **Next to confirm** goes from page to page with tags that wait for someone.
+- Entities opens a page by its number, and a reload or a shared link returns to it.
 - **Store the run in** in the training form: a cluster run keeps its data in a project folder or in
   the home folder, with the free space shown, and is refused before the upload if it does not
   fit (#231).

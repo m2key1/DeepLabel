@@ -104,12 +104,13 @@ def test_blind_keyer_tags_nothing_on_the_page(client):
     api, db = client
     _seed_double_keyed(db)
     entity_id = _seed_entity(db)
-    class_id = api.get('/api/jobs/j1/entities/classes', headers=_hdr('anna')).json()['classes'][0]['id']
+    class_id = api.get('/api/jobs/j1/entities/classes', headers=_hdr('anna')).json()['classes'][1]['id']
     span = {'class_id': class_id, 'start_line_id': 1001, 'start_offset': 0, 'end_line_id': 1001, 'end_offset': 5}
 
     assert api.post('/api/pages/11/entities', headers=_hdr('lena'), json=span).status_code == 403
     assert api.patch(f'/api/entities/{entity_id}', headers=_hdr('lena'), json={'checked': True}).status_code == 403
     assert api.delete(f'/api/entities/{entity_id}', headers=_hdr('lena')).status_code == 403
+    assert api.post(f'/api/entities/{entity_id}/matches', headers=_hdr('lena')).status_code == 403
     assert api.post('/api/pages/11/entities', headers=_hdr('anna'), json=span).status_code == 201
 
 

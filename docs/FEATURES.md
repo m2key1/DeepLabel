@@ -524,6 +524,13 @@ Press `e` to edit the page.
   review** and the text it had. One whose text is nowhere on the page any more stays in the
   list as **text is gone** until someone deletes it. A configured LLM connection can pre-tag
   a page for confirmation.
+- **Tag all** on a confirmed tag suggests its class wherever the dataset has the same text as
+  whole words, also across a line break, after saying how many places and pages that is. Places
+  already tagged are left alone. Suggestions wait to be confirmed; **Undo** or **Delete all like
+  this** takes the unconfirmed ones back. **Next to confirm** goes to the next page with a tag to
+  confirm or review.
+- Type a page number to go to that page. The address names the page, so a reload or a shared
+  link opens it again.
 - Entities export as inline **TEI XML**, **JSON** with offsets, or **BIO / CoNLL** text for
   NER training; exporting takes the Editor role. TEI and BIO hold confirmed tags only, JSON
   holds all of them, marked. TEI nests a tag inside another and names one that crosses

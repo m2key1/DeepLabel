@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from app import config, data_use, entities, entity_pretag, keying, llm, llm_client, store
+from app import config, data_use, entities, entity_matches, entity_pretag, keying, llm, llm_client, store
 from app.deps import current_user, get_db, require_job_access, require_job_role, require_page_access, require_role_on
 
 router = APIRouter(tags=['entities'])
@@ -279,6 +279,69 @@ def delete_entity(entity_id: int, conn=Depends(get_db), user: dict = Depends(cur
     conn.execute("UPDATE entities SET deleted = 1, updated_at = datetime('now') WHERE id = ?", (entity_id,))
     conn.commit()
     return {'ok': True}
+
+
+def _tag_to_spread(conn, entity_id: int, user: dict) -> dict:
+    row = conn.execute('SELECT job_id, page_id FROM entities WHERE id = ? AND deleted = 0', (entity_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404)
+    require_page_access(conn, row['page_id'], user)
+    require_job_role(conn, row['job_id'], user, 'annotator')
+    keying.refuse(conn, 'page', row['page_id'], user)
+    classes_by_id = {c['id']: c for c in entities.ensure_job_classes(conn, row['job_id'])}
+    return entities.one_payload(conn, entity_id, row['page_id'], classes_by_id,
+                                entities.ordered_page_lines(conn, row['page_id']))
+
+
+def _tally(page_ids: list[int]) -> dict:
+    return {'count': len(page_ids), 'pages': len(set(page_ids))}
+
+
+@router.get('/api/entities/{entity_id}/matches')
+def count_entity_matches(entity_id: int, conn=Depends(get_db), user: dict = Depends(current_user)):
+    """Count the untagged places in the dataset that say what this tag says."""
+    tag = _tag_to_spread(conn, entity_id, user)
+    return _tally([place[0] for place in entity_matches.untagged_matches(conn, tag, user['username'])])
+
+
+@router.post('/api/entities/{entity_id}/matches', status_code=201)
+def suggest_entity_matches(entity_id: int, conn=Depends(get_db), user: dict = Depends(current_user)):
+    """Tag those places with the same class, as suggestions somebody still has to confirm."""
+    tag = _tag_to_spread(conn, entity_id, user)
+    if not tag['placed'] or not tag['checked'] or tag['needs_review']:
+        raise HTTPException(409, 'confirm this tag first')
+    places = entity_matches.untagged_matches(conn, tag, user['username'])
+    conn.executemany(
+        'INSERT INTO entities (job_id, page_id, class_id, start_line_id, start_offset, '
+        'end_line_id, end_offset, text_snapshot, needs_review, source, author, checked) '
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'match', ?, 0)",
+        [(tag['job_id'], page_id, tag['class_id'], *span, user['username']) for page_id, *span in places])
+    conn.commit()
+    return _tally([place[0] for place in places])
+
+
+@router.delete('/api/entities/{entity_id}/matches')
+def dismiss_entity_matches(entity_id: int, conn=Depends(get_db), user: dict = Depends(current_user)):
+    """Take back the suggestions with this tag's class and text that nobody confirmed."""
+    tag = _tag_to_spread(conn, entity_id, user)
+    words = tag['text_snapshot'].split()
+    alike = [row for row in conn.execute(
+        'SELECT t.id, t.page_id, t.text_snapshot FROM entities t JOIN pages p ON p.id = t.page_id '
+        "WHERE t.job_id = :job AND t.class_id = :class AND t.source = 'match' AND t.checked = 0 AND t.deleted = 0 "
+        f"AND {keying.not_keyed_by('p')}",
+        {'job': tag['job_id'], 'class': tag['class_id'], 'me': user['username']})
+        if row['text_snapshot'].split() == words]
+    conn.executemany("UPDATE entities SET deleted = 1, updated_at = datetime('now') WHERE id = ?",
+                     [(row['id'],) for row in alike])
+    conn.commit()
+    return _tally([row['page_id'] for row in alike])
+
+
+@router.get('/api/jobs/{job_id}/entities/next-open')
+def next_open_entity_page(job_id: str, after: int, conn=Depends(get_db), user: dict = Depends(current_user)):
+    """The next page with a tag to confirm or review, going round after the given one."""
+    require_job_access(conn, job_id, user)
+    return {'page_id': entity_matches.next_open_page(conn, job_id, after, user['username'])}
 
 
 class PretagBody(BaseModel):

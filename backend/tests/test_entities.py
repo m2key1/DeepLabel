@@ -355,3 +355,124 @@ def test_pretagging_tags_each_repeat_of_a_word_once_and_not_inside_another(env, 
     again = client.post('/api/pages/1/entities/pretag', headers=ALICE, json={'model_id': 1}).json()['entities']
     assert again == []
     assert len(_listed(client)) == 2
+
+
+class TestTaggingEveryPlace:
+    """Every other place in the dataset that says what a tag says, as suggestions to confirm."""
+
+    @pytest.fixture
+    def places(self, env):
+        client, conn = env
+        conn.executescript("""
+            INSERT INTO pages (id, job_id, idx, filename, source_file, status, deleted) VALUES
+                (2, 'j1', 1, 'p02.png', '/tmp/p02.png', 'done', 0),
+                (3, 'j1', 2, 'p03.png', '/tmp/p03.png', 'done', 1),
+                (4, 'j1', 3, 'p04.png', '/tmp/p04.png', 'done', 0);
+            INSERT INTO elements (id, page_id, order_idx, class_name, bbox, kind) VALUES
+                (2, 2, 0, 'Paragraph', '[0,0,100,100]', 'content'),
+                (3, 3, 0, 'Paragraph', '[0,0,100,100]', 'content'),
+                (4, 4, 0, 'Paragraph', '[0,0,100,100]', 'content');
+            INSERT INTO lines (id, element_id, order_idx, polygon, text) VALUES
+                (21, 2, 0, '[]', 'Wien, Wiener, wien und Wien'),
+                (31, 3, 0, '[]', 'Wien'),
+                (41, 4, 0, '[]', 'Franz'),
+                (42, 4, 1, '[]', 'Schubert kam nach Wien');
+        """)
+        conn.commit()
+        self.classes = {c['name']: c['id']
+                        for c in client.get('/api/jobs/j1/entities/classes', headers=ALICE).json()['classes']}
+        return client, conn
+
+    def tag(self, client, page_id, class_name, start, end):
+        made = client.post(f'/api/pages/{page_id}/entities', headers=ALICE, json={
+            'class_id': self.classes[class_name], 'start_line_id': start[0], 'start_offset': start[1],
+            'end_line_id': end[0], 'end_offset': end[1]})
+        assert made.status_code == 201, made.text
+        return made.json()['id']
+
+    @staticmethod
+    def listed(client):
+        return [(e['page_id'], e['start_line_id'], e['start_offset'], e['text'], e['class_name'], e['source'], e['checked'])
+                for e in client.get('/api/jobs/j1/entities', headers=ALICE).json()['entities']]
+
+    def test_whole_words_on_every_live_page_become_suggestions(self, places):
+        client, _ = places
+        wien = self.tag(client, 1, 'placeName', (2, 29), (2, 33))
+        own = (1, 2, 29, 'Wien', 'placeName', 'human', True)
+        assert self.listed(client) == [own]
+        assert client.get(f'/api/entities/{wien}/matches', headers=ALICE).json() == {'count': 3, 'pages': 2}
+        assert self.listed(client) == [own]
+
+        made = client.post(f'/api/entities/{wien}/matches', headers=ALICE)
+        assert (made.status_code, made.json()) == (201, {'count': 3, 'pages': 2})
+        assert self.listed(client) == [
+            own,
+            (2, 21, 0, 'Wien', 'placeName', 'match', False),
+            (2, 21, 23, 'Wien', 'placeName', 'match', False),
+            (4, 42, 18, 'Wien', 'placeName', 'match', False)]
+        assert client.post(f'/api/entities/{wien}/matches', headers=ALICE).json() == {'count': 0, 'pages': 0}
+        assert client.get('/api/jobs/j1/entities/export?format=bio', headers=ALICE).text.count('B-LOC') == 1
+
+    def test_a_name_is_found_across_a_line_break(self, places):
+        client, conn = places
+        conn.execute("UPDATE lines SET corrected_text = 'Franz Schubert' WHERE id = 1")
+        conn.commit()
+        name = self.tag(client, 1, 'persName', (1, 0), (1, 14))
+        assert client.post(f'/api/entities/{name}/matches', headers=ALICE).json() == {'count': 1, 'pages': 1}
+        assert self.listed(client)[1] == (4, 41, 0, 'Franz\nSchubert', 'persName', 'match', False)
+
+    def test_places_already_decided_are_left_alone(self, places):
+        client, _ = places
+        wien = self.tag(client, 1, 'placeName', (2, 29), (2, 33))
+        self.tag(client, 2, 'orgName', (21, 0), (21, 4))
+        self.tag(client, 4, 'placeName', (42, 13), (42, 22))
+        assert client.post(f'/api/entities/{wien}/matches', headers=ALICE).json() == {'count': 1, 'pages': 1}
+        assert [e for e in self.listed(client) if e[5] == 'match'] == [
+            (2, 21, 23, 'Wien', 'placeName', 'match', False)]
+
+    def test_taking_them_back_keeps_what_was_confirmed(self, places):
+        client, _ = places
+        wien = self.tag(client, 1, 'placeName', (2, 29), (2, 33))
+        client.post(f'/api/entities/{wien}/matches', headers=ALICE)
+        kept = next(e for e in client.get('/api/jobs/j1/entities?page_id=4', headers=ALICE).json()['entities'])
+        client.patch(f"/api/entities/{kept['id']}", headers=ALICE, json={'checked': True})
+        assert client.delete(f'/api/entities/{wien}/matches', headers=ALICE).json() == {'count': 2, 'pages': 1}
+        assert [e[:3] for e in self.listed(client)] == [(1, 2, 29), (4, 42, 18)]
+
+    def test_only_a_confirmed_tag_spreads_and_only_an_editor_spreads_it(self, places):
+        client, conn = places
+        wien = self.tag(client, 1, 'placeName', (2, 29), (2, 33))
+        assert client.post(f'/api/entities/{wien}/matches', headers=VIEWER).status_code == 403
+        assert client.delete(f'/api/entities/{wien}/matches', headers=VIEWER).status_code == 403
+        client.patch(f'/api/entities/{wien}', headers=ALICE, json={'checked': False})
+        refused = client.post(f'/api/entities/{wien}/matches', headers=ALICE)
+        assert (refused.status_code, refused.json()['detail']) == (409, 'confirm this tag first')
+        assert client.get('/api/entities/999/matches', headers=ALICE).status_code == 404
+
+    def test_a_page_the_person_keys_is_neither_counted_nor_tagged(self, places):
+        client, conn = places
+        conn.execute("UPDATE jobs SET double_keying = 1 WHERE id = 'j1'")
+        conn.execute("INSERT INTO page_assignees (page_id, username) VALUES (2, 'alice')")
+        conn.commit()
+        wien = self.tag(client, 1, 'placeName', (2, 29), (2, 33))
+        assert client.get(f'/api/entities/{wien}/matches', headers=ALICE).json() == {'count': 1, 'pages': 1}
+        client.post(f'/api/entities/{wien}/matches', headers=ALICE)
+        assert [r[0] for r in conn.execute("SELECT page_id FROM entities WHERE source = 'match'")] == [4]
+
+    def test_the_next_page_to_confirm_goes_round_and_ends_on_the_current_one(self, places):
+        client, conn = places
+
+        def next_after(page_id):
+            return client.get(f'/api/jobs/j1/entities/next-open?after={page_id}', headers=ALICE).json()['page_id']
+
+        wien = self.tag(client, 1, 'placeName', (2, 29), (2, 33))
+        assert next_after(1) is None
+        client.post(f'/api/entities/{wien}/matches', headers=ALICE)
+        assert [next_after(p) for p in (1, 2, 4)] == [2, 4, 2]
+        conn.execute("UPDATE entities SET checked = 1 WHERE page_id = 2")
+        conn.commit()
+        assert [next_after(p) for p in (1, 4)] == [4, 4]
+        conn.execute("UPDATE entities SET checked = 1")
+        conn.execute("UPDATE lines SET corrected_text = 'Prag' WHERE id = 2")
+        conn.commit()
+        assert next_after(4) == 1

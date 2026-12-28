@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import {
-  ApiError, createEntity, createEntityClass, deleteEntity, deleteEntityClass, entityExportUrl,
-  getTranscript, getTranscriptPage, listJobEntities, listUsableLlmModels, patchEntity,
-  pretagPageEntities, renditionUrl,
+  ApiError, countEntityMatches, createEntity, createEntityClass, deleteEntity, deleteEntityClass,
+  dismissEntityMatches, entityExportUrl,
+  getTranscript, getTranscriptPage, listJobEntities, listUsableLlmModels, nextOpenEntityPage,
+  patchEntity, pretagPageEntities, renditionUrl, suggestEntityMatches,
   type EffectiveRole, type EntityClass, type EntitySpan, type LlmModel, type TranscriptIndexPage,
   type TranscriptLine, type TranscriptPage as TranscriptPageData,
 } from '../api'
@@ -33,7 +34,37 @@ interface PendingSelection {
 type EntityUndoOp =
   | { kind: 'create'; entity: EntitySpan }
   | { kind: 'delete'; entity: EntitySpan }
+  | { kind: 'matches'; entity: EntitySpan }
   | { kind: 'patch'; id: number; before: { class_id: number; checked: boolean; needs_review: boolean }; after: { class_id: number; checked: boolean; needs_review: boolean } }
+
+function count(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`
+}
+
+/** The page's number, to read and to type another one into. */
+function PageNumber({ at, total, onGo }: { at: number; total: number; onGo: (idx: number) => void }) {
+  const [typed, setTyped] = useState<string | null>(null)
+  const go = () => {
+    const wanted = Number.parseInt(typed ?? '', 10)
+    setTyped(null)
+    if (Number.isFinite(wanted)) onGo(Math.min(total, Math.max(1, wanted)) - 1)
+  }
+  return (
+    <span className="flex items-center gap-1 tabular-nums text-ink-muted" data-testid="entities-page-counter">
+      Page
+      <Input size="xs" inputMode="numeric" aria-label="Page number" data-testid="entities-page-number"
+             className="w-12 text-center" value={typed ?? String(at + 1)}
+             onFocus={(e) => e.target.select()}
+             onChange={(e) => setTyped(e.target.value)}
+             onBlur={go}
+             onKeyDown={(e) => {
+               if (e.key === 'Enter') e.currentTarget.blur()
+               if (e.key === 'Escape') setTyped(null)
+             }} />
+      / {total}
+    </span>
+  )
+}
 
 function lineText(line: TranscriptLine): string {
   return displayed(line.corrected_text ?? line.text ?? '')
@@ -160,6 +191,8 @@ function EntitiesView({ jobId }: { jobId: string }) {
   const canEdit = authCanEdit && (myRole === undefined || reaches(myRole, 'editor'))
   const [pages, setPages] = useState<TranscriptIndexPage[] | null>(null)
   const [pageIdx, setPageIdx] = useState(0)
+  const [params, setParams] = useSearchParams()
+  const pageInAddress = useRef(Number(params.get('page')))
   const [pageData, setPageData] = useState<TranscriptPageData | null>(null)
   const [classes, setClasses] = useState<EntityClass[]>([])
   const [entities, setEntities] = useState<EntitySpan[]>([])
@@ -192,6 +225,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
         setName(res.job.name)
         setMyRole(res.job.my_role)
         setPages(res.pages)
+        setPageIdx(Math.max(0, res.pages.findIndex((p) => p.id === pageInAddress.current)))
       })
       .catch((e: Error) => setError(e.message))
     listUsableLlmModels()
@@ -203,6 +237,16 @@ function EntitiesView({ jobId }: { jobId: string }) {
   }, [jobId])
 
   const currentPage = pages && pages.length > 0 ? pages[Math.min(pageIdx, pages.length - 1)] : null
+
+  // The address names the page on screen, so that a reload or a shared link opens it again.
+  useEffect(() => {
+    if (!currentPage || params.get('page') === String(currentPage.id)) return
+    setParams((prev) => {
+      const next = new URLSearchParams(prev)
+      next.set('page', String(currentPage.id))
+      return next
+    }, { replace: true })
+  }, [currentPage, params, setParams])
 
   // The page on screen: an answer for one left in the meantime is dropped.
   const currentPageId = useRef<number | undefined>(undefined)
@@ -349,6 +393,10 @@ function EntitiesView({ jobId }: { jobId: string }) {
           await patchEntity(recreated.id, { checked: op.entity.checked, needs_review: op.entity.needs_review })
         }
         setRedoStack((prev) => [...prev, { kind: 'delete', entity: { ...op.entity, id: recreated.id } }])
+      } else if (op.kind === 'matches') {
+        const { count: n } = await dismissEntityMatches(op.entity.id)
+        setNotice(`Took back ${count(n, 'suggestion')}.`)
+        setRedoStack((prev) => [...prev, op])
       } else if (op.kind === 'patch') {
         await patchEntity(op.id, op.before)
         setRedoStack((prev) => [...prev, op])
@@ -378,6 +426,9 @@ function EntitiesView({ jobId }: { jobId: string }) {
         setUndoStack((prev) => [...prev, { kind: 'create', entity: { ...op.entity, id: recreated.id } }])
       } else if (op.kind === 'delete') {
         await deleteEntity(op.entity.id)
+        setUndoStack((prev) => [...prev, op])
+      } else if (op.kind === 'matches') {
+        await suggestEntityMatches(op.entity.id)
         setUndoStack((prev) => [...prev, op])
       } else if (op.kind === 'patch') {
         await patchEntity(op.id, op.after)
@@ -485,6 +536,49 @@ function EntitiesView({ jobId }: { jobId: string }) {
     }
   }
 
+  const tagAll = async (entity: EntitySpan) => {
+    const text = entity.text.replace(/\s+/g, ' ')
+    try {
+      const found = await countEntityMatches(entity.id)
+      if (found.count === 0) {
+        setNotice(`No other untagged "${text}" in this dataset.`)
+        return
+      }
+      if (!window.confirm(`Suggest ${entity.class_name} for ${count(found.count, 'more place')} that ${
+        found.count === 1 ? 'says' : 'say'} "${text}", on ${count(found.pages, 'page')}? Each waits to be confirmed.`)) return
+      const made = await suggestEntityMatches(entity.id)
+      pushUndo({ kind: 'matches', entity })
+      setNotice(`Suggested ${entity.class_name} for ${count(made.count, 'place')} on ${count(made.pages, 'page')}.`)
+      refreshEntities()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const dismissAll = async (entity: EntitySpan) => {
+    const text = entity.text_snapshot.replace(/\s+/g, ' ')
+    if (!window.confirm(`Delete every unconfirmed suggestion of "${text}" as ${entity.class_name} in this dataset?`)) return
+    try {
+      const gone = await dismissEntityMatches(entity.id)
+      setNotice(`Deleted ${count(gone.count, 'suggestion')} on ${count(gone.pages, 'page')}.`)
+      refreshEntities()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const goToNextOpen = async () => {
+    if (!currentPage || !pages) return
+    try {
+      const { page_id: next } = await nextOpenEntityPage(jobId, currentPage.id)
+      if (next === null) setNotice('No tags left to confirm in this dataset.')
+      else if (next === currentPage.id) setNotice('The only tags left to confirm are on this page.')
+      else setPageIdx(Math.max(0, pages.findIndex((p) => p.id === next)))
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
   const needsReviewCount = entities.filter((e) => e.needs_review).length
   const unconfirmedCount = entities.filter((e) => !e.checked).length
   const filteredEntities = useMemo(() => {
@@ -507,14 +601,18 @@ function EntitiesView({ jobId }: { jobId: string }) {
                       data-testid="entities-prev-page">
                 Prev
               </Button>
-              <span className="tabular-nums text-ink-muted" data-testid="entities-page-counter">
-                Page {pageIdx + 1} / {pages.length}
-              </span>
+              <PageNumber at={pageIdx} total={pages.length} onGo={setPageIdx} />
               <Button size="xs" disabled={pageIdx >= pages.length - 1}
                       onClick={() => setPageIdx((i) => Math.min(pages.length - 1, i + 1))}
                       data-testid="entities-next-page">
                 Next
               </Button>
+              {canEdit && (
+                <Button size="xs" onClick={() => void goToNextOpen()} data-testid="entities-next-open"
+                        title="Go to the next page with tags to confirm or review">
+                  Next to confirm
+                </Button>
+              )}
             </div>
           )}
           {canEdit && models.length > 0 && currentPage && (
@@ -797,6 +895,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
                       ) : (
                         <Badge>{ent.class_name}</Badge>
                       )}
+                      {ent.source === 'match' && !ent.checked && <Badge tone="accent">Suggested</Badge>}
                       {ent.source === 'llm' && <Badge tone="accent">LLM</Badge>}
                       {ent.needs_review && (
                         <Badge tone="warn">{ent.placed ? 'needs review' : 'text is gone'}</Badge>
@@ -812,6 +911,24 @@ function EntitiesView({ jobId }: { jobId: string }) {
                                   onClick={(e) => { e.stopPropagation(); void confirmEntity(ent) }}>
                             Confirm
                           </Button>
+                        )}
+                        {canEdit && ent.placed && ent.checked && !ent.needs_review && (
+                          <Button size="xs" data-testid="entity-tag-all"
+                                  title="Suggest this class wherever the dataset has the same text"
+                                  onClick={(e) => { e.stopPropagation(); void tagAll(ent) }}>
+                            Tag all
+                          </Button>
+                        )}
+                        {canEdit && ent.source === 'match' && !ent.checked && (
+                          <button
+                            type="button"
+                            data-testid="entity-dismiss-all"
+                            title="Delete every unconfirmed suggestion like this one in the dataset"
+                            onClick={(e) => { e.stopPropagation(); void dismissAll(ent) }}
+                            className="text-ink-subtle hover:text-danger"
+                          >
+                            Delete all like this
+                          </button>
                         )}
                         {canEdit && (
                           <button

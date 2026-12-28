@@ -125,6 +125,13 @@ def not_blind(pages: str = 'p') -> str:
             f"AND NOT EXISTS (SELECT 1 FROM page_reviews r WHERE r.page_id = {pages}.id AND r.state = 'signed_off'))")
 
 
+def not_keyed_by(pages: str = 'p') -> str:
+    """SQL that holds for a page of `pages` whose keyer the person `:me` is not (refuse, as SQL):
+    a write across the dataset passes their own pages over."""
+    return (f'NOT EXISTS (SELECT 1 FROM page_assignees a JOIN jobs kj ON kj.id = {pages}.job_id '
+            f'WHERE a.page_id = {pages}.id AND a.username = :me AND kj.double_keying = 1)')
+
+
 def lens(conn, page_id: int, username: str):
     """How a keyer is shown the page's lines, as a function over a line's payload; None for
     anyone who sees them as they are. Keying from empty lines, nothing of the recognition shows."""

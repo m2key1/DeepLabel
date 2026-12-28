@@ -2752,6 +2752,30 @@ export function deleteEntity(entityId: number): Promise<{ ok: boolean }> {
   return request(`/api/entities/${entityId}`, { method: 'DELETE' })
 }
 
+export interface EntityMatches {
+  count: number
+  pages: number
+}
+
+/** The untagged places in the dataset that say what this tag says. */
+export function countEntityMatches(entityId: number): Promise<EntityMatches> {
+  return request(`/api/entities/${entityId}/matches`)
+}
+
+export function suggestEntityMatches(entityId: number): Promise<EntityMatches> {
+  return request(`/api/entities/${entityId}/matches`, { method: 'POST' })
+}
+
+/** Takes back the suggestions like this tag that nobody confirmed. */
+export function dismissEntityMatches(entityId: number): Promise<EntityMatches> {
+  return request(`/api/entities/${entityId}/matches`, { method: 'DELETE' })
+}
+
+/** The next page with a tag to confirm or review, going round and ending on the given one. */
+export function nextOpenEntityPage(jobId: string, afterPageId: number): Promise<{ page_id: number | null }> {
+  return request(`/api/jobs/${jobId}/entities/next-open?after=${afterPageId}`)
+}
+
 export function pretagPageEntities(pageId: number, modelId: number): Promise<{ entities: EntitySpan[] }> {
   return request(`/api/pages/${pageId}/entities/pretag`, json('POST', { model_id: modelId }))
 }

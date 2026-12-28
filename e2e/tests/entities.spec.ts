@@ -188,8 +188,76 @@ test.describe('Scenario: tagging named entities in the text (#38)', () => {
       late.forEach((go) => go())
       await (await answered).finished()
       await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)) }))
-      await expect(page.getByTestId('entities-page-counter')).toHaveText('Page 3 / 3')
+      await expect(page.getByTestId('entities-page-number')).toHaveValue('3')
       await expect(lineId).toHaveAttribute('data-entity-line-id', String(third.id))
       expect(second.id).not.toBe(third.id)
+    })
+  test('the address keeps the page, and one tag suggests its class wherever the text stands',
+    async ({ page }) => {
+      const jobId = await seedDistinctPagesJob(uniqueName('Entities all'), 3, 79)
+      const pageIds = await jobPageIds(jobId)
+      const texts = ['Reise nach Wien', 'Wiener in Wien, Wien', 'aus Wien']
+      for (const [idx, text] of texts.entries()) {
+        const [line] = (await backendFetch(`/api/jobs/${jobId}/transcript/pages/${idx}`, { headers: DEV }))
+          .elements.flatMap((el: { lines: { id: number }[] }) => el.lines)
+        await backendFetch(`/api/lines/${line.id}`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json', ...DEV },
+          body: JSON.stringify({ corrected_text: text, checked: true }),
+        })
+      }
+      const stored = async () => (await backendFetch(`/api/jobs/${jobId}/entities`, { headers: DEV }))
+        .entities.map((e: { page_id: number; start_offset: number; source: string; checked: boolean }) =>
+          [pageIds.indexOf(e.page_id) + 1, e.start_offset, e.source, e.checked])
+      const number = page.getByTestId('entities-page-number')
+      const line = page.getByTestId('entity-line').first()
+
+      await page.goto(`/jobs/${jobId}/entities`)
+      await number.fill('3')
+      await number.press('Enter')
+      await expect(line).toHaveText(texts[2])
+      await expect(page).toHaveURL(new RegExp(`[?]page=${pageIds[2]}$`))
+      await page.reload()
+      await expect(line).toHaveText(texts[2])
+      await expect(number).toHaveValue('3')
+      await number.fill('99')
+      await number.press('Enter')
+      await expect(number).toHaveValue('3')
+      await number.fill('1')
+      await number.press('Enter')
+      await expect(line).toHaveText(texts[0])
+
+      await line.evaluate((el) => {
+        const node = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!
+        document.getSelection()!.setBaseAndExtent(node, 11, node, 15)
+      })
+      await page.keyboard.press('2')
+      await expect.poll(stored).toEqual([[1, 11, 'human', true]])
+
+      const asked: string[] = []
+      page.on('dialog', (dialog) => { asked.push(dialog.message()); void dialog.accept() })
+      const suggested = [[2, 10, 'match', false], [2, 16, 'match', false], [3, 4, 'match', false]]
+      await page.getByTestId('entity-tag-all').click()
+      await expect(page.getByTestId('entities-notice')).toHaveText('Suggested placeName for 3 places on 2 pages.')
+      expect(asked).toEqual([
+        'Suggest placeName for 3 more places that say "Wien", on 2 pages? Each waits to be confirmed.'])
+      await expect.poll(stored).toEqual([[1, 11, 'human', true], ...suggested])
+      await page.getByTestId('entities-undo').click()
+      await expect.poll(stored).toEqual([[1, 11, 'human', true]])
+      await page.getByTestId('entities-redo').click()
+      await expect.poll(stored).toEqual([[1, 11, 'human', true], ...suggested])
+
+      await page.getByTestId('entities-next-open').click()
+      await expect(number).toHaveValue('2')
+      await expect(page.getByText('Suggested', { exact: true })).toHaveCount(2)
+      await page.getByTestId('entities-confirm-all').click()
+      await expect.poll(stored).toEqual([
+        [1, 11, 'human', true], [2, 10, 'match', true], [2, 16, 'match', true], [3, 4, 'match', false]])
+      await expect(page.getByText('Suggested', { exact: true })).toHaveCount(0)
+      await page.getByTestId('entities-next-open').click()
+      await expect(number).toHaveValue('3')
+      await page.getByTestId('entity-dismiss-all').click()
+      await expect.poll(stored).toEqual([[1, 11, 'human', true], [2, 10, 'match', true], [2, 16, 'match', true]])
+      await page.getByTestId('entities-next-open').click()
+      await expect(page.getByTestId('entities-notice')).toHaveText('No tags left to confirm in this dataset.')
     })
 })

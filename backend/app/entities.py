@@ -115,18 +115,20 @@ def clean_class_fields(name: str, tei_tag: str, bio_label: str, color: str, shor
     return name, tei_tag, bio_label, color, shortcut
 
 
+LINES_IN_ORDER = (
+    'SELECT l.id, l.element_id, l.text, l.corrected_text, l.checked, e.page_id '
+    'FROM lines l JOIN elements e ON l.element_id = e.id JOIN pages p ON p.id = e.page_id '
+    'WHERE {where} AND l.deleted = 0 AND e.deleted = 0 '
+    'ORDER BY p.idx, p.id, e.order_idx, l.order_idx, l.id')
+
+
+def line_of(row) -> dict:
+    return {'id': int(row['id']), 'element_id': int(row['element_id']),
+            'text': display_text(row['corrected_text'], row['text']), 'checked': bool(row['checked'])}
+
+
 def ordered_page_lines(conn, page_id: int) -> list[dict]:
-    rows = conn.execute(
-        'SELECT l.id, l.element_id, l.text, l.corrected_text, l.checked, e.order_idx AS elem_order, l.order_idx AS line_order '
-        'FROM lines l JOIN elements e ON l.element_id = e.id '
-        'WHERE e.page_id = ? AND l.deleted = 0 AND e.deleted = 0 '
-        'ORDER BY e.order_idx, l.order_idx, l.id',
-        (page_id,)).fetchall()
-    return [
-        {'id': int(r['id']), 'element_id': int(r['element_id']),
-         'text': display_text(r['corrected_text'], r['text']), 'checked': bool(r['checked'])}
-        for r in rows
-    ]
+    return [line_of(row) for row in conn.execute(LINES_IN_ORDER.format(where='p.id = ?'), (page_id,))]
 
 
 def slice_span_text(lines: list[dict], start_line_id: int, start_offset: int,
@@ -168,12 +170,15 @@ def trimmed_span(lines: list[dict], start_line_id: int, start_offset: int,
     return flat.place(start + len(text) - len(text.lstrip()), start + len(text.rstrip()))
 
 
+def whole_words(pattern: str) -> re.Pattern:
+    return re.compile(rf'(?<![{WORD_CHARS}]){pattern}(?![{WORD_CHARS}])')
+
+
 def occurrences(needle: str, text: str) -> list[int]:
     """Where `needle` stands in `text` as words of its own."""
     if not needle:
         return []
-    return [m.start() for m in re.finditer(
-        rf'(?<![{WORD_CHARS}]){re.escape(needle)}(?![{WORD_CHARS}])', text)]
+    return [m.start() for m in whole_words(re.escape(needle)).finditer(text)]
 
 
 class PageText:
