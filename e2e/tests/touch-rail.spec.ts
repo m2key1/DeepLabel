@@ -37,7 +37,7 @@ async function seedPage(page: Page, name: string, layoutShape?: 'polygon') {
 test.describe('Scenario: the editors\' rail under a finger', () => {
   test.use({ hasTouch: true, viewport: IPAD_LANDSCAPE })
 
-  for (const [level, width, shape] of [['boxes', 288, undefined], ['outlines', 336, 'polygon']] as const) {
+  for (const [level, width, shape] of [['boxes', 288, undefined], ['outlines', 304, 'polygon']] as const) {
     test(`the page editor's pens for ${level} show their names in full, and their lists scroll with the rail`,
       async ({ page }) => {
         await seedPage(page, `Touch rail ${level}`, shape)

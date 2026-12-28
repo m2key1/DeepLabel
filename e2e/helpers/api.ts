@@ -203,6 +203,17 @@ export async function listTrainings(): Promise<TrainingRow[]> {
   return res.trainings
 }
 
+/** Submits a cluster run, which needs the submitter's cluster username and a project account. The
+ *  stack's cluster is never reached, so the run fails at its first probe. */
+export async function createClusterTraining(body: Record<string, unknown>, headers: Record<string, string> = {}) {
+  await backendFetch('/api/slurm/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ cluster_user: 'e2e_hpc' }),
+  })
+  return createTraining({ ...body, target: 'slurm', slurm_account: 'p_e2e' }, headers)
+}
+
 /** Submits a run as the seeder, or as whoever `headers` names. A refusal rejects with the
  *  status in its message, so it is asserted with rejects.toThrow. */
 export function createTraining(body: Record<string, unknown>, headers: Record<string, string> = {}) {

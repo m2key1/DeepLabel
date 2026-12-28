@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 import {
-  backendFetch, createTraining, getTrainingProgress, identity, listJobs, listRegistryModels,
+  backendFetch, createClusterTraining, createTraining, getTrainingProgress, identity, listJobs, listRegistryModels,
   listTrainings, markLinesChecked, seedCompletedJob, seedDistinctPagesJob, shareJob, uniqueName,
   type TrainingRow,
 } from '../helpers/api'
@@ -156,10 +156,8 @@ test.describe('Scenario: a cluster submit while the cluster is out of reach', ()
       const dev = identity('dev', 'admin')
       const h200Name = uniqueName('Cluster h200')
       const rtxName = uniqueName('Cluster rtx')
-      await createTraining({ task: 'ocr', name: h200Name, dataset_job_ids: [jobId], target: 'slurm',
-                           gpu_type: 'h200', gpu_count: 1 }, dev)
-      await createTraining({ task: 'ocr', name: rtxName, dataset_job_ids: [jobId], target: 'slurm',
-                           gpu_type: 'rtx6000bb', gpu_count: 2 }, dev)
+      await createClusterTraining({ task: 'ocr', name: h200Name, dataset_job_ids: [jobId], gpu_type: 'h200', gpu_count: 1 }, dev)
+      await createClusterTraining({ task: 'ocr', name: rtxName, dataset_job_ids: [jobId], gpu_type: 'rtx6000bb', gpu_count: 2 }, dev)
       for (const name of [h200Name, rtxName]) {
         await expect.poll(async () => (await runNamed(name))?.status, { timeout: 60_000 }).toBe('error')
       }
@@ -175,7 +173,7 @@ test.describe('Scenario: a cluster submit while the cluster is out of reach', ()
       // The failed probe is what reports the cluster lost to whoever may act on it. The
       // admin's cluster login is named but has no key here, so no session is open either.
       expect((await trainingsFor(dev)).cluster).toEqual({
-        reachable: false, needs_reconnect: false, connected: false, configured: false, cluster_user: 'e2e',
+        reachable: false, needs_reconnect: false, connected: false, configured: false, cluster_user: 'e2e_hpc',
       })
 
       // The form's summary names the batch the backend recorded for each card, not "auto".
@@ -337,8 +335,7 @@ test.describe('Scenario: what a Member without grants sees on the Models page', 
     // takes to give up on a host that is never reached. It probes in the background, off
     // the GPU queue, while the rest of the scenario goes on.
     const failedName = uniqueName('Member cluster')
-    await createTraining({ task: 'ocr', name: failedName, dataset_job_ids: [jobId], target: 'slurm',
-                         gpu_type: 'h200', gpu_count: 1 })
+    await createClusterTraining({ task: 'ocr', name: failedName, dataset_job_ids: [jobId], gpu_type: 'h200', gpu_count: 1 })
     const runName = uniqueName('Viewed run')
     const run = await trainToDone(runName, jobId)
     expect(await modelNamed(runName)).toMatchObject({ id: run.model_id })

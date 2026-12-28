@@ -1,6 +1,6 @@
 import { test, expect } from '../helpers/test'
 import {
-  backendFetch, createTraining, listRegistryModels, listTrainings, markLinesChecked, seedCompletedJob,
+  backendFetch, createClusterTraining, createTraining, listRegistryModels, listTrainings, markLinesChecked, seedCompletedJob,
   uniqueName,
 } from '../helpers/api'
 
@@ -59,7 +59,7 @@ test.describe('Scenario: naming a new model', () => {
       (await listTrainings()).find((t) => t.name === name && t.target === target)
 
     // A cluster submit with no session open fails before anything is cut...
-    await submit({ target: 'slurm', gpu_type: 'h200', gpu_count: 1 })
+    await createClusterTraining({ task: 'ocr', name, dataset_job_ids: [jobId], gpu_type: 'h200', gpu_count: 1 })
     await expect.poll(async () => (await runNamed('slurm'))?.status, { timeout: 60_000 }).toBe('error')
     // ...which frees the name: a local run takes it and registers a model under it.
     await submit({ target: 'local', epochs: 1, batch_size: 4, val_fraction: 0.3 })

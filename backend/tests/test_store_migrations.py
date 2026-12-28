@@ -229,6 +229,7 @@ class TestMigrations:
         'job_assignees': ['job_id', 'username'],
         'job_roles': ['job_id', 'username', 'role'],
         'keyings': ['at', 'line_id', 'text', 'username'],
+        'keying_ticks': ['line_id', 'username'],
         'page_assignees': ['page_id', 'username'],
         'page_reviews': ['at', 'by_user', 'note', 'page_id', 'state'],
         'recognition_caps': ['account', 'monthly_lines'],
