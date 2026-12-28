@@ -86,6 +86,7 @@ import { useZoomReadout } from '../editor/useZoomReadout'
 import { coalescedPointers, isDrawPointer, isPenEraser, mergeModifiers } from '../editor/pointerInput'
 import { useImageSurface } from '../hooks/useImageSurface'
 import { usePointerDrag } from '../hooks/usePointerDrag'
+import { inNextFrame } from '../hooks/nextFrame'
 import { usePolling } from '../hooks/usePolling'
 import { spanOf, useEditHistory } from '../editor/useEditHistory'
 import { EditQueue, isTemporary, temporaryId } from '../editor/editQueue'
@@ -114,9 +115,10 @@ import type { Ring } from '../lib/geometry/core'
 import { allowedShapes, elementShape, reshaped, withinLevel, wrapped } from '../lib/geometry/elementShape'
 import type { ElementShape } from '../lib/geometry/elementShape'
 import {
-  acrossQuad, angleAround, angledQuad, bigEnough, boxRing, containingStack, cropAxis, cropPlan, dropVertex, lineBox, linesAt, minAreaQuad, moveBbox, moveEdge, moveEdgeFree, movePoly, orderBbox, pagePoints, polyBigEnough, polygonCrossing, quadAngle, quadCrossing, resizeBbox, resizeQuadCorner, rotateHandleAnchor, rotatePoly, splitLongSides, splitSide, turnedAbout,
+  acrossQuad, angleAround, angledQuad, bigEnough, boxRing, containingStack, cropAxis, cropPlan, dropVertex, lineBox, linesAt, minAreaQuad, moveBbox, moveEdge, moveEdgeFree, movePoly, orderBbox, polyBigEnough, polygonCrossing, quadAngle, quadCrossing, resizeBbox, resizeQuadCorner, rotateHandleAnchor, rotatePoly, splitLongSides, splitSide, turnedAbout,
 } from '../lib/geometry/quad'
 import { fitRings, frameOf, moveRings, scaledFrame, turnRings } from '../lib/geometry/group'
+import { PAGE_VIEW, boxAttrs, inUnits, ringPoints, segmentAttrs } from '../lib/geometry/overlay'
 import { confStroke, elMinConf, profileStops } from '../lib/confidence'
 import { RegionLabel } from '../components/viewer/RegionLabel'
 import { errorRates, percent } from '../lib/errorRate'
@@ -2915,9 +2917,11 @@ export function PageViewerPage() {
           if (tool !== 'erase' && !cutArmed && !lineDraft && !boxDraft && !polyDraft) return
           const pt = toNorm(e)
           if (!pt) return
-          if (tool === 'erase') setBrushAt(pt)
-          if (cutArmed) setCutPos(pt)
-          if (lineDraft || boxDraft || polyDraft) setDrawCursor(pt)
+          inNextFrame(() => {
+            if (tool === 'erase') setBrushAt(pt)
+            if (cutArmed) setCutPos(pt)
+            if (lineDraft || boxDraft || polyDraft) setDrawCursor(pt)
+          })
         }}
         onPointerLeave={() => setBrushAt(null)}
         onContextMenu={(e) => {
@@ -2926,7 +2930,7 @@ export function PageViewerPage() {
           finishPolyDraft()
         }}
       >
-        <svg viewBox="0 0 1 1" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
+        <svg viewBox={PAGE_VIEW} preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
           {selectable.map((el) => {
             const ghost = ((!!liveBox || (!!livePoly && livePoly.of === 'element')) && curEl?.id === el.id)
               || groupLive.has(`element${el.id}`)
@@ -2942,8 +2946,8 @@ export function PageViewerPage() {
                 data-merged={inMerge('element', el.id) || undefined}
                 data-hovered={lit || undefined}
                 {...(Shape === 'polygon'
-                  ? { points: el.polygon!.map(([x, y]) => `${x},${y}`).join(' ') }
-                  : { x: el.bbox[0], y: el.bbox[1], width: el.bbox[2] - el.bbox[0], height: el.bbox[3] - el.bbox[1] })}
+                  ? { points: ringPoints(el.polygon!) }
+                  : boxAttrs(el.bbox))}
                 fill={inMerge('element', el.id)
                   ? (ghost ? 'transparent' : GATHERED_TINT)
                   // A container encloses the rest, so its tint would wash over theirs; the
@@ -2967,7 +2971,7 @@ export function PageViewerPage() {
                 data-testid="presence-box"
                 data-id={id}
                 data-user={username}
-                x={el.bbox[0]} y={el.bbox[1]} width={el.bbox[2] - el.bbox[0]} height={el.bbox[3] - el.bbox[1]}
+                {...boxAttrs(el.bbox)}
                 fill="none"
                 stroke={classColor(username)}
                 strokeWidth={2.5}
@@ -2989,7 +2993,7 @@ export function PageViewerPage() {
                 data-testid="line-poly"
                 data-id={l.id}
                 data-merged={inMerge('line', l.id) || undefined}
-                points={pagePoints(l)}
+                points={ringPoints(l.polygon)}
                 fill={inMerge('line', l.id)
                   ? (ghost ? 'transparent' : GATHERED_TINT)
                   : showFill && !ghost ? lineFill.get(l.id) : 'transparent'}
@@ -3010,7 +3014,7 @@ export function PageViewerPage() {
               data-testid="line-erase-corners"
               data-id={l.id}
               data-corners={l.polygon.length}
-              d={l.polygon.map(([x, y]) => `M${x} ${y}h0`).join('')}
+              d={l.polygon.map(([x, y]) => `M${inUnits(x)} ${inUnits(y)}h0`).join('')}
               stroke="var(--ui-accent)"
               strokeWidth={6}
               strokeLinecap="round"
@@ -3019,46 +3023,45 @@ export function PageViewerPage() {
             />
           ))}
           {cutting && (
-            <line x1={cutting.from[0]} y1={cutting.from[1]} x2={cutting.to[0]} y2={cutting.to[1]}
+            <line {...segmentAttrs([cutting.from, cutting.to])}
                   stroke="var(--ui-danger)" strokeWidth={1} strokeDasharray="4 3" vectorEffect="non-scaling-stroke"
                   pointerEvents="none" />
           )}
           {cutLine && (
-            <line data-testid="cut-preview" x1={cutLine[0][0]} y1={cutLine[0][1]} x2={cutLine[1][0]} y2={cutLine[1][1]}
+            <line data-testid="cut-preview" {...segmentAttrs(cutLine)}
                   stroke="var(--ui-danger)" strokeWidth={2} vectorEffect="non-scaling-stroke" pointerEvents="none" />
           )}
           {drawBox && penClass && (
             <rect data-testid="box-draft"
-                  x={drawBox[0]} y={drawBox[1]} width={drawBox[2] - drawBox[0]} height={drawBox[3] - drawBox[1]}
+                  {...boxAttrs(drawBox)}
                   fill={classColor(penClass, 0.15)} stroke={classColor(penClass)} strokeWidth={2}
                   strokeDasharray={boxDraft ? '4 3' : undefined}
                   vectorEffect="non-scaling-stroke" pointerEvents="none" />
           )}
           {lassoBox && (
             <rect data-testid="lasso-box"
-                  x={lassoBox[0]} y={lassoBox[1]}
-                  width={lassoBox[2] - lassoBox[0]} height={lassoBox[3] - lassoBox[1]}
+                  {...boxAttrs(lassoBox)}
                   fill="color-mix(in srgb, var(--ui-warn) 12%, transparent)" stroke="var(--ui-warn)" strokeWidth={1.5} strokeDasharray="4 3"
                   vectorEffect="non-scaling-stroke" pointerEvents="none" />
           )}
           {/* Under each line being drawn, so its colour shows on paper and ink alike. */}
           {[draftPoly, draftQuad && [...draftQuad, draftQuad[0]], draftSide].map((path, i) => path && path.length > 1 && (
-            <polyline key={`c${i}`} points={path.map(([x, y]) => `${x},${y}`).join(' ')}
+            <polyline key={`c${i}`} points={ringPoints(path)}
                       fill="none" stroke="white" strokeOpacity={0.85} strokeWidth={5} strokeLinejoin="round"
                       vectorEffect="non-scaling-stroke" pointerEvents="none" />
           ))}
           {draftQuad && (
-            <polygon data-testid="line-draft" points={draftQuad.map(([x, y]) => `${x},${y}`).join(' ')}
+            <polygon data-testid="line-draft" points={ringPoints(draftQuad)}
                      fill={classColor(LINE_CLASS, 0.15)} stroke={classColor(LINE_CLASS)} strokeWidth={1.5}
                      vectorEffect="non-scaling-stroke" pointerEvents="none" />
           )}
           {draftSide && (
-            <line data-testid="line-draft-side" x1={draftSide[0][0]} y1={draftSide[0][1]} x2={draftSide[1][0]} y2={draftSide[1][1]}
+            <line data-testid="line-draft-side" {...segmentAttrs(draftSide)}
                   stroke={classColor(LINE_CLASS)} strokeWidth={2.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />
           )}
           {draftPoly && draftPoly.length > 1 && (
             <polyline data-testid="line-poly-draft"
-                      points={draftPoly.map(([x, y]) => `${x},${y}`).join(' ')}
+                      points={ringPoints(draftPoly)}
                       fill={closing ? classColor(penColour, 0.15) : 'none'} stroke={classColor(penColour)} strokeWidth={2}
                       strokeDasharray={closing ? undefined : '5 3'}
                       vectorEffect="non-scaling-stroke" pointerEvents="none" />
@@ -3067,7 +3070,7 @@ export function PageViewerPage() {
             /* While lines are being drawn the selected box's body lets the click through:
                a line is drawn inside a box by nature, and the box would otherwise catch
                every stroke aimed at it. Its handles stay live, so it can still be resized. */
-            <rect x={box[0]} y={box[1]} width={box[2] - box[0]} height={box[3] - box[1]}
+            <rect {...boxAttrs(box)}
                   fill="transparent" stroke={classColor(curEl!.class_name)} strokeWidth={2.5}
                   vectorEffect="non-scaling-stroke" className={tool === 'draw' ? undefined : 'cursor-move'}
                   pointerEvents={drawingLines ? 'none' : undefined}
@@ -3075,7 +3078,7 @@ export function PageViewerPage() {
           )}
           {groupDrag?.shapes.map((s) => (
             <polygon key={`g${s.kind}${s.id}`} data-testid="group-shape" data-kind={s.kind} data-id={s.id}
-                     points={s.ring.map(([x, y]) => `${x},${y}`).join(' ')} fill={GATHERED_TINT}
+                     points={ringPoints(s.ring)} fill={GATHERED_TINT}
                      stroke={s.kind === 'element' ? classColor(elementById.get(s.id)?.class_name ?? '') : 'var(--ui-accent)'}
                      strokeWidth={2.5} vectorEffect="non-scaling-stroke" pointerEvents="none" />
           ))}
@@ -3083,7 +3086,7 @@ export function PageViewerPage() {
             /* The frame is the set's body: a press inside it moves them all, as a press on a
                selected box moves that box. Drawing tools reach through it. */
             <polygon data-testid="group-frame" data-turning={groupTurn ? true : undefined}
-                     points={frameRing.map(([x, y]) => `${x},${y}`).join(' ')} fill="transparent"
+                     points={ringPoints(frameRing)} fill="transparent"
                      stroke="var(--ui-accent)" strokeWidth={1.5} strokeDasharray="6 4"
                      vectorEffect="non-scaling-stroke" className={tool === 'draw' ? undefined : 'cursor-move'}
                      pointerEvents={tool === 'draw' ? 'none' : undefined}
@@ -3091,7 +3094,7 @@ export function PageViewerPage() {
           )}
           {poly && !grouped && (
             <polygon data-testid={edited!.of === 'element' ? 'element-outline' : undefined}
-                     points={poly.map(([x, y]) => `${x},${y}`).join(' ')} fill="transparent"
+                     points={ringPoints(poly)} fill="transparent"
                      stroke={edited!.of === 'element' ? classColor(curOutlined!.class_name) : 'var(--ui-accent)'}
                      strokeWidth={2.5} vectorEffect="non-scaling-stroke"
                      className={tool === 'draw' ? undefined : 'cursor-move'}
@@ -3283,7 +3286,7 @@ export function PageViewerPage() {
   const contextRects = useMemo(
     () => (
       <svg
-        viewBox="0 0 1 1"
+        viewBox={PAGE_VIEW}
         preserveAspectRatio="none"
         className="absolute inset-0 h-full w-full"
         onClick={overlayClick}
@@ -3296,8 +3299,8 @@ export function PageViewerPage() {
           <Shape
             key={el.id}
             {...(Shape === 'polygon'
-              ? { points: el.polygon!.map(([x, y]) => `${x},${y}`).join(' ') }
-              : { x: el.bbox[0], y: el.bbox[1], width: el.bbox[2] - el.bbox[0], height: el.bbox[3] - el.bbox[1] })}
+              ? { points: ringPoints(el.polygon!) }
+              : boxAttrs(el.bbox))}
             fill="transparent"
             stroke={classColor(el.class_name)}
             strokeWidth={1}
@@ -3315,8 +3318,8 @@ export function PageViewerPage() {
             key={el.id}
             data-id={el.id}
             {...(Shape === 'polygon'
-              ? { points: el.polygon!.map(([x, y]) => `${x},${y}`).join(' ') }
-              : { x: el.bbox[0], y: el.bbox[1], width: el.bbox[2] - el.bbox[0], height: el.bbox[3] - el.bbox[1] })}
+              ? { points: ringPoints(el.polygon!) }
+              : boxAttrs(el.bbox))}
             data-testid="view-box"
             fill={showConfidence ? confStroke(elMinConf(el))
               : showFill ? classColor(el.class_name, 0.15) : 'transparent'}
@@ -3352,14 +3355,11 @@ export function PageViewerPage() {
     const hot = ids.map((id) => elementById.get(id)).filter((e): e is PageElement => !!e)
     if (!hot.length) return null
     return (
-      <svg viewBox="0 0 1 1" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+      <svg viewBox={PAGE_VIEW} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
         {hot.map((el) => (
           <rect
             key={el.id}
-            x={el.bbox[0]}
-            y={el.bbox[1]}
-            width={el.bbox[2] - el.bbox[0]}
-            height={el.bbox[3] - el.bbox[1]}
+            {...boxAttrs(el.bbox)}
             fill={showConfidence ? confStroke(elMinConf(el))
               : showFill && el.id !== hoveredEl ? 'none' : classColor(el.class_name, 0.15)}
             fillOpacity={showConfidence ? 0.3 : undefined}
@@ -3390,12 +3390,12 @@ export function PageViewerPage() {
     if (!selectedLine || !page) return null
     const plan = cropPlan(selectedLine.polygon, aspect, selectedLine.orientation)
     return (
-      <svg viewBox="0 0 1 1" preserveAspectRatio="none"
+      <svg viewBox={PAGE_VIEW} preserveAspectRatio="none"
            data-testid="crop-region"
            data-deskewed={plan.deskewed}
            className="pointer-events-none absolute inset-0 h-full w-full">
         <polygon
-          points={plan.quad.map(([x, y]) => `${x},${y}`).join(' ')}
+          points={ringPoints(plan.quad)}
           fill="none"
           stroke={plan.deskewed ? 'var(--ui-warn)' : 'var(--ui-danger)'}
           strokeWidth="1.5"
@@ -3406,9 +3406,9 @@ export function PageViewerPage() {
     )
   }
 
-  const overlayPolys = (lines: Line[], pointsFn: (l: Line) => string, prefix: string) => (
+  const overlayPolys = (lines: Line[], prefix: string) => (
     <svg
-      viewBox="0 0 1 1"
+      viewBox={PAGE_VIEW}
       preserveAspectRatio="none"
       className="pointer-events-none absolute inset-0 h-full w-full"
     >
@@ -3423,7 +3423,7 @@ export function PageViewerPage() {
             const axis = cropAxis(line.polygon, aspect, line.orientation)
             const along = axis
               ? { gradientUnits: 'userSpaceOnUse' as const,
-                  x1: axis[0][0], y1: axis[0][1], x2: axis[1][0], y2: axis[1][1] }
+                  ...segmentAttrs(axis) }
               : { x1: 0, y1: 0, x2: 1, y2: 0 }
             return (
               <linearGradient key={line.id} id={`${prefix}-${line.id}`} {...along}>
@@ -3446,7 +3446,7 @@ export function PageViewerPage() {
         return (
           <polygon
             key={line.id}
-            points={pointsFn(line)}
+            points={ringPoints(line.polygon)}
             data-testid="view-line"
             data-id={line.id}
             fill={fill}
@@ -4677,8 +4677,8 @@ export function PageViewerPage() {
                           {highlightLabel()}
                         </>
                       )}
-                      {showLines && overlayPolys(pageLines, pagePoints, 'lp')}
-                      {inElement && overlayPolys(selectedLines, pagePoints, 'el')}
+                      {showLines && overlayPolys(pageLines, 'lp')}
+                      {inElement && overlayPolys(selectedLines, 'el')}
                       {cropRegion()}
                     </>
                   )}

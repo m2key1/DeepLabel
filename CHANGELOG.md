@@ -248,6 +248,8 @@ the version in the app's footer opens.
 - Drawing with an Apple Pencil: a rotated box takes two strokes, a side and then its height, shown
   before the pen is lifted; a stroke beside a drawn shape starts a new one instead of bending it;
   the line being drawn stands out on light paper; **Cancel shape** drops it (#227).
+- Small and narrow shapes on a page show in Safari while they are drawn, and drawing keeps
+  up with a fast pencil (#227).
 - On a tablet the editors' rail is wider, so class names show in full beside its larger buttons.
   On any touch screen its class lists scroll with it instead of in boxes a row or two tall, and
   the list of regions is always about six rows tall (#213).

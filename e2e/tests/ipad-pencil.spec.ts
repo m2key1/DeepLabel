@@ -217,6 +217,32 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     await expect(page.getByTestId('line-vertex-handle')).toHaveCount(first.polygon.length)
   })
 
+  // Safari repaints in steps of 1/64 of an SVG unit, so a shape measuring less than that is
+  // on the page and yet unseen. No picture taken here shows it: a screenshot paints afresh.
+  test('Page viewer: a sliver of a shape is still drawn large enough for Safari to repaint (#227)', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('iPad sliver'), 1, LANDSCAPE)
+    const [pageId] = await jobPageIds(jobId)
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    const box = (await page.getByTestId('overlay-box').boundingBox())!
+    const at = (nx: number, ny: number): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
+    const units = (testId: string) => page.getByTestId(testId).evaluate((el) => {
+      const { width, height } = (el as SVGGraphicsElement).getBBox()
+      return { width: Math.round(width), height: Math.round(height) }
+    })
+
+    await page.locator('[data-testid="pen-pill"][data-class="Paragraph"]').click()
+    await penStep(page, 'pointerdown', at(0.02, 0.4))
+    await penStep(page, 'pointermove', at(0.024, 0.8))
+    await expect.poll(() => units('box-draft')).toEqual({ width: 40, height: 4000 })
+    await penStep(page, 'pointerup', at(0.024, 0.8))
+
+    await page.getByTestId('line-pen-polygon').click()
+    await penStep(page, 'pointerdown', at(0.5, 0.94))
+    await penStep(page, 'pointermove', at(0.54, 0.945))
+    await expect.poll(() => units('line-poly-draft')).toEqual({ width: 400, height: 50 })
+  })
+
   test('Tile editor: touch pans instead of drawing, pen draws and edits corners via touch controls', async ({ page }) => {
     const jobId = await seedMapJob(uniqueName('iPad Tile Editor'))
     const [tileId] = await tileIds(jobId)

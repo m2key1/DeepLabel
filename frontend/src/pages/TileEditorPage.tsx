@@ -18,6 +18,7 @@ import type { EdgeHit } from '../lib/geometry/region'
 import { useImageSurface } from '../hooks/useImageSurface'
 import { useHasTouch, useIsCoarse, useIsPhone } from '../hooks/useMediaQuery'
 import { usePointerDrag } from '../hooks/usePointerDrag'
+import { inNextFrame } from '../hooks/nextFrame'
 import { useEditHistory } from '../editor/useEditHistory'
 import { RevisionBook } from '../editor/guardedSave'
 import { EditQueue, isTemporary, temporaryId } from '../editor/editQueue'
@@ -1090,7 +1091,10 @@ export function TileEditorPage() {
       // `cursor` is the draw tool's rubber-band end, the eraser's brush-circle centre, and
       // the area outline's rubber band. The draw tool tracks it before the first click too,
       // with nothing to draw yet: that is what shows the snap the first vertex would take.
-      if (draft || areaDraft || tool === 'draw' || tool === 'erase') setCursorAt(e.clientX, e.clientY)
+      if (draft || areaDraft || tool === 'draw' || tool === 'erase') {
+        const { clientX, clientY } = e
+        inNextFrame(() => setCursorAt(clientX, clientY))
+      }
     },
     [draft, areaDraft, tool, setCursorAt],
   )
@@ -1107,7 +1111,10 @@ export function TileEditorPage() {
     if (fromCanvas(e.target) || !svgRef.current) return
     // The rubber band and the brush circle keep following the pointer out here, pinned to
     // the edge, instead of freezing where it left the image.
-    if (draft || areaDraft || tool === 'draw' || tool === 'erase') setCursorAt(e.clientX, e.clientY)
+    if (draft || areaDraft || tool === 'draw' || tool === 'erase') {
+      const { clientX, clientY } = e
+      inNextFrame(() => setCursorAt(clientX, clientY))
+    }
   }
 
   const onPaneClick = (e: React.MouseEvent) => {

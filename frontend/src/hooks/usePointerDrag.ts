@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { RefObject } from 'react'
+import { inNextFrame, runWaitingWork } from './nextFrame'
 
 export interface DragHandlers {
   onMove: (e: PointerEvent) => void
@@ -33,7 +34,9 @@ export function usePointerDrag(surface: RefObject<(Element & GlobalEventHandlers
       const el = surface.current
       if (!el) return
       const { pointerId } = e
+      let live = true
       const detach = () => {
+        live = false
         release.current = null
         el.removeEventListener('pointermove', onMove)
         el.removeEventListener('pointerup', onUp)
@@ -41,10 +44,14 @@ export function usePointerDrag(surface: RefObject<(Element & GlobalEventHandlers
         if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId)
       }
       const onMove = (ev: PointerEvent) => {
-        if (ev.pointerId === pointerId) handlers.onMove(ev)
+        if (ev.pointerId !== pointerId) return
+        inNextFrame(() => {
+          if (live) handlers.onMove(ev)
+        })
       }
       const onUp = (ev: PointerEvent) => {
         if (ev.pointerId !== pointerId) return
+        runWaitingWork()
         detach()
         handlers.onEnd(ev)
       }

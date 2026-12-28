@@ -146,10 +146,6 @@ export const lineBox = (line: Line | null): Bbox | null => {
   return [polyMinX(line.polygon), Math.min(...ys), polyMaxX(line.polygon), Math.max(...ys)]
 }
 
-export function pagePoints(line: Line): string {
-  return line.polygon.map(([x, y]) => `${x},${y}`).join(' ')
-}
-
 // Normalized page coordinates are stretched by the page's aspect ratio, so angles,
 // lengths and right angles are only meaningful in image pixels. Every rigid edit maps
 // into that isotropic space (x scaled by aspect = width / height), works there, and maps
