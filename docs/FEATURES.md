@@ -518,11 +518,16 @@ Press `e` to edit the page.
   text beside the scan. Select text across one or more lines and tag it with a click or its
   shortcut key. Classes belong to the dataset (seeded from the built-in TEI template:
   `persName`/PER, `placeName`/LOC, `orgName`/ORG, `roleName`/ROLE, `date`/DATE, `term`/TERM)
-  and can be customised per dataset. Spans are stored as line IDs with character offsets and
-  realign automatically when a line's text is edited (or get flagged **needs review** if an
-  edit overlaps the span; spans are never dropped). A configured LLM connection can pre-tag
-  a page for confirmation, and tagged corpora export as inline **TEI XML**, **JSON** with
-  offsets, or **BIO / CoNLL** text for NER training; exporting takes the Editor role.
+  and can be customised per dataset. A tag may lie inside another, such as the place in a
+  person's name. A tag follows its text however a line changes - typed, read anew, split,
+  merged or replaced: it moves along where that is certain, and otherwise asks with **needs
+  review** and the text it had. One whose text is nowhere on the page any more stays in the
+  list as **text is gone** until someone deletes it. A configured LLM connection can pre-tag
+  a page for confirmation.
+- Entities export as inline **TEI XML**, **JSON** with offsets, or **BIO / CoNLL** text for
+  NER training; exporting takes the Editor role. TEI and BIO hold confirmed tags only, JSON
+  holds all of them, marked. TEI nests a tag inside another and names one that crosses
+  another in a comment instead; BIO keeps the outer of two.
 - **Transcript** reads a dataset as a volume: the scan on one side, its text on the other,
   page by page. Turn pages with the arrows or `j`/`k`. Each page's text is fetched as it is
   reached, so a volume of any size opens at once. Regions of one class that follow each other

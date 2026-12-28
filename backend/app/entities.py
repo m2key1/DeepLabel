@@ -1,10 +1,11 @@
 """Named entity tagging (#38): built-in TEI template, per-dataset classes, cross-line
 text spans, offset realignment on line text edits, and TEI / JSON / BIO exports."""
+import bisect
 import difflib
 import re
 import unicodedata
 from collections import defaultdict
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 BUILTIN_TEMPLATE_NAME = 'TEI Standard'
 BUILTIN_TEI_CLASSES = (
@@ -19,7 +20,10 @@ BUILTIN_TEI_CLASSES = (
 TAG_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_.-]{0,63}$')
 BIO_RE = re.compile(r'^[A-Za-z0-9_-]{1,32}$')
 COLOR_RE = re.compile(r'^#[0-9a-fA-F]{6}$')
-TOKEN_RE = re.compile(r'\w+|[^\w\s]', re.UNICODE)
+# Marks above a letter and the private-use letters of medieval fonts belong to their word.
+WORD_CHARS = r'\w\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ue000-\uf8ff\ufe20-\ufe2f'
+TOKEN_RE = re.compile(rf'[{WORD_CHARS}]+|[^{WORD_CHARS}\s]')
+NOT_XML_RE = re.compile('[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]')
 
 
 def display_text(corrected: str | None, ocr: str | None) -> str:
@@ -153,38 +157,138 @@ def slice_span_text(lines: list[dict], start_line_id: int, start_offset: int,
     return text
 
 
-def entity_payload(row, classes_by_id: dict[int, dict], lines_by_page: dict[int, list[dict]] | None = None) -> dict:
-    cls = classes_by_id.get(row['class_id'], {})
-    live_text = row['text_snapshot']
-    if lines_by_page is not None and row['page_id'] in lines_by_page:
+def trimmed_span(lines: list[dict], start_line_id: int, start_offset: int,
+                 end_line_id: int, end_offset: int) -> tuple[int, int, int, int]:
+    """The span without the blanks a selection drags along at either end."""
+    text = slice_span_text(lines, start_line_id, start_offset, end_line_id, end_offset)
+    if not text.strip():
+        raise ValueError('entity span must be non-empty')
+    flat = PageText(lines)
+    start = flat.starts[start_line_id] + start_offset
+    return flat.place(start + len(text) - len(text.lstrip()), start + len(text.rstrip()))
+
+
+def occurrences(needle: str, text: str) -> list[int]:
+    """Where `needle` stands in `text` as words of its own."""
+    if not needle:
+        return []
+    return [m.start() for m in re.finditer(
+        rf'(?<![{WORD_CHARS}]){re.escape(needle)}(?![{WORD_CHARS}])', text)]
+
+
+class PageText:
+    """A page's lines as one newline-joined text, and the way between a position in it and
+    a line's own offsets."""
+
+    def __init__(self, lines: list[dict]):
+        self.lines = lines
+        self.full = '\n'.join(line['text'] for line in lines)
+        self.starts: dict[int, int] = {}
+        self.offsets: list[int] = []
+        cursor = 0
+        for line in lines:
+            self.starts[line['id']] = cursor
+            self.offsets.append(cursor)
+            cursor += len(line['text']) + 1
+
+    def span(self, ent) -> tuple[int, int] | None:
+        """Where a tag's stored offsets lie, or None if they no longer name any text."""
         try:
-            live_text = slice_span_text(
-                lines_by_page[row['page_id']],
-                row['start_line_id'], row['start_offset'],
-                row['end_line_id'], row['end_offset'])
+            slice_span_text(self.lines, ent['start_line_id'], ent['start_offset'],
+                            ent['end_line_id'], ent['end_offset'])
         except ValueError:
-            live_text = row['text_snapshot']
+            return None
+        return (self.starts[ent['start_line_id']] + ent['start_offset'],
+                self.starts[ent['end_line_id']] + ent['end_offset'])
+
+    def place(self, start: int, end: int) -> tuple[int, int, int, int]:
+        first = bisect.bisect_right(self.offsets, start) - 1
+        last = bisect.bisect_left(self.offsets, end) - 1
+        return (self.lines[first]['id'], start - self.offsets[first],
+                self.lines[last]['id'], end - self.offsets[last])
+
+
+def settled(rows, lines: list[dict]) -> list[dict]:
+    """A page's tags where their text stands now. A line's text also changes past the line
+    routes - a new reading, a merge, a reverted run - so a tag is held to the text it was put
+    on: found once more on its line it moves along, anywhere else or in doubt it moves and
+    needs review, and with its text gone it stays where it was and needs review. `placed` is
+    False once its offsets name no text at all."""
+    page = PageText(lines)
+    ents = [{**dict(row), 'needs_review': bool(row['needs_review'])} for row in rows]
+    spans = [page.span(ent) for ent in ents]
+    in_place = [span is not None and page.full[span[0]:span[1]] == ent['text_snapshot']
+                for ent, span in zip(ents, spans)]
+    taken = {(ent['class_id'], span) for ent, span, kept in zip(ents, spans, in_place) if kept}
+    found: dict[str, list[int]] = {}
+    for i, ent in enumerate(ents):
+        ent['placed'] = spans[i] is not None
+        if in_place[i]:
+            continue
+        needle = ent['text_snapshot']
+        if needle not in found:
+            found[needle] = occurrences(needle, page.full)
+        free = [at for at in found[needle] if (ent['class_id'], (at, at + len(needle))) not in taken]
+        line_start = page.starts.get(ent['start_line_id'])
+        line_text = next((line['text'] for line in lines if line['id'] == ent['start_line_id']), '')
+        on_line = [at for at in free if line_start is not None and line_start <= at <= line_start + len(line_text)]
+        sure = len(on_line) == 1
+        if on_line:
+            at = min(on_line, key=lambda pos: abs(pos - line_start - ent['start_offset']))
+        elif len(free) == 1:
+            at = free[0]
+        else:
+            ent['needs_review'] = True
+            continue
+        spans[i] = (at, at + len(needle))
+        taken.add((ent['class_id'], spans[i]))
+        (ent['start_line_id'], ent['start_offset'],
+         ent['end_line_id'], ent['end_offset']) = page.place(*spans[i])
+        ent['placed'] = True
+        ent['needs_review'] = ent['needs_review'] or not sure
+    return ents
+
+
+def entity_payload(ent: dict, classes_by_id: dict[int, dict], lines: list[dict]) -> dict:
+    """One settled tag as the API shows it."""
+    cls = classes_by_id.get(ent['class_id'], {})
     return {
-        'id': int(row['id']),
-        'job_id': row['job_id'],
-        'page_id': int(row['page_id']),
-        'class_id': int(row['class_id']),
+        'id': ent['id'],
+        'job_id': ent['job_id'],
+        'page_id': ent['page_id'],
+        'class_id': ent['class_id'],
         'class_name': cls.get('name', ''),
         'tei_tag': cls.get('tei_tag', ''),
         'bio_label': cls.get('bio_label', ''),
         'color': cls.get('color', '#2563eb'),
-        'start_line_id': int(row['start_line_id']),
-        'start_offset': int(row['start_offset']),
-        'end_line_id': int(row['end_line_id']),
-        'end_offset': int(row['end_offset']),
-        'text': live_text,
-        'text_snapshot': row['text_snapshot'],
-        'needs_review': bool(row['needs_review']),
-        'source': row['source'],
-        'author': row['author'],
-        'checked': bool(row['checked']),
-        'created_at': row['created_at'],
+        'start_line_id': ent['start_line_id'],
+        'start_offset': ent['start_offset'],
+        'end_line_id': ent['end_line_id'],
+        'end_offset': ent['end_offset'],
+        'text': slice_span_text(lines, ent['start_line_id'], ent['start_offset'], ent['end_line_id'],
+                                ent['end_offset']) if ent['placed'] else ent['text_snapshot'],
+        'text_snapshot': ent['text_snapshot'],
+        'needs_review': ent['needs_review'],
+        'placed': ent['placed'],
+        'source': ent['source'],
+        'author': ent['author'],
+        'checked': bool(ent['checked']),
+        'created_at': ent['created_at'],
     }
+
+
+def page_payloads(rows, classes_by_id: dict[int, dict], lines: list[dict]) -> list[dict]:
+    return [entity_payload(ent, classes_by_id, lines) for ent in settled(rows, lines)]
+
+
+def page_rows(conn, page_id: int) -> list:
+    return conn.execute('SELECT * FROM entities WHERE page_id = ? AND deleted = 0 ORDER BY id',
+                        (page_id,)).fetchall()
+
+
+def one_payload(conn, entity_id: int, page_id: int, classes_by_id: dict[int, dict], lines: list[dict]) -> dict:
+    """One tag settled among the others of its page, as listing the page would show it."""
+    return next(e for e in page_payloads(page_rows(conn, page_id), classes_by_id, lines) if e['id'] == entity_id)
 
 
 def _realign_interval(opcodes: list, start: int, end: int, new_len: int) -> tuple[int, int, bool]:
@@ -239,41 +343,43 @@ def realign_line_entities(conn, line_id: int, old_text: str, new_text: str) -> N
     if page_row is None:
         return
     page_id = int(page_row['page_id'])
-    rows = conn.execute(
-        'SELECT * FROM entities WHERE page_id = ? AND deleted = 0', (page_id,)).fetchall()
+    rows = page_rows(conn, page_id)
     if not rows:
         return
 
     lines = ordered_page_lines(conn, page_id)
+    before = [{**line, 'text': old_nfc} if line['id'] == line_id else line for line in lines]
     idx_by_id = {ln['id']: i for i, ln in enumerate(lines)}
     line_idx = idx_by_id.get(line_id)
     opcodes = difflib.SequenceMatcher(None, old_nfc, new_nfc, autojunk=False).get_opcodes()
     new_len = len(new_nfc)
 
-    for row in rows:
+    for row in settled(rows, before):
+        if not row['placed']:
+            continue
         s_id, e_id = int(row['start_line_id']), int(row['end_line_id'])
         s_off, e_off = int(row['start_offset']), int(row['end_offset'])
         if s_id == line_id and e_id == line_id:
             ns, ne, ok = _realign_interval(opcodes, s_off, e_off, new_len)
             flag = int(row['needs_review']) if ok else 1
             conn.execute(
-                "UPDATE entities SET start_offset = ?, end_offset = ?, needs_review = ?, "
-                "updated_at = datetime('now') WHERE id = ?",
-                (ns, ne, flag, row['id']))
+                "UPDATE entities SET start_line_id = ?, end_line_id = ?, start_offset = ?, end_offset = ?, "
+                "needs_review = ?, updated_at = datetime('now') WHERE id = ?",
+                (line_id, line_id, ns, ne, flag, row['id']))
         elif s_id == line_id:
             ns, _, ok = _realign_interval(opcodes, s_off, len(old_nfc), new_len)
             flag = int(row['needs_review']) if ok else 1
             conn.execute(
-                "UPDATE entities SET start_offset = ?, needs_review = ?, updated_at = datetime('now') "
-                'WHERE id = ?',
-                (ns, flag, row['id']))
+                "UPDATE entities SET start_line_id = ?, start_offset = ?, end_line_id = ?, end_offset = ?, "
+                "needs_review = ?, updated_at = datetime('now') WHERE id = ?",
+                (line_id, ns, e_id, e_off, flag, row['id']))
         elif e_id == line_id:
             _, ne, ok = _realign_interval(opcodes, 0, e_off, new_len)
             flag = int(row['needs_review']) if ok else 1
             conn.execute(
-                "UPDATE entities SET end_offset = ?, needs_review = ?, updated_at = datetime('now') "
-                'WHERE id = ?',
-                (ne, flag, row['id']))
+                "UPDATE entities SET start_line_id = ?, start_offset = ?, end_line_id = ?, end_offset = ?, "
+                "needs_review = ?, updated_at = datetime('now') WHERE id = ?",
+                (s_id, s_off, line_id, ne, flag, row['id']))
         elif line_idx is not None and s_id in idx_by_id and e_id in idx_by_id:
             if idx_by_id[s_id] < line_idx < idx_by_id[e_id]:
                 conn.execute(
@@ -311,33 +417,53 @@ def _page_entity_data(conn, job_id: str) -> tuple[dict, list[dict], list[dict]]:
     for p in pages:
         pid = int(p['id'])
         lines = lines_by_page.get(pid, [])
-        entities = [entity_payload(r, classes_by_id, {pid: lines}) for r in ents_by_page.get(pid, ())]
+        entities = page_payloads(ents_by_page.get(pid, ()), classes_by_id, lines)
         pages_out.append({'page_id': pid, 'idx': int(p['idx']), 'filename': p['filename'],
                           'lines': lines, 'entities': entities})
     return dict(job), classes, pages_out
 
 
-def _global_spans(lines: list[dict], entities: list[dict]) -> tuple[str, list[tuple[int, int, dict]]]:
-    """Flatten a page's lines into one newline-joined string and map each valid entity to
-    `(global_start, global_end, entity)` sorted by start ascending, length descending."""
-    starts: dict[int, int] = {}
-    chunks: list[str] = []
-    cursor = 0
-    for ln in lines:
-        starts[ln['id']] = cursor
-        chunks.append(ln['text'])
-        cursor += len(ln['text']) + 1  # +1 for '\n'
-    full = '\n'.join(chunks)
-    spans: list[tuple[int, int, dict]] = []
-    for ent in entities:
-        if ent['start_line_id'] not in starts or ent['end_line_id'] not in starts:
+def _confirmed_spans(lines: list[dict], entities: list[dict]) -> tuple[str, list[tuple[int, int, dict]]]:
+    """A page's text and the tags a person stands behind, each as `(start, end, entity)`,
+    by start and with the longer one first."""
+    page = PageText(lines)
+    spans = [(*page.span(ent), ent) for ent in entities
+             if ent['checked'] and not ent['needs_review'] and ent['placed']]
+    spans.sort(key=lambda item: (item[0], -item[1], item[2]['id']))
+    return page.full, spans
+
+
+def _xml_text(text: str) -> str:
+    return escape(NOT_XML_RE.sub('', text)).replace('\n', '<lb/>\n')
+
+
+def _tei_inline(full: str, spans: list[tuple[int, int, dict]]) -> tuple[str, list[dict]]:
+    """The text with its tags as elements, one inside another where they nest, and the tags
+    left out because they cross one that is already open."""
+    out: list[str] = []
+    crossing: list[dict] = []
+    still_open: list[tuple[int, str]] = []
+    pos = 0
+
+    def close_until(limit: int) -> None:
+        nonlocal pos
+        while still_open and still_open[-1][0] <= limit:
+            end, tag = still_open.pop()
+            out.append(f'{_xml_text(full[pos:end])}</{tag}>')
+            pos = end
+
+    for start, end, ent in spans:
+        close_until(start)
+        if still_open and end > still_open[-1][0]:
+            crossing.append(ent)
             continue
-        gs = starts[ent['start_line_id']] + ent['start_offset']
-        ge = starts[ent['end_line_id']] + ent['end_offset']
-        if 0 <= gs < ge <= len(full):
-            spans.append((gs, ge, ent))
-    spans.sort(key=lambda item: (item[0], -(item[1] - item[0]), item[2]['id']))
-    return full, spans
+        tag = ent['tei_tag'] if TAG_RE.match(ent['tei_tag'] or '') else 'rs'
+        out.append(f'{_xml_text(full[pos:start])}<{tag}>')
+        pos = start
+        still_open.append((end, tag))
+    close_until(len(full))
+    out.append(_xml_text(full[pos:]))
+    return ''.join(out), crossing
 
 
 def export_json(conn, job_id: str) -> dict:
@@ -351,16 +477,15 @@ def export_json(conn, job_id: str) -> dict:
 
 
 def export_tei(conn, job_id: str) -> str:
-    """Export dataset text with inline TEI entity markup (<persName>, <placeName>, etc.).
-    Overlapping spans are handled cleanly by emitting non-overlapping outer spans first so
-    the output is always strictly well-formed TEI XML."""
+    """The dataset's text with its confirmed tags as inline TEI elements. A tag that crosses
+    another cannot be one; it is named in a comment under its page break."""
     job, _, pages = _page_entity_data(conn, job_id)
     out = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<TEI xmlns="http://www.tei-c.org/ns/1.0">',
         '  <teiHeader>',
         '    <fileDesc>',
-        f'      <titleStmt><title>{escape(job["name"])}</title></titleStmt>',
+        f'      <titleStmt><title>{_xml_text(job["name"])}</title></titleStmt>',
         '      <publicationStmt><p>Exported from DeepLabel</p></publicationStmt>',
         '      <sourceDesc><p>Transcribed and annotated in DeepLabel</p></sourceDesc>',
         '    </fileDesc>',
@@ -369,39 +494,25 @@ def export_tei(conn, job_id: str) -> str:
         '    <body>',
     ]
     for page in pages:
-        out.append(f'      <pb n="{page["idx"] + 1}" facs="{escape(page["filename"])}"/>')
-        full, spans = _global_spans(page['lines'], page['entities'])
-        # Filter to non-overlapping spans for strictly valid inline XML tree.
-        kept: list[tuple[int, int, dict]] = []
-        last_end = 0
-        for gs, ge, ent in spans:
-            if gs >= last_end:
-                kept.append((gs, ge, ent))
-                last_end = ge
-        buf: list[str] = ['      <p>']
-        pos = 0
-        for gs, ge, ent in kept:
-            if gs > pos:
-                buf.append(escape(full[pos:gs]).replace('\n', '<lb/>\n'))
-            tag = ent['tei_tag'] if TAG_RE.match(ent['tei_tag'] or '') else 'rs'
-            inner = escape(full[gs:ge]).replace('\n', '<lb/>\n')
-            buf.append(f'<{tag}>{inner}</{tag}>')
-            pos = ge
-        if pos < len(full):
-            buf.append(escape(full[pos:]).replace('\n', '<lb/>\n'))
-        buf.append('</p>')
-        out.append(''.join(buf))
+        facs = quoteattr(NOT_XML_RE.sub('', page['filename']))
+        out.append(f'      <pb n="{page["idx"] + 1}" facs={facs}/>')
+        inline, crossing = _tei_inline(*_confirmed_spans(page['lines'], page['entities']))
+        for ent in crossing:
+            named = NOT_XML_RE.sub('', f'{ent["class_name"]} "{ent["text"]}"').replace('\n', ' ').replace('--', '- -')
+            out.append(f'      <!-- left out, as it crosses another tag: {named} -->')
+        out.append(f'      <p>{inline}</p>')
     out += ['    </body>', '  </text>', '</TEI>', '']
     return '\n'.join(out)
 
 
 def export_bio(conn, job_id: str) -> str:
-    """Export CoNLL/BIO-tagged text (`token\\tTAG`) per page for NER training."""
+    """Export CoNLL/BIO-tagged text (`token\\tTAG`) per page for NER training, from confirmed
+    tags. A token has one label, so of tags inside one another the outer one counts."""
     _, _, pages = _page_entity_data(conn, job_id)
     out: list[str] = []
     for page in pages:
         out.append(f'# page {page["idx"] + 1} {page["filename"]}')
-        full, spans = _global_spans(page['lines'], page['entities'])
+        full, spans = _confirmed_spans(page['lines'], page['entities'])
         kept: list[tuple[int, int, dict]] = []
         last_end = 0
         for gs, ge, ent in spans:

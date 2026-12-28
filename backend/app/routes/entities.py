@@ -1,4 +1,5 @@
 import json
+from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -146,16 +147,17 @@ def list_job_entities(job_id: str, page_id: int | None = Query(default=None),
         rows = conn.execute(
             f'SELECT * FROM entities WHERE job_id = :job AND page_id = :page AND deleted = 0 AND {shown} ORDER BY id',
             {'job': job_id, 'page': page_id, 'me': user['username']}).fetchall()
-        lines_by_page = {page_id: entities.ordered_page_lines(conn, page_id)}
     else:
         rows = conn.execute(
             f'SELECT * FROM entities WHERE job_id = :job AND deleted = 0 AND {shown} ORDER BY page_id, id',
             {'job': job_id, 'me': user['username']}).fetchall()
-        page_ids = {int(r['page_id']) for r in rows}
-        lines_by_page = {pid: entities.ordered_page_lines(conn, pid) for pid in page_ids}
+    by_page: dict[int, list] = defaultdict(list)
+    for row in rows:
+        by_page[row['page_id']].append(row)
     return {
         'classes': classes,
-        'entities': [entities.entity_payload(r, classes_by_id, lines_by_page) for r in rows],
+        'entities': [payload for pid, page_rows in by_page.items() for payload in entities.page_payloads(
+            page_rows, classes_by_id, entities.ordered_page_lines(conn, pid))],
     }
 
 
@@ -165,6 +167,8 @@ class EntityCreateBody(BaseModel):
     start_offset: int
     end_line_id: int
     end_offset: int
+    # The text as selected; the tag is refused if the page says something else there by now.
+    text: str | None = None
 
 
 @router.post('/api/pages/{page_id}/entities', status_code=201)
@@ -183,20 +187,26 @@ def create_entity(page_id: int, body: EntityCreateBody, conn=Depends(get_db),
     if body.class_id not in classes_by_id:
         raise HTTPException(400, 'unknown entity class for this dataset')
     lines = entities.ordered_page_lines(conn, page_id)
+    span = (body.start_line_id, body.start_offset, body.end_line_id, body.end_offset)
+    changed = 'the text of this page has changed - select it again'
     try:
-        text_snapshot = entities.slice_span_text(
-            lines, body.start_line_id, body.start_offset, body.end_line_id, body.end_offset)
+        selected = entities.slice_span_text(lines, *span)
+        if body.text is not None and entities.display_text(body.text, None) != selected:
+            raise HTTPException(409, changed)
+        span = entities.trimmed_span(lines, *span)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(409, changed) if body.text is not None else HTTPException(400, str(exc))
+    if any(tag['class_id'] == body.class_id and span == (
+            tag['start_line_id'], tag['start_offset'], tag['end_line_id'], tag['end_offset'])
+           for tag in entities.settled(entities.page_rows(conn, page_id), lines)):
+        raise HTTPException(409, f'already tagged as {classes_by_id[body.class_id]["name"]}')
     cur = conn.execute(
         'INSERT INTO entities (job_id, page_id, class_id, start_line_id, start_offset, '
         'end_line_id, end_offset, text_snapshot, needs_review, source, author, checked) '
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'human', ?, 1)",
-        (job_id, page_id, body.class_id, body.start_line_id, body.start_offset,
-         body.end_line_id, body.end_offset, text_snapshot, user['username']))
+        (job_id, page_id, body.class_id, *span, entities.slice_span_text(lines, *span), user['username']))
     conn.commit()
-    row = conn.execute('SELECT * FROM entities WHERE id = ?', (cur.lastrowid,)).fetchone()
-    return entities.entity_payload(row, classes_by_id, {page_id: lines})
+    return entities.one_payload(conn, cur.lastrowid, page_id, classes_by_id, lines)
 
 
 class EntityPatchBody(BaseModel):
@@ -227,28 +237,33 @@ def patch_entity(entity_id: int, body: EntityPatchBody, conn=Depends(get_db),
     class_id = body.class_id if body.class_id is not None else int(row['class_id'])
     if class_id not in classes_by_id:
         raise HTTPException(400, 'unknown entity class for this dataset')
-    s_id = body.start_line_id if body.start_line_id is not None else int(row['start_line_id'])
-    s_off = body.start_offset if body.start_offset is not None else int(row['start_offset'])
-    e_id = body.end_line_id if body.end_line_id is not None else int(row['end_line_id'])
-    e_off = body.end_offset if body.end_offset is not None else int(row['end_offset'])
     lines = entities.ordered_page_lines(conn, page_id)
-    span_changed = any(f in body.model_fields_set for f in ('start_line_id', 'start_offset', 'end_line_id', 'end_offset'))
+    now = next(tag for tag in entities.settled(entities.page_rows(conn, page_id), lines) if tag['id'] == entity_id)
+    span_fields = ('start_line_id', 'start_offset', 'end_line_id', 'end_offset')
+    span = tuple(row[field] for field in span_fields)
     text_snapshot = row['text_snapshot']
-    if span_changed:
+    if any(field in body.model_fields_set for field in span_fields):
+        given = [getattr(body, field) for field in span_fields]
         try:
-            text_snapshot = entities.slice_span_text(lines, s_id, s_off, e_id, e_off)
+            span = entities.trimmed_span(lines, *(now[f] if g is None else g for f, g in zip(span_fields, given)))
         except ValueError as exc:
             raise HTTPException(400, str(exc))
+        text_snapshot = entities.slice_span_text(lines, *span)
+    elif body.checked:
+        # A check is given to the text the tag covers now, so that is what it is held to from here.
+        if not now['placed']:
+            raise HTTPException(409, 'its text is no longer on the page - tag it again or delete it')
+        span = tuple(now[field] for field in span_fields)
+        text_snapshot = entities.slice_span_text(lines, *span)
     checked = int(body.checked) if body.checked is not None else int(row['checked'])
     needs_review = int(body.needs_review) if body.needs_review is not None else (0 if body.checked else int(row['needs_review']))
     conn.execute(
         'UPDATE entities SET class_id = ?, start_line_id = ?, start_offset = ?, end_line_id = ?, '
         "end_offset = ?, text_snapshot = ?, checked = ?, needs_review = ?, updated_at = datetime('now') "
         'WHERE id = ?',
-        (class_id, s_id, s_off, e_id, e_off, text_snapshot, checked, needs_review, entity_id))
+        (class_id, *span, text_snapshot, checked, needs_review, entity_id))
     conn.commit()
-    updated = conn.execute('SELECT * FROM entities WHERE id = ?', (entity_id,)).fetchone()
-    return entities.entity_payload(updated, classes_by_id, {page_id: lines})
+    return entities.one_payload(conn, entity_id, page_id, classes_by_id, lines)
 
 
 @router.delete('/api/entities/{entity_id}')

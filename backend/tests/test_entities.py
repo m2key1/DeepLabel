@@ -143,6 +143,10 @@ class TestPretagAndExports:
         conf = client.patch(f'/api/entities/{first_id}', headers=ALICE, json={'checked': True})
         assert conf.status_code == 200 and conf.json()['checked'] is True
 
+        # The exports hold confirmed tags only.
+        for entity in created[1:]:
+            client.patch(f"/api/entities/{entity['id']}", headers=ALICE, json={'checked': True})
+
         # TEI XML export is well-formed and contains inline TEI tags.
         tei = client.get('/api/jobs/j1/entities/export?format=tei', headers=ALICE)
         assert tei.status_code == 200, tei.text
@@ -166,3 +170,188 @@ class TestPretagAndExports:
         assert ('Franz', 'B-PER') in pairs
         assert ('parzer', 'I-PER') in pairs
         assert ('Wien', 'B-LOC') in pairs or ('Wien.', 'B-LOC') in pairs
+
+
+def _classes(client):
+    return {c['name']: c['id'] for c in client.get('/api/jobs/j1/entities/classes', headers=ALICE).json()['classes']}
+
+
+def _tag(client, class_name, start, end, line=2, end_line=None, **extra):
+    return client.post('/api/pages/1/entities', headers=ALICE, json={
+        'class_id': _classes(client)[class_name], 'start_line_id': line, 'start_offset': start,
+        'end_line_id': end_line or line, 'end_offset': end, **extra})
+
+
+def _listed(client):
+    return client.get('/api/jobs/j1/entities?page_id=1', headers=ALICE).json()['entities']
+
+
+def _export(client, fmt):
+    res = client.get(f'/api/jobs/j1/entities/export?format={fmt}', headers=ALICE)
+    assert res.status_code == 200, res.text
+    return res.text
+
+
+def _write(conn, line_id, text, column='corrected_text'):
+    """A line's text changed as the runners do it: in the table, past the line route."""
+    conn.execute(f'UPDATE lines SET {column} = ? WHERE id = ?', (text, line_id))
+    conn.commit()
+
+
+def _place(entity):
+    return entity['start_line_id'], entity['start_offset'], entity['end_line_id'], entity['end_offset']
+
+
+class TestTagsFollowTheirText:
+    def test_a_new_reading_moves_the_tag_with_its_word(self, env):
+        client, conn = env
+        assert _tag(client, 'placeName', 29, 33).json()['text'] == 'Wien'
+        _write(conn, 2, 'Der parzer schrieb am 12. Mai in Wien.')
+        [tag] = _listed(client)
+        assert (_place(tag), tag['text'], tag['needs_review'], tag['placed']) == ((2, 33, 2, 37), 'Wien', False, True)
+        assert '<placeName>Wien</placeName>' in _export(client, 'tei')
+
+    def test_a_new_reading_without_the_word_flags_the_tag_until_it_is_confirmed(self, env):
+        client, conn = env
+        tag_id = _tag(client, 'placeName', 29, 33).json()['id']
+        _write(conn, 2, 'parzer schrieb am 12. Mai in Wicn.')
+        [tag] = _listed(client)
+        assert (tag['text'], tag['text_snapshot'], tag['needs_review']) == ('Wicn', 'Wien', True)
+        assert '<placeName>' not in _export(client, 'tei')
+        confirmed = client.patch(f'/api/entities/{tag_id}', headers=ALICE, json={'checked': True, 'needs_review': False})
+        assert confirmed.status_code == 200, confirmed.text
+        [tag] = _listed(client)
+        assert (tag['text'], tag['text_snapshot'], tag['needs_review']) == ('Wicn', 'Wicn', False)
+        assert '<placeName>Wicn</placeName>' in _export(client, 'tei')
+
+    def test_a_word_read_wrong_does_not_send_its_tag_to_the_same_word_tagged_elsewhere(self, env):
+        client, conn = env
+        _write(conn, 2, 'von Wien nach Wien.')
+        _tag(client, 'placeName', 4, 8)
+        _tag(client, 'placeName', 14, 18)
+        _write(conn, 2, 'von Wicn nach Wien.')
+        assert [(e['start_offset'], e['needs_review']) for e in _listed(client)] == [(4, True), (14, False)]
+
+    def test_a_tag_is_not_moved_into_a_longer_word(self, env):
+        client, conn = env
+        _tag(client, 'placeName', 29, 33)
+        _write(conn, 2, 'Der Wiener schrieb am 12. Mai in Graz.')
+        [tag] = _listed(client)
+        assert (tag['start_offset'], tag['needs_review']) == (29, True)
+
+    def test_a_tag_whose_line_is_replaced_moves_to_the_only_place_its_word_stands_and_asks(self, env):
+        client, conn = env
+        _tag(client, 'placeName', 29, 33)
+        conn.execute("INSERT INTO lines (id, element_id, order_idx, polygon, text) VALUES (3, 1, 2, '[]', 'in Wien.')")
+        conn.execute('UPDATE lines SET deleted = 1 WHERE id = 2')
+        conn.commit()
+        [tag] = _listed(client)
+        assert (_place(tag), tag['placed'], tag['needs_review']) == ((3, 3, 3, 7), True, True)
+
+    def test_a_tag_whose_word_is_gone_stays_listed_and_cannot_be_confirmed(self, env):
+        client, _ = env
+        tag_id = _tag(client, 'placeName', 29, 33).json()['id']
+        assert client.delete('/api/lines/2', headers=ALICE).status_code == 200
+        [tag] = _listed(client)
+        assert (tag['text'], tag['placed'], tag['needs_review']) == ('Wien', False, True)
+        refused = client.patch(f'/api/entities/{tag_id}', headers=ALICE, json={'checked': True, 'needs_review': False})
+        assert refused.status_code == 409
+        assert refused.json()['detail'] == 'its text is no longer on the page - tag it again or delete it'
+
+    def test_a_merge_keeps_the_tag_and_the_next_reading_finds_it(self, env):
+        client, conn = env
+        _tag(client, 'placeName', 29, 33)
+        assert client.post('/api/lines/merge', headers=ALICE, json={'ids': [1, 2]}).status_code == 200
+        [tag] = _listed(client)
+        assert (tag['placed'], tag['needs_review']) == (False, True)
+        _write(conn, 1, 'Herr Franz schrieb in Wien.', 'text')
+        [tag] = _listed(client)
+        assert (_place(tag), tag['placed'], tag['needs_review']) == ((1, 22, 1, 26), True, True)
+
+    def test_typing_after_a_new_reading_still_moves_the_tag(self, env):
+        client, conn = env
+        _tag(client, 'placeName', 29, 33)
+        _write(conn, 2, 'Der parzer schrieb am 12. Mai in Wien.')
+        client.patch('/api/lines/2', headers=ALICE, json={'corrected_text': 'Der parzer schrieb am 12. Mai 1848 in Wien.'})
+        [tag] = _listed(client)
+        assert (_place(tag), tag['needs_review']) == ((2, 38, 2, 42), False)
+
+
+class TestTagging:
+    def test_a_tag_on_text_that_changed_meanwhile_is_refused(self, env):
+        client, conn = env
+        _write(conn, 2, 'Der parzer schrieb am 12. Mai in Wien.')
+        stale = _tag(client, 'placeName', 29, 33, text='Wien')
+        assert stale.status_code == 409
+        assert stale.json()['detail'] == 'the text of this page has changed - select it again'
+        assert _listed(client) == []
+        assert _tag(client, 'placeName', 33, 37, text='Wien').status_code == 201
+
+    def test_blanks_at_the_ends_are_left_out(self, env):
+        client, _ = env
+        tag = _tag(client, 'date', 17, 26, text=' 12. Mai ').json()
+        assert (tag['text'], _place(tag)) == ('12. Mai', (2, 18, 2, 25))
+        assert _tag(client, 'date', 17, 18).status_code == 400
+
+    def test_the_same_tag_twice_is_refused(self, env):
+        client, _ = env
+        assert _tag(client, 'placeName', 29, 33).status_code == 201
+        assert _tag(client, 'placeName', 29, 33).status_code == 409
+        assert _tag(client, 'term', 29, 33).status_code == 201
+
+
+class TestExportsHoldWhatWasConfirmed:
+    def test_unconfirmed_proposals_stay_out_of_tei_and_bio_and_are_marked_in_json(self, env, monkeypatch):
+        client, _ = env
+        monkeypatch.setattr(llm_client, 'complete_text', lambda *a, **k: {'text': json.dumps([
+            {'class': 'placeName', 'start_line': 1, 'end_line': 1, 'text': 'Wien'}])})
+        [proposal] = client.post('/api/pages/1/entities/pretag', headers=ALICE, json={'model_id': 1}).json()['entities']
+        assert '<placeName>' not in _export(client, 'tei')
+        assert 'Wien\tO' in _export(client, 'bio')
+        [in_json] = json.loads(_export(client, 'json'))['pages'][0]['entities']
+        assert (in_json['text'], in_json['checked']) == ('Wien', False)
+        client.patch(f"/api/entities/{proposal['id']}", headers=ALICE, json={'checked': True})
+        assert '<placeName>Wien</placeName>' in _export(client, 'tei')
+        assert 'Wien\tB-LOC' in _export(client, 'bio')
+
+    def test_a_tag_inside_another_is_nested_and_a_crossing_one_named(self, env):
+        client, conn = env
+        _write(conn, 2, 'Friedrich von Österreich reiste')
+        _tag(client, 'persName', 0, 24)
+        _tag(client, 'placeName', 14, 24)
+        _tag(client, 'term', 14, 31)
+        tei = _export(client, 'tei')
+        ET.fromstring(tei)
+        assert '<persName>Friedrich von <placeName>Österreich</placeName></persName> reiste' in tei
+        assert '<!-- left out, as it crosses another tag: term "Österreich reiste" -->' in tei
+        assert [ln for ln in _export(client, 'bio').splitlines() if ln.startswith('Österreich')] == ['Österreich\tI-PER']
+
+    def test_the_tei_is_valid_whatever_the_file_name_and_the_text(self, env):
+        client, conn = env
+        conn.execute("UPDATE pages SET filename = 'a\"b & c.png' WHERE id = 1")
+        _write(conn, 2, 'a\x0bb -- <Wien>')
+        _tag(client, 'placeName', 8, 12)
+        root = ET.fromstring(_export(client, 'tei'))
+        ns = '{http://www.tei-c.org/ns/1.0}'
+        assert root.find(f'.//{ns}pb').get('facs') == 'a"b & c.png'
+        assert root.find(f'.//{ns}placeName').text == 'Wien'
+        assert 'ab -- <' in ''.join(root.find(f'.//{ns}body/{ns}p').itertext())
+
+    def test_a_word_with_marks_above_its_letters_is_one_token(self, env):
+        client, conn = env
+        _write(conn, 2, 'der gu\u0364te mu\u0364ller, \ue4bfnd')
+        _tag(client, 'persName', 10, 17)
+        tokens = _export(client, 'bio').splitlines()
+        assert tokens[-5:] == ['der\tO', 'gu\u0364te\tO', 'mu\u0364ller\tB-PER', ',\tO', '\ue4bfnd\tO']
+
+
+def test_pretagging_tags_each_repeat_of_a_word_once_and_not_inside_another(env, monkeypatch):
+    client, conn = env
+    _write(conn, 2, 'Wiener von Wien nach Wien.')
+    monkeypatch.setattr(llm_client, 'complete_text', lambda *a, **k: {'text': json.dumps(
+        [{'class': 'placeName', 'start_line': 1, 'end_line': 1, 'text': 'Wien'}] * 3)})
+    first = client.post('/api/pages/1/entities/pretag', headers=ALICE, json={'model_id': 1}).json()['entities']
+    assert [e['start_offset'] for e in first] == [11, 21]
+    again = client.post('/api/pages/1/entities/pretag', headers=ALICE, json={'model_id': 1}).json()['entities']
+    assert again == []
+    assert len(_listed(client)) == 2

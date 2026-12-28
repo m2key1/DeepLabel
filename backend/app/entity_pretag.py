@@ -1,7 +1,9 @@
 """LLM-assisted named entity pre-tagging kept separate from app.entities so model runner
 subprocesses importing app.store never pull httpx or cryptography into a model venv."""
 import json
+import re
 import unicodedata
+from collections import Counter
 
 from app import entities, llm, llm_client
 
@@ -22,23 +24,22 @@ def _parse_json_array(raw: str) -> list[dict]:
     return [item for item in parsed if isinstance(item, dict)] if isinstance(parsed, list) else []
 
 
-def _locate_span(lines: list[dict], start_idx: int, end_idx: int, needle: str
+def _locate_span(lines: list[dict], start_idx: int, end_idx: int, needle: str, repeat: int
                  ) -> tuple[int, int, int, int] | None:
+    """Where the answer's text stands in the lines it names; the model names a word once for
+    every time it stands on a line, so its `repeat`-th answer means the `repeat`-th place."""
     if not needle or start_idx < 0 or end_idx >= len(lines) or start_idx > end_idx:
         return None
     if start_idx == end_idx:
-        pos = lines[start_idx]['text'].find(needle)
-        if pos == -1:
+        text = lines[start_idx]['text']
+        places = entities.occurrences(needle, text) or [m.start() for m in re.finditer(re.escape(needle), text)]
+        if repeat >= len(places):
             return None
-        return lines[start_idx]['id'], pos, lines[start_idx]['id'], pos + len(needle)
-    parts = [p for p in needle.split('\n')]
-    first_part = parts[0]
-    last_part = parts[-1]
-    s_pos = lines[start_idx]['text'].find(first_part) if first_part else 0
-    if s_pos == -1:
-        return None
+        return lines[start_idx]['id'], places[repeat], lines[start_idx]['id'], places[repeat] + len(needle)
+    first_part, *_, last_part = needle.split('\n') if '\n' in needle else (needle, needle)
+    s_pos = lines[start_idx]['text'].rfind(first_part)
     e_pos = lines[end_idx]['text'].find(last_part)
-    if e_pos == -1:
+    if s_pos == -1 or e_pos == -1:
         return None
     return lines[start_idx]['id'], s_pos, lines[end_idx]['id'], e_pos + len(last_part)
 
@@ -73,12 +74,11 @@ def pretag_page(conn, page_id: int, model_id: int, user: dict) -> list[dict]:
     by_name = {c['name'].lower(): c for c in classes}
     by_bio = {c['bio_label'].lower(): c for c in classes}
     existing = {
-        (r['class_id'], r['start_line_id'], r['start_offset'], r['end_line_id'], r['end_offset'])
-        for r in conn.execute(
-            'SELECT class_id, start_line_id, start_offset, end_line_id, end_offset '
-            'FROM entities WHERE page_id = ? AND deleted = 0', (page_id,)).fetchall()
+        (e['class_id'], e['start_line_id'], e['start_offset'], e['end_line_id'], e['end_offset'])
+        for e in entities.settled(entities.page_rows(conn, page_id), lines)
     }
-    created_ids: list[int] = []
+    answered: Counter = Counter()
+    created_ids: set[int] = set()
     author = f"llm:{model['label']}"
     for item in _parse_json_array(answer.get('text', '')):
         raw_cls = str(item.get('class') or '').strip().lower()
@@ -91,7 +91,9 @@ def pretag_page(conn, page_id: int, model_id: int, user: dict) -> list[dict]:
         except (TypeError, ValueError):
             continue
         needle = unicodedata.normalize('NFC', str(item.get('text') or '').strip())
-        located = _locate_span(lines, si, ei, needle)
+        asked = (cls['id'], si, ei, needle)
+        located = _locate_span(lines, si, ei, needle, answered[asked])
+        answered[asked] += 1
         if located is None:
             continue
         s_id, s_off, e_id, e_off = located
@@ -107,13 +109,9 @@ def pretag_page(conn, page_id: int, model_id: int, user: dict) -> list[dict]:
             'end_line_id, end_offset, text_snapshot, needs_review, source, author, checked) '
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'llm', ?, 0)",
             (job_id, page_id, cls['id'], s_id, s_off, e_id, e_off, snap, author))
-        created_ids.append(int(cur.lastrowid))
+        created_ids.add(int(cur.lastrowid))
         existing.add(key)
     conn.commit()
     classes_by_id = {c['id']: c for c in classes}
-    lines_by_page = {page_id: lines}
-    if not created_ids:
-        return []
-    marks = ','.join('?' * len(created_ids))
-    rows = conn.execute(f'SELECT * FROM entities WHERE id IN ({marks}) ORDER BY id', created_ids).fetchall()
-    return [entities.entity_payload(r, classes_by_id, lines_by_page) for r in rows]
+    return [e for e in entities.page_payloads(entities.page_rows(conn, page_id), classes_by_id, lines)
+            if e['id'] in created_ids]

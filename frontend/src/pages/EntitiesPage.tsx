@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useParams } from 'react-router-dom'
 import {
-  createEntity, createEntityClass, deleteEntity, deleteEntityClass, entityExportUrl,
+  ApiError, createEntity, createEntityClass, deleteEntity, deleteEntityClass, entityExportUrl,
   getTranscript, getTranscriptPage, listJobEntities, listUsableLlmModels, patchEntity,
   pretagPageEntities, renditionUrl,
   type EffectiveRole, type EntityClass, type EntitySpan, type LlmModel, type TranscriptIndexPage,
@@ -18,6 +18,7 @@ import { Input } from '../components/ui/Field'
 import { useIsPhone } from '../hooks/useMediaQuery'
 import { Splitter } from '../components/ui/Splitter'
 import { LineInk } from '../components/viewer/LineInk'
+import { characters, entitySegments } from '../lib/entitySegments'
 import { displayed } from '../lib/text'
 import { useAutoClear } from '../messages'
 
@@ -34,62 +35,8 @@ type EntityUndoOp =
   | { kind: 'delete'; entity: EntitySpan }
   | { kind: 'patch'; id: number; before: { class_id: number; checked: boolean; needs_review: boolean }; after: { class_id: number; checked: boolean; needs_review: boolean } }
 
-interface LineSegment {
-  start: number
-  end: number
-  text: string
-  entity: EntitySpan | null
-  isStart: boolean
-}
-
 function lineText(line: TranscriptLine): string {
   return displayed(line.corrected_text ?? line.text ?? '')
-}
-
-function splitLineSegments(
-  line: TranscriptLine,
-  lineIdx: number,
-  idxById: Map<number, number>,
-  entities: EntitySpan[],
-): LineSegment[] {
-  const text = lineText(line)
-  if (!text) return []
-  const ranges: { start: number; end: number; entity: EntitySpan; isStart: boolean }[] = []
-  for (const ent of entities) {
-    const si = idxById.get(ent.start_line_id)
-    const ei = idxById.get(ent.end_line_id)
-    if (si === undefined || ei === undefined) continue
-    if (lineIdx < si || lineIdx > ei) continue
-    const start = lineIdx === si ? Math.max(0, Math.min(ent.start_offset, text.length)) : 0
-    const end = lineIdx === ei ? Math.max(start, Math.min(ent.end_offset, text.length)) : text.length
-    if (end > start) ranges.push({ start, end, entity: ent, isStart: lineIdx === si })
-  }
-  if (ranges.length === 0) {
-    return [{ start: 0, end: text.length, text, entity: null, isStart: false }]
-  }
-  ranges.sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start))
-  const segments: LineSegment[] = []
-  let pos = 0
-  for (const r of ranges) {
-    const s = Math.max(pos, r.start)
-    if (s > pos) {
-      segments.push({ start: pos, end: s, text: text.slice(pos, s), entity: null, isStart: false })
-    }
-    if (r.end > s) {
-      segments.push({
-        start: s,
-        end: r.end,
-        text: text.slice(s, r.end),
-        entity: r.entity,
-        isStart: r.isStart && s === r.start,
-      })
-      pos = r.end
-    }
-  }
-  if (pos < text.length) {
-    segments.push({ start: pos, end: text.length, text: text.slice(pos), entity: null, isStart: false })
-  }
-  return segments
 }
 
 function charOffsetInLine(lineEl: HTMLElement, targetNode: Node, targetOffset: number): number {
@@ -103,7 +50,7 @@ function charOffsetInLine(lineEl: HTMLElement, targetNode: Node, targetOffset: n
   // Ignore inline badge elements marked data-entity-badge when counting character offsets.
   const fragment = range.cloneContents()
   fragment.querySelectorAll('[data-entity-badge]').forEach((el) => el.remove())
-  return (fragment.textContent ?? '').length
+  return characters(fragment.textContent ?? '').length
 }
 
 function ClassesModal({
@@ -257,27 +204,41 @@ function EntitiesView({ jobId }: { jobId: string }) {
 
   const currentPage = pages && pages.length > 0 ? pages[Math.min(pageIdx, pages.length - 1)] : null
 
+  // The page on screen: an answer for one left in the meantime is dropped.
+  const currentPageId = useRef<number | undefined>(undefined)
+
   const refreshEntities = useCallback(() => {
     if (!currentPage) return
     listJobEntities(jobId, currentPage.id)
       .then((res) => {
+        if (currentPageId.current !== currentPage.id) return
         setClasses(res.classes)
         setEntities(res.entities)
       })
       .catch((e: Error) => setError(e.message))
   }, [jobId, currentPage])
 
+  const refreshPage = useCallback(() => {
+    if (!currentPage) return
+    getTranscriptPage(jobId, currentPage.idx)
+      .then((data) => {
+        if (currentPageId.current === currentPage.id) setPageData(data)
+      })
+      .catch((e: Error) => setError(e.message))
+    refreshEntities()
+  }, [jobId, currentPage, refreshEntities])
+
   useEffect(() => {
     if (!currentPage) return
+    currentPageId.current = currentPage.id
     setSelection(null)
     setActiveEntityId(null)
     setUndoStack([])
     setRedoStack([])
-    getTranscriptPage(jobId, currentPage.idx)
-      .then(setPageData)
-      .catch((e: Error) => setError(e.message))
-    refreshEntities()
-  }, [jobId, currentPage, refreshEntities])
+    setPageData(null)
+    setEntities([])
+    refreshPage()
+  }, [currentPage, refreshPage])
 
   const orderedLines = useMemo(() => {
     if (!pageData) return []
@@ -320,13 +281,20 @@ function EntitiesView({ jobId }: { jobId: string }) {
       setSelection(null)
       return
     }
-    const text = sel.toString().trim()
-    if (!text) {
+    const first = idxByLineId.get(startLineId)
+    const last = idxByLineId.get(endLineId)
+    if (first === undefined || last === undefined) {
+      setSelection(null)
+      return
+    }
+    const text = orderedLines.slice(first, last + 1).map((line, i) => characters(lineText(line))
+      .slice(i === 0 ? startOffset : 0, first + i === last ? endOffset : undefined).join('')).join('\n')
+    if (!text.trim()) {
       setSelection(null)
       return
     }
     setSelection({ startLineId, startOffset, endLineId, endOffset, text })
-  }, [])
+  }, [orderedLines, idxByLineId])
 
   // Listen to selectionchange so touch and Apple Pencil text selection on iPadOS Safari
   // activates the class palette reliably without depending on mouseup.
@@ -349,6 +317,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
         start_offset: selection.startOffset,
         end_line_id: selection.endLineId,
         end_offset: selection.endOffset,
+        text: selection.text,
       })
       pushUndo({ kind: 'create', entity: created })
       document.getSelection()?.removeAllRanges()
@@ -356,8 +325,9 @@ function EntitiesView({ jobId }: { jobId: string }) {
       refreshEntities()
     } catch (e) {
       setError((e as Error).message)
+      if (e instanceof ApiError && e.status === 409) refreshPage()
     }
-  }, [currentPage, selection, canEdit, pushUndo, refreshEntities])
+  }, [currentPage, selection, canEdit, pushUndo, refreshEntities, refreshPage])
 
   const undoEntity = useCallback(async () => {
     if (!canEdit || !currentPage || undoStack.length === 0) return
@@ -479,7 +449,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
   }
 
   const confirmAllOnPage = async () => {
-    const pending = entities.filter((e) => !e.checked || e.needs_review)
+    const pending = entities.filter((e) => e.placed && (!e.checked || e.needs_review))
     if (pending.length === 0) return
     try {
       for (const ent of pending) {
@@ -678,7 +648,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
               </div>
               <p className="mt-1.5 text-xs text-ink-muted" data-testid="entity-selection-hint">
                 {selection
-                  ? `Selected "${selection.text.slice(0, 60)}${selection.text.length > 60 ? '…' : ''}" - click a class above or press its key.`
+                  ? `Selected "${selection.text.trim().slice(0, 60)}${selection.text.trim().length > 60 ? '…' : ''}" - click a class above or press its key.`
                   : phone ? 'Select text below, then tap a class.'
                   : 'Select text across one or more lines below, then click a class or press its shortcut key.'}
               </p>
@@ -693,11 +663,13 @@ function EntitiesView({ jobId }: { jobId: string }) {
               className="min-h-0 flex-1 overflow-y-auto px-5 py-4 phone:px-2 phone:py-2 font-serif text-[15px] leading-relaxed"
             >
               {orderedLines.length === 0 ? (
-                <p className="font-sans text-sm text-ink-muted">No transcribed lines on this page yet.</p>
+                <p className="font-sans text-sm text-ink-muted">
+                  {pageData ? 'No transcribed lines on this page yet.' : 'Loading…'}
+                </p>
               ) : (
                 <div className="space-y-1.5">
                   {orderedLines.map((line, lineIdx) => {
-                    const segs = splitLineSegments(line, lineIdx, idxByLineId, entities)
+                    const segs = entitySegments(lineText(line), lineIdx, idxByLineId, entities)
                     return (
                       <div
                         key={line.id}
@@ -710,39 +682,34 @@ function EntitiesView({ jobId }: { jobId: string }) {
                         {segs.length === 0 ? (
                           <span className="text-ink-subtle">&nbsp;</span>
                         ) : (
-                          segs.map((seg, i) => {
-                            if (!seg.entity) return <span key={i}>{seg.text}</span>
-                            const ent = seg.entity
-                            const isActive = activeEntityId === ent.id
-                            return (
-                              <mark
-                                key={i}
-                                data-testid="entity-highlight"
-                                data-entity-id={ent.id}
-                                data-class={ent.class_name}
-                                onClick={() => setActiveEntityId(ent.id)}
-                                className={`cursor-pointer rounded-sm px-0.5 text-ink ${
-                                  isActive ? 'ring-2 ring-accent' : ''
-                                } ${ent.needs_review ? 'ring-1 ring-warn' : ''}`}
-                                style={{
-                                  backgroundColor: `${ent.color}28`,
-                                  borderBottom: `2px ${ent.checked ? 'solid' : 'dashed'} ${ent.color}`,
-                                }}
-                                title={`${ent.class_name} (${ent.bio_label})${ent.needs_review ? ' - needs review after text edit' : ''}${!ent.checked ? ' - unconfirmed' : ''}`}
-                              >
-                                {seg.text}
-                                {seg.isStart && (
-                                  <span
-                                    data-entity-badge=""
-                                    className="ml-1 inline-block select-none rounded px-1 align-baseline font-sans text-[10px] font-medium"
-                                    style={{ backgroundColor: ent.color, color: '#fff' }}
-                                  >
-                                    {ent.bio_label}{ent.needs_review ? ' !' : ''}
-                                  </span>
-                                )}
-                              </mark>
-                            )
-                          })
+                          segs.map((seg, i) => seg.entities.reduceRight<ReactNode>((content, ent) => (
+                            <mark
+                              key={i}
+                              data-testid="entity-highlight"
+                              data-entity-id={ent.id}
+                              data-class={ent.class_name}
+                              onClick={(e) => { e.stopPropagation(); setActiveEntityId(ent.id) }}
+                              className={`cursor-pointer rounded-sm px-0.5 text-ink ${
+                                activeEntityId === ent.id ? 'ring-2 ring-accent' : ''
+                              } ${ent.needs_review ? 'ring-1 ring-warn' : ''}`}
+                              style={{
+                                backgroundColor: `${ent.color}28`,
+                                borderBottom: `2px ${ent.checked ? 'solid' : 'dashed'} ${ent.color}`,
+                              }}
+                              title={`${ent.class_name} (${ent.bio_label})${ent.needs_review ? ' - needs review after text edit' : ''}${!ent.checked ? ' - unconfirmed' : ''}`}
+                            >
+                              {content}
+                              {seg.labelled.includes(ent) && (
+                                <span
+                                  data-entity-badge=""
+                                  className="ml-1 inline-block select-none rounded px-1 align-baseline font-sans text-[10px] font-medium"
+                                  style={{ backgroundColor: ent.color, color: '#fff' }}
+                                >
+                                  {ent.bio_label}{ent.needs_review ? ' !' : ''}
+                                </span>
+                              )}
+                            </mark>
+                          ), <span key={i}>{seg.text}</span>))
                         )}
                       </div>
                     )
@@ -790,7 +757,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
                       />
                     </>
                   )}
-                  {canEdit && (unconfirmedCount > 0 || needsReviewCount > 0) && (
+                  {canEdit && entities.some((e) => e.placed && (!e.checked || e.needs_review)) && (
                     <Button size="xs" variant="primary" data-testid="entities-confirm-all"
                             onClick={() => void confirmAllOnPage()}>
                       Confirm all
@@ -818,7 +785,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
                       <span className="max-w-56 truncate font-medium text-ink" title={ent.text}>
                         {ent.text.replace(/\n/g, ' ↵ ')}
                       </span>
-                      {canEdit ? (
+                      {canEdit && ent.placed ? (
                         <select
                           value={ent.class_id}
                           onChange={(e) => void reclassifyEntity(ent, Number(e.target.value))}
@@ -831,9 +798,16 @@ function EntitiesView({ jobId }: { jobId: string }) {
                         <Badge>{ent.class_name}</Badge>
                       )}
                       {ent.source === 'llm' && <Badge tone="accent">LLM</Badge>}
-                      {ent.needs_review && <Badge tone="warn">needs review</Badge>}
+                      {ent.needs_review && (
+                        <Badge tone="warn">{ent.placed ? 'needs review' : 'text is gone'}</Badge>
+                      )}
+                      {ent.needs_review && ent.placed && ent.text !== ent.text_snapshot && (
+                        <span className="max-w-56 truncate text-ink-muted" data-testid="entity-was">
+                          was {ent.text_snapshot.replace(/\n/g, ' ↵ ')}
+                        </span>
+                      )}
                       <div className="ml-auto flex items-center gap-1.5">
-                        {canEdit && (!ent.checked || ent.needs_review) && (
+                        {canEdit && ent.placed && (!ent.checked || ent.needs_review) && (
                           <Button size="xs" variant="primary" data-testid="entity-confirm"
                                   onClick={(e) => { e.stopPropagation(); void confirmEntity(ent) }}>
                             Confirm

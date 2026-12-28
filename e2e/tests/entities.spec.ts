@@ -108,4 +108,88 @@ test.describe('Scenario: tagging named entities in the text (#38)', () => {
       expect(bioText).toContain('parzer\tI-PER')
       expect(bioText).toContain('Wien\tB-LOC')
     })
+
+  test('a new text moves a tag or asks about it, a tag inside another shows, and quick paging keeps the right text',
+    async ({ page }) => {
+      const jobId = await seedDistinctPagesJob(uniqueName('Entities follow'), 3, 78)
+      const [pageId] = await jobPageIds(jobId)
+      const linesOf = async (idx: number): Promise<{ id: number }[]> =>
+        (await backendFetch(`/api/jobs/${jobId}/transcript/pages/${idx}`, { headers: DEV }))
+          .elements.flatMap((el: { lines: { id: number }[] }) => el.lines)
+      const send = (path: string, method: string, body: unknown) => backendFetch(path, {
+        method, headers: { 'Content-Type': 'application/json', ...DEV }, body: JSON.stringify(body),
+      })
+      const [first] = await linesOf(0)
+      await send(`/api/lines/${first.id}`, 'PATCH', { corrected_text: 'Friedrich von Wien kam.', checked: true })
+
+      await page.goto(`/jobs/${jobId}/entities`)
+      const line = page.getByTestId('entity-line').first()
+      await expect(line).toHaveText('Friedrich von Wien kam.')
+      const select = (from: number, to: number) => line.evaluate((el, [a, b]) => {
+        const point = (at: number): [Node, number] => {
+          const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+          let left = at
+          for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+            if (node.parentElement!.closest('[data-entity-badge]')) continue
+            if (left <= node.textContent!.length) return [node, left]
+            left -= node.textContent!.length
+          }
+          throw new Error(`no character ${at}`)
+        }
+        document.getSelection()!.setBaseAndExtent(...point(a), ...point(b))
+      }, [from, to])
+      const marks = () => line.getByTestId('entity-highlight').evaluateAll((els) => els.map((el) => el.getAttribute('data-class')))
+      const stored = async () => (await backendFetch(`/api/jobs/${jobId}/entities?page_id=${pageId}`, { headers: DEV }))
+        .entities.map((e: { class_name: string; text: string; needs_review: boolean }) => [e.class_name, e.text, e.needs_review])
+
+      await select(0, 18)
+      await page.keyboard.press('1')
+      await expect(page.getByTestId('entity-row')).toHaveCount(1)
+      await select(13, 18)
+      await expect(page.getByTestId('entity-selection-hint')).toContainText('Selected "Wien"')
+      await page.keyboard.press('2')
+      await expect(page.getByTestId('entity-row')).toHaveCount(2)
+      expect(await marks()).toEqual(['persName', 'persName', 'placeName'])
+      await expect.poll(stored).toEqual([['persName', 'Friedrich von Wien', false], ['placeName', 'Wien', false]])
+
+      // The line changes elsewhere while this page is open: tagging what it showed is refused.
+      await send(`/api/lines/${first.id}`, 'PATCH', { corrected_text: 'Herr Friedrich von Wicn kam.', checked: true })
+      await select(19, 22)
+      await page.keyboard.press('6')
+      await expect(page.getByTestId('entities-error')).toHaveText('the text of this page has changed - select it again')
+      await expect(line).toContainText('Herr Friedrich von')
+      await expect.poll(stored).toEqual([['persName', 'Friedrich von Wicn', true], ['placeName', 'Wicn', true]])
+      const place = page.getByTestId('entity-row').filter({ has: page.getByText('was Wien', { exact: true }) })
+      await expect(place).toHaveCount(1)
+      await place.getByTestId('entity-confirm').click()
+      await expect.poll(stored).toEqual([['persName', 'Friedrich von Wicn', true], ['placeName', 'Wicn', false]])
+      await expect(page.getByTestId('entity-confirm')).toHaveCount(1)
+
+      // With its line gone the tag stays listed, and only deleting is left.
+      await backendFetch(`/api/lines/${first.id}`, { method: 'DELETE', headers: DEV })
+      await page.reload()
+      await expect(page.getByTestId('entity-row')).toHaveCount(2)
+      await expect(page.getByText('text is gone', { exact: true })).toHaveCount(2)
+      await expect(page.getByTestId('entity-confirm')).toHaveCount(0)
+      await expect(page.getByTestId('entity-delete')).toHaveCount(2)
+
+      const [second] = await linesOf(1)
+      const [third] = await linesOf(2)
+      const late: (() => void)[] = []
+      await page.route('**/transcript/pages/1', async (route) => {
+        await new Promise<void>((go) => { late.push(go) })
+        await route.continue()
+      })
+      await page.getByTestId('entities-next-page').click()
+      await page.getByTestId('entities-next-page').click()
+      const lineId = page.getByTestId('entity-line').first()
+      await expect(lineId).toHaveAttribute('data-entity-line-id', String(third.id))
+      const answered = page.waitForResponse('**/transcript/pages/1')
+      late.forEach((go) => go())
+      await (await answered).finished()
+      await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)) }))
+      await expect(page.getByTestId('entities-page-counter')).toHaveText('Page 3 / 3')
+      await expect(lineId).toHaveAttribute('data-entity-line-id', String(third.id))
+      expect(second.id).not.toBe(third.id)
+    })
 })

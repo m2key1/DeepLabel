@@ -217,6 +217,11 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- An entity tag stays on its text when a line gets a new reading or is split, merged or replaced,
+  and asks for a review where that is not certain (#235). TEI and BIO exports hold confirmed tags
+  only, nest a tag inside another, and are valid whatever a file is called (#236). Pre-tagging finds
+  a word each time it stands on a line (#237), and quick paging no longer shows another page's
+  text (#238).
 - A reviewer who has a double-keyed page open is offered both versions of a line as soon as the
   second keyer hands in, without a reload (#234).
 - Taking the OCR model's own reading from a line's list offers the typed correction back, as taking

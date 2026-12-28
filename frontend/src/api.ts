@@ -2675,6 +2675,8 @@ export interface EntitySpan {
   text: string
   text_snapshot: string
   needs_review: boolean
+  /** False once its text is nowhere on the page any more. */
+  placed: boolean
   source: string
   author: string
   checked: boolean
@@ -2724,6 +2726,8 @@ export function createEntity(
     start_offset: number
     end_line_id: number
     end_offset: number
+    /** The text as selected: the tag is refused if the page has changed there since. */
+    text?: string
   },
 ): Promise<EntitySpan> {
   return request(`/api/pages/${pageId}/entities`, json('POST', body))
