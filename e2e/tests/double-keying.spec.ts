@@ -5,7 +5,7 @@ import { openDatasetMenu } from '../helpers/dataset'
 import { seedSession, useSession } from '../helpers/session'
 import { openViewer } from '../helpers/viewer'
 
-type Line = { id: number; text: string; corrected_text: string | null; checked: boolean; check_source: string | null }
+type Line = { id: number; text: string; corrected_text: string | null; checked: boolean; check_source: string | null; keyer_done?: boolean }
 
 async function linesAs(jobId: string, pageId: number, headers: Record<string, string> = {}): Promise<Line[]> {
   const detail = await backendFetch(`/api/jobs/${jobId}/pages/${pageId}`, { headers }) as
@@ -87,6 +87,7 @@ test.describe('Scenario: two people key a page blind and a Reviewer settles wher
       .toEqual({ text: first.text, corrected_text: 'Johann Mayer', checked: false, check_source: null })
     expect(await lineAs(jobId, pageId, first.id))
       .toEqual({ text: first.text, corrected_text: null, checked: false, check_source: null })
+    lenaPage.once('dialog', (dialog) => void dialog.accept())
     await lenaReview.getByRole('button', { name: 'Hand in' }).click()
     await expect.poll(() => reviewState(jobId, pageId)).toBe('partly_handed_in')
     await expect(lenaReview.getByTestId('page-review-label')).toHaveText('1 of 2 handed in')
@@ -103,6 +104,7 @@ test.describe('Scenario: two people key a page blind and a Reviewer settles wher
     await typeLine(benPage, second.id, benSecond)
     await expect.poll(() => lineAs(jobId, pageId, second.id, identity(ben, 'annotator')))
       .toMatchObject({ corrected_text: benSecond })
+    benPage.once('dialog', (dialog) => void dialog.accept())
     await benPage.getByTestId('page-review').getByRole('button', { name: 'Hand in' }).click()
     await expect.poll(() => reviewState(jobId, pageId)).toBe('handed_in')
     expect(await lineAs(jobId, pageId, first.id))
@@ -137,5 +139,111 @@ test.describe('Scenario: two people key a page blind and a Reviewer settles wher
     await expect(row.getByRole('checkbox')).toBeChecked()
     await ritaReview.getByRole('button', { name: 'Sign off' }).click()
     await expect.poll(() => reviewState(jobId, pageId)).toBe('signed_off')
+  })
+
+  test('a keyer ticks the lines they are done with, seen by nobody else, and is asked before handing in without (#232)',
+    async ({ browser, page }) => {
+    const stamp = Date.now()
+    const [mona, lena, ben] = ['mona', 'lena', 'ben'].map((who) => `${who}-tick-${stamp}`)
+    const lenaSession = seedSession('annotator', lena)
+    const benSession = seedSession('annotator', ben)
+    const workspace = await backendFetch('/api/groups', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...identity(mona, 'manager') },
+      body: JSON.stringify({ name: uniqueName('Pfarre Horn') }),
+    }) as { id: number }
+    await shareGroup(workspace.id, [mona, lena, ben])
+    const jobId = await seedCompletedJob(uniqueName('Trauungsbuch 1892'), 1)
+    await moveJobToGroup(jobId, workspace.id)
+    const [pageId] = await jobPageIds(jobId)
+    const put = (path: string, body: object) => backendFetch(`/api/jobs/${jobId}/${path}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    await put('keying', { double_keying: true, from_empty: false })
+    await put('assignments', { assignee: lena, second_keyer: ben, numbers: [1] })
+    const ids = (await linesAs(jobId, pageId)).map((line) => line.id)
+    const ticksOf = async (who: string) => (await linesAs(jobId, pageId, identity(who, 'annotator')))
+      .filter((line) => line.keyer_done).map((line) => line.id)
+    const tick = (on: Page, lineId: number) =>
+      on.locator(`[data-testid="line-row"][data-line-id="${lineId}"]`).getByRole('checkbox', { name: 'Done with this line' })
+
+    await useSession(page.context(), lenaSession)
+    await openViewer(page, jobId, pageId)
+    await tick(page, ids[0]).check()
+    await expect.poll(() => ticksOf(lena)).toEqual([ids[0]])
+
+    // Shift+Enter saves the text, ticks the line and goes on to the next.
+    await page.locator(`[data-testid="line-row"][data-line-id="${ids[1]}"]`).getByTestId('line-text').click()
+    await page.getByTestId('line-editor').fill('Maria Hofner')
+    await page.keyboard.press('Shift+Enter')
+    await expect.poll(() => ticksOf(lena)).toEqual(ids.slice(0, 2))
+    expect(await lineAs(jobId, pageId, ids[1], identity(lena, 'annotator'))).toMatchObject({ corrected_text: 'Maria Hofner', checked: false })
+    await expect(tick(page, ids[1])).toBeChecked()
+
+    // New text is not done with yet.
+    await typeLine(page, ids[0], 'Johann Mayer')
+    await expect.poll(() => ticksOf(lena)).toEqual([ids[1]])
+    await expect(tick(page, ids[0])).not.toBeChecked()
+
+    const benContext = await browser.newContext()
+    await useSession(benContext, benSession)
+    const benPage = await benContext.newPage()
+    await openViewer(benPage, jobId, pageId)
+    await expect(tick(benPage, ids[1])).toBeVisible()
+    await expect(tick(benPage, ids[1])).not.toBeChecked()
+    expect((await linesAs(jobId, pageId)).filter((line) => line.checked)).toEqual([])
+
+    // Handing in with lines unticked asks; saying no leaves the page hers.
+    const asked: string[] = []
+    page.once('dialog', (dialog) => { asked.push(dialog.message()); void dialog.dismiss() })
+    const handIn = page.getByTestId('page-review').getByRole('button', { name: 'Hand in' })
+    await handIn.click()
+    await expect.poll(() => asked).toEqual([`${ids.length - 1} lines are not ticked as done yet. Hand in anyway?`])
+    expect(await reviewState(jobId, pageId)).toBe(null)
+
+    for (const lineId of ids) await tick(page, lineId).check()
+    await expect.poll(() => ticksOf(lena)).toEqual(ids)
+    page.on('dialog', (dialog) => { asked.push(dialog.message()); void dialog.dismiss() })
+    await handIn.click()
+    await expect.poll(() => reviewState(jobId, pageId)).toBe('partly_handed_in')
+    expect(asked).toHaveLength(1)
+    await benContext.close()
+  })
+
+  test('a reviewer with the page open is offered both versions once the second keyer hands in (#234)', async ({ page }) => {
+    const stamp = Date.now()
+    const [mona, lena, ben] = ['mona', 'lena', 'ben'].map((who) => `${who}-live-${stamp}`)
+    const monaSession = seedSession('manager', mona)
+    const workspace = await backendFetch('/api/groups', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...identity(mona, 'manager') },
+      body: JSON.stringify({ name: uniqueName('Pfarre Krems') }),
+    }) as { id: number }
+    await shareGroup(workspace.id, [mona, lena, ben])
+    const jobId = await seedCompletedJob(uniqueName('Sterbebuch 1893'), 1)
+    await moveJobToGroup(jobId, workspace.id)
+    const [pageId] = await jobPageIds(jobId)
+    const send = (method: string, path: string, body: object, who?: string) => backendFetch(path, {
+      method, body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', ...(who ? identity(who, 'annotator') : {}) } })
+    await send('PUT', `/api/jobs/${jobId}/keying`, { double_keying: true, from_empty: false })
+    await send('PUT', `/api/jobs/${jobId}/assignments`, { assignee: lena, second_keyer: ben, numbers: [1] })
+    const [first] = await linesAs(jobId, pageId)
+    await send('PATCH', `/api/lines/${first.id}`, { corrected_text: `${first.text} Lena` }, lena)
+    await send('PATCH', `/api/lines/${first.id}`, { corrected_text: `${first.text} Ben` }, ben)
+    await send('POST', `/api/pages/${pageId}/hand-in`, {}, lena)
+
+    await useSession(page.context(), monaSession)
+    await openViewer(page, jobId, pageId)
+    const review = page.getByTestId('page-review')
+    await expect(review.getByTestId('page-review-label')).toHaveText('1 of 2 handed in')
+    await send('POST', `/api/pages/${pageId}/hand-in`, {}, ben)
+
+    await expect(review.getByTestId('page-review-unchecked')).toHaveText('1 unchecked')
+    await page.locator(`[data-testid="line-row"][data-line-id="${first.id}"]`).getByTestId('line-text').click()
+    const offeredBen = page.locator(`[data-testid="line-candidate"][data-author="${ben}"]`)
+    await expect(offeredBen.locator('[data-changed]')).toHaveText('Ben')
+    await offeredBen.getByTestId('accept-candidate').click()
+    await expect.poll(() => lineAs(jobId, pageId, first.id))
+      .toMatchObject({ corrected_text: `${first.text} Ben`, checked: true })
   })
 })

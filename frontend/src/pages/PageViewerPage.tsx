@@ -22,6 +22,7 @@ import {
   renditionUrl,
   setElementChecked,
   setLineChecked,
+  setLineKeyerDone,
   READING_ORDERS,
   READING_ORDER_LABEL,
   markTestPages,
@@ -305,6 +306,7 @@ export function PageViewerPage() {
   const canEditShape = canEdit && !keyer
   const canReread = canEditShape
   const canCheck = reaches(myRole, 'editor') && !keyer
+  const canTick = canEdit && keyer
   const queueHooks = useRef<QueueHooks>({ onRefused: () => undefined, onIdle: () => undefined })
   const [edits] = useState(() => new EditQueue<PageDetail>({
     onRefused: (label, error) => queueHooks.current.onRefused(label, error),
@@ -319,10 +321,10 @@ export function PageViewerPage() {
     [queuedPage, eraseOverlay])
   const pageAssignee = job?.pages.find((p) => p.id === page?.id)?.assignee ?? null
   // What a sign-off waits for: the page's lines still unchecked, a container's own aside (#36).
-  const uncheckedLines = useMemo(
-    () => (page?.elements ?? []).filter((e) => e.kind !== 'container')
-      .reduce((n, e) => n + e.lines.filter((l) => !l.checked).length, 0),
-    [page])
+  const [uncheckedLines, untickedLines] = useMemo(() => {
+    const lines = (page?.elements ?? []).filter((e) => e.kind !== 'container').flatMap((e) => e.lines)
+    return [lines.filter((l) => !l.checked).length, lines.filter((l) => l.keyer_done === false).length]
+  }, [page])
   const [book] = useState(() => new RevisionBook())
   const [lineQueue] = useState(() => keyedQueue())
   const [candidates, setCandidates] = useState<LineCandidate[]>([])
@@ -979,6 +981,17 @@ export function PageViewerPage() {
     }
   }
 
+  const toggleLineDone = async (line: Line, done: boolean) => {
+    if (!canTick) return
+    patchLineInState(line.id, { keyer_done: done })
+    try {
+      await lineQueue(line.id, async () => applyLine(await setLineKeyerDone(line.id, done)))
+    } catch (e) {
+      patchLineInState(line.id, { keyer_done: !done })
+      setError((e as Error).message)
+    }
+  }
+
   const toggleElementChecked = async (el: PageElement, checked: boolean) => {
     if (!canCheck) return
     const prev = el
@@ -1154,7 +1167,19 @@ export function PageViewerPage() {
     }
   }
 
-  usePageLiveFeed(page?.id, page?.job_revision ?? 0, page?.review, reloadPage)
+  // Every reading on offer for the page, read again after the server moved one.
+  const reloadCandidates = useCallback(async () => {
+    const requested = pageId
+    if (!requested) return
+    const res = await getPageCandidates(Number(requested))
+    if (routePageId.current === requested) setCandidates(res.candidates)
+  }, [pageId])
+
+  // Someone else's edit or hand-in may bring readings with it, as a second keyer's does (#234).
+  usePageLiveFeed(page?.id, page?.job_revision ?? 0, page?.review, () => {
+    void reloadPage()
+    void reloadCandidates().catch(() => undefined)
+  })
 
   const mounted = useRef(true)
   useEffect(() => {
@@ -2398,14 +2423,6 @@ export function PageViewerPage() {
     setDraft(displayed(line.corrected_text ?? line.text ?? ''))
   }
 
-  // Every reading on offer for the page, read again after the server moved one.
-  const reloadCandidates = useCallback(async () => {
-    const requested = pageId
-    if (!requested) return
-    const res = await getPageCandidates(Number(requested))
-    if (routePageId.current === requested) setCandidates(res.candidates)
-  }, [pageId])
-
   // A refused save is not an error to show and forget: the other person's reading is
   // in the response, so offer the choice instead of silently overwriting either. What was
   // stored comes back, so whatever follows the save works on the line as it now is.
@@ -2571,6 +2588,7 @@ export function PageViewerPage() {
     const list = reviewMode ? reviewLines : stage === 'element' ? listLines : sortedPageLines
     const at = list.findIndex((l) => l.id === line.id)
     if (canCheck) void toggleLineChecked(line, true)
+    else if (canTick) void toggleLineDone(line, true)
     if (reviewMode) return gotoQueued(1)
     if (at !== -1 && at + 1 < list.length) return activateLine(list[at + 1].id)
     // Last line of the page: on to the next one, first line focused. Within an element the
@@ -3527,14 +3545,27 @@ export function PageViewerPage() {
     <>
       {/* In a label of its own, so a touch screen's margin round it takes the tap too. */}
       <label onClick={(e) => e.stopPropagation()} className="flex shrink-0 cursor-pointer items-center">
-        <input
-          type="checkbox"
-          checked={line.checked}
-          disabled={!canCheck}
-          onChange={(e) => toggleLineChecked(line, e.target.checked)}
-          title={canCheck || line.checked ? 'Checked' : 'Waiting for an Editor to check it'}
-          className="cursor-pointer accent-accent disabled:cursor-default"
-        />
+        {line.keyer_done !== undefined ? (
+          <input
+            type="checkbox"
+            data-testid="keyer-tick"
+            aria-label="Done with this line"
+            checked={line.keyer_done}
+            disabled={!canTick}
+            onChange={(e) => toggleLineDone(line, e.target.checked)}
+            title="Your own tick: done with this line. Nobody else sees it, and it does not check the line"
+            className="cursor-pointer accent-series-7 disabled:cursor-default"
+          />
+        ) : (
+          <input
+            type="checkbox"
+            checked={line.checked}
+            disabled={!canCheck}
+            onChange={(e) => toggleLineChecked(line, e.target.checked)}
+            title={canCheck || line.checked ? 'Checked' : 'Waiting for an Editor to check it'}
+            className="cursor-pointer accent-accent disabled:cursor-default"
+          />
+        )}
       </label>
       {editingId === line.id ? (
         // A textarea, not an input: a long line is shown wrapped over as many rows as it
@@ -4758,7 +4789,7 @@ export function PageViewerPage() {
                 {page && job && (
                   <PageReview pageId={page.id} review={page.review} keying={page.keying} me={user ?? ''}
                               assignees={page.keying?.keyers ?? (pageAssignee ? [pageAssignee] : [])}
-                              canReview={canCheck} unchecked={uncheckedLines}
+                              canReview={canCheck} unchecked={uncheckedLines} unticked={untickedLines}
                               onChange={(review) => {
                                 setPage((p) => (p ? { ...p, review } : p))
                                 // A keyer's hand-in may have the keyings compared, which writes the lines.

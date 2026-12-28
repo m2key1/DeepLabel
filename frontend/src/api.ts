@@ -358,6 +358,8 @@ export interface Line {
   /** Who settled it: null or 'human' for a person, 'align' for a matched transcription,
    *  'llm' for language models agreeing among themselves. */
   check_source: 'human' | 'align' | 'llm' | null
+  /** Whether the keyer looking at the line ticked it as done (#232); only a keyer is told. */
+  keyer_done?: boolean
   /** Which model read `text`, so that read can be offered back under its name. */
   text_author: string
   /** How many distinct language models read this line the same way. */
@@ -3228,6 +3230,11 @@ export function setLineChecked(lineId: number, checked: boolean, orientation?: n
   // Checking persists any pending manual rotation (undefined = leave orientation as-is).
   return request(`/api/lines/${lineId}`,
     json('PATCH', orientation === undefined ? { checked } : { checked, orientation }))
+}
+
+/** A keyer's own tick that they are done with a line, which is no check. */
+export function setLineKeyerDone(lineId: number, done: boolean): Promise<Line> {
+  return request(`/api/lines/${lineId}`, json('PATCH', { keyer_done: done }))
 }
 
 /** `revision` is the one the line was loaded at; given, the delete is refused with 409 if

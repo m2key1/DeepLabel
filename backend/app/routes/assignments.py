@@ -38,10 +38,11 @@ def set_keying(job_id: str, body: Keying, conn=Depends(get_db), user: dict = Dep
             'DELETE FROM page_assignees WHERE page_id IN (SELECT id FROM pages WHERE job_id = ?) '
             'AND username != (SELECT MIN(a2.username) FROM page_assignees a2 '
             'WHERE a2.page_id = page_assignees.page_id)', (job_id,))
-        conn.execute(
-            'DELETE FROM keyings WHERE line_id IN ('
-            '  SELECT l.id FROM lines l JOIN elements e ON e.id = l.element_id '
-            '  JOIN pages p ON p.id = e.page_id WHERE p.job_id = ?)', (job_id,))
+        for table in ('keyings', 'keying_ticks'):
+            conn.execute(
+                f'DELETE FROM {table} WHERE line_id IN ('
+                '  SELECT l.id FROM lines l JOIN elements e ON e.id = l.element_id '
+                '  JOIN pages p ON p.id = e.page_id WHERE p.job_id = ?)', (job_id,))
     conn.commit()
     page_rows.forget_counts(conn, job_id)
     return {'double_keying': body.double_keying, 'from_empty': body.from_empty}

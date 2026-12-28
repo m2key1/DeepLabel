@@ -824,6 +824,12 @@ CREATE TABLE IF NOT EXISTS keyings (
     at TEXT NOT NULL,
     PRIMARY KEY (line_id, username)
 );
+-- The lines a keyer ticked as done with (#232): for that keyer's eyes, and no check.
+CREATE TABLE IF NOT EXISTS keying_ticks (
+    line_id INTEGER NOT NULL REFERENCES lines(id) ON DELETE CASCADE,
+    username TEXT NOT NULL,
+    PRIMARY KEY (line_id, username)
+);
 -- An Editor's word on a page (#36): 'signed_off', or 'sent_back' to its assignee with a note.
 -- A sign-off holds only while every line is checked: see SIGN_OFF_LAPSES.
 CREATE TABLE IF NOT EXISTS page_reviews (
@@ -1726,12 +1732,13 @@ def forget_unreached(conn) -> None:
     # A send-back was said to the person who had the page (#36).
     conn.execute("DELETE FROM page_reviews WHERE state = 'sent_back' AND NOT EXISTS ("
                  '  SELECT 1 FROM page_assignees a WHERE a.page_id = page_reviews.page_id)')
-    # Drop keyings belonging to people who no longer hold that page.
-    conn.execute(
-        'DELETE FROM keyings WHERE NOT EXISTS ('
-        '  SELECT 1 FROM lines l JOIN elements e ON e.id = l.element_id '
-        '  JOIN page_assignees a ON a.page_id = e.page_id '
-        '  WHERE l.id = keyings.line_id AND a.username = keyings.username)')
+    # Drop keyings and ticks belonging to people who no longer hold that page.
+    for table in ('keyings', 'keying_ticks'):
+        conn.execute(
+            f'DELETE FROM {table} WHERE NOT EXISTS ('
+            '  SELECT 1 FROM lines l JOIN elements e ON e.id = l.element_id '
+            '  JOIN page_assignees a ON a.page_id = e.page_id '
+            f'  WHERE l.id = {table}.line_id AND a.username = {table}.username)')
 
 
 # The people a dataset belongs to: its creator, its workspace's members and whoever was given

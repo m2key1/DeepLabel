@@ -26,6 +26,8 @@ interface PageReviewProps {
   canReview: boolean
   /** Lines on the page still waiting for a check, which a sign-off waits for. */
   unchecked: number
+  /** Lines the keyer looking at the page has not ticked as done; 0 for anyone else. */
+  unticked: number
   onChange: (review: Review) => void
   onError: (message: string) => void
 }
@@ -37,7 +39,7 @@ interface PageReviewProps {
  *  A double-keyed page (#37) is handed in by each of its two keyers, and only then reviewed;
  *  a Manager or an Editor who did not key it settles what they disagree on rather than sending it back. */
 export function PageReview({
-  pageId, review, keying, me, assignees, canReview, unchecked, onChange, onError,
+  pageId, review, keying, me, assignees, canReview, unchecked, unticked, onChange, onError,
 }: PageReviewProps) {
   const [busy, setBusy] = useState(false)
   const [sendingBack, setSendingBack] = useState(false)
@@ -61,6 +63,10 @@ export function PageReview({
   const notChecked = `${unchecked} line${unchecked === 1 ? '' : 's'} on this page ${
     unchecked === 1 ? 'is' : 'are'} not checked yet`
   const signOff = () => (unchecked > 0 ? onError(notChecked) : act(() => reviewPage(pageId, 'signed_off')))
+  const handIn = () => {
+    if (unticked > 0 && !window.confirm(`${unticked} line${unticked === 1 ? ' is' : 's are'} not ticked as done yet. Hand in anyway?`)) return
+    void act(() => handInPage(pageId, true))
+  }
   const answerable = canReview && !beingKeyed && (state === null || state === 'handed_in')
   const handable = keying ? beingKeyed : state !== 'signed_off'
   const otherKeyer = keying?.keyers.find((name) => name !== me)
@@ -86,7 +92,7 @@ export function PageReview({
           </span>
         )}
         {mine && handable && !handedIn && (state === null || state === 'sent_back' || state === 'partly_handed_in') && (
-          <Button size="xs" variant="primary" disabled={busy} onClick={() => act(() => handInPage(pageId, true))}
+          <Button size="xs" variant="primary" disabled={busy} onClick={handIn}
                   title="Say the page is done, for an Editor to sign off">
             Hand in
           </Button>

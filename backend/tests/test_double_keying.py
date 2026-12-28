@@ -89,6 +89,12 @@ def lines_seen(api, headers, page_id=11, job_id='j1') -> dict[int, tuple]:
             for element in response.json()['elements'] for line in element['lines']}
 
 
+def done_seen(api, headers, page_id=11) -> dict[int, bool | None]:
+    """Each line's tick as this person is shown it; None where they are told of none."""
+    elements = api.get(f'/api/jobs/j1/pages/{page_id}', headers=headers).json()['elements']
+    return {line['id']: line.get('keyer_done') for element in elements for line in element['lines']}
+
+
 def readings_seen(api, headers, page_id=11) -> list[tuple]:
     response = api.get(f'/api/pages/{page_id}/candidates', headers=headers)
     assert response.status_code == 200, response.text
@@ -390,6 +396,99 @@ class TestKeyingBlind:
         assert shown['corrected_text'] == 'Johann Mayer'
         assert line(conn, 1001) == (nfd('Johann Mayer'), 'lena', 0, None)
         assert conn.execute('SELECT COUNT(*) FROM keyings').fetchone()[0] == 0
+
+
+class TestTickingLinesAsDone:
+    """A keyer's own mark for how far they are (#232, decision 432): no check, and nobody else's."""
+
+    def test_a_keyer_ticks_a_line_and_takes_the_tick_off(self, client):
+        api, conn = client
+
+        ticked = api.patch('/api/lines/1001', headers=LENA, json={'keyer_done': True})
+        shown = done_seen(api, LENA)
+        unticked = api.patch('/api/lines/1001', headers=LENA, json={'keyer_done': False})
+
+        assert (ticked.status_code, ticked.json()['keyer_done'], ticked.json()['checked']) == (200, True, False)
+        assert shown == {1001: True, 1002: False, 1003: False, 1004: False}
+        assert (unticked.status_code, unticked.json()['keyer_done']) == (200, False)
+        assert done_seen(api, LENA) == {1001: False, 1002: False, 1003: False, 1004: False}
+        assert line(conn, 1001) == (None, None, 0, None)
+
+    def test_only_its_keyer_sees_a_tick(self, client):
+        api, _ = client
+        api.patch('/api/lines/1001', headers=LENA, json={'keyer_done': True})
+
+        assert done_seen(api, BEN) == {1001: False, 1002: False, 1003: False, 1004: False}
+        assert done_seen(api, RITA) == {1001: None, 1002: None, 1003: None, 1004: None}
+
+    def test_new_text_takes_the_tick_off_unless_it_comes_with_one(self, client):
+        api, _ = client
+        api.patch('/api/lines/1001', headers=LENA, json={'keyer_done': True})
+        api.patch('/api/lines/1002', headers=LENA, json={'keyer_done': True})
+
+        key(api, LENA, 1001, 'Johann Mayer')
+        api.patch('/api/lines/1002', headers=LENA, json={'corrected_text': 'Maria Höfer', 'keyer_done': True})
+
+        assert done_seen(api, LENA) == {1001: False, 1002: True, 1003: False, 1004: False}
+
+    def test_ticks_do_not_change_how_the_keyings_compare(self, client):
+        api, conn = client
+        key(api, LENA, 1002, 'Maria Höfer')
+        for line_id in (1001, 1002):
+            api.patch(f'/api/lines/{line_id}', headers=LENA, json={'keyer_done': True})
+            api.patch(f'/api/lines/{line_id}', headers=BEN, json={'keyer_done': True})
+        hand_in(api, LENA, 11)
+        hand_in(api, BEN, 11)
+
+        assert [line(conn, line_id)[2:] for line_id in (1001, 1002, 1003)] == [(1, 'keyed'), (0, None), (1, 'keyed')]
+
+    def test_no_tick_once_both_are_in(self, client):
+        api, _ = client
+        api.patch('/api/lines/1001', headers=LENA, json={'keyer_done': True})
+        hand_in(api, LENA, 11)
+        hand_in(api, BEN, 11)
+
+        late = api.patch('/api/lines/1002', headers=LENA, json={'keyer_done': True})
+
+        assert (late.status_code, late.json()['detail']) == (
+            403, 'Both keyings are in: the page waits for a Manager or an Editor who did not key it')
+        assert done_seen(api, LENA) == {1001: True, 1002: False, 1003: False, 1004: False}
+
+    def test_only_a_keyer_of_the_page_ticks_its_lines(self, client):
+        api, conn = client
+
+        refused = api.patch('/api/lines/1001', headers=RITA, json={'keyer_done': True})
+
+        assert (refused.status_code, refused.json()['detail']) == (400, 'Only a keyer of the page ticks its lines as done')
+        assert conn.execute('SELECT COUNT(*) FROM keying_ticks').fetchone()[0] == 0
+
+    def test_a_keyer_taken_off_the_page_leaves_no_ticks(self, client):
+        api, conn = client
+        api.patch('/api/lines/1001', headers=LENA, json={'keyer_done': True})
+        api.patch('/api/lines/1001', headers=BEN, json={'keyer_done': True})
+
+        api.put('/api/jobs/j1/assignments', headers=ANNA, json={'assignee': 'lena', 'second_keyer': 'mia', 'numbers': [1]})
+
+        assert [tuple(row) for row in conn.execute('SELECT line_id, username FROM keying_ticks')] == [(1001, 'lena')]
+
+    def test_a_keyer_taken_out_of_the_workspace_leaves_no_ticks(self, client):
+        api, conn = client
+        api.patch('/api/lines/1001', headers=LENA, json={'keyer_done': True})
+        api.patch('/api/lines/1001', headers=BEN, json={'keyer_done': True})
+
+        conn.execute("DELETE FROM group_assignees WHERE username = 'ben'")
+        store.forget_unreached(conn)
+
+        assert [tuple(row) for row in conn.execute('SELECT line_id, username FROM keying_ticks')] == [(1001, 'lena')]
+
+    def test_turning_double_keying_off_clears_the_ticks(self, client):
+        api, conn = client
+        api.patch('/api/lines/1001', headers=LENA, json={'keyer_done': True})
+
+        response = api.put('/api/jobs/j1/keying', headers=ANNA, json={'double_keying': False, 'from_empty': False})
+
+        assert response.status_code == 200
+        assert conn.execute('SELECT COUNT(*) FROM keying_ticks').fetchone()[0] == 0
 
 
 class TestComparingTheKeyings:

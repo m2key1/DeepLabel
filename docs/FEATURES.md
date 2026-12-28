@@ -865,7 +865,10 @@ polygons) and *line tracing* (boundary lines, open or closed).
   key each page** in **Assign pages…** and gives each page two keyers. Each keyer types the text
   alone: the other's typing stays hidden, and so do the readings and the corpus text, and the boxes
   and lines are fixed for them. **Keyers start from empty lines** hides the recognised text too;
-  otherwise both start from it, which is faster but lets through a misreading both overlook. Once
+  otherwise both start from it, which is faster but lets through a misreading both overlook. A
+  keyer can tick the lines they are done with, by the box or with Shift+Enter: the tick has a colour
+  of its own, only that keyer sees it, and it neither checks the line nor counts in the comparison.
+  **Hand in** asks first while lines are unticked. Once
   both have pressed **Hand in**, the lines they typed alike - spacing and Unicode form aside; case,
   quotes and dashes count - are checked, and every other line waits for an independent reviewer
   (a Manager, an Admin, or a third Editor who did not key that page) with both versions offered

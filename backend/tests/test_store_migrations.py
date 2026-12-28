@@ -87,12 +87,14 @@ class TestMigrations:
         store.connect(db).close()
         raw = sqlite3.connect(db)
         raw.execute('DROP TABLE IF EXISTS keyings')
+        raw.execute('DROP TABLE IF EXISTS keying_ticks')
         raw.commit()
         raw.close()
         strip_column(db, 'jobs', self.ORIGINAL_COLUMNS['jobs'])
 
         conn = store.connect(db)
         assert cols(conn, 'keyings') == {'line_id', 'username', 'text', 'at'}
+        assert cols(conn, 'keying_ticks') == {'line_id', 'username'}
         assert cols(conn, 'jobs') >= {'double_keying', 'keying_from_empty'}
         conn.close()
 

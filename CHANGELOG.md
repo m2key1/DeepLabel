@@ -13,6 +13,8 @@ the version in the app's footer opens.
 - **Store the run in** in the training form: a cluster run keeps its data in a project folder or in
   the home folder, with the free space shown, and is refused before the upload if it does not
   fit (#231).
+- On a double-keyed page each keyer can tick the lines they are done with. The tick has its own
+  colour, only that keyer sees it and it is no check; handing in with lines unticked asks first (#232).
 - **Finger** switch in the page and the map editor for a tablet without a pen: one finger draws and
   selects, two fingers move and zoom (#229).
 - The editors' touch buttons carry an icon beside their name, three to a row (#229).
@@ -213,6 +215,8 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- A reviewer who has a double-keyed page open is offered both versions of a line as soon as the
+  second keyer hands in, without a reload (#234).
 - Taking the OCR model's own reading from a line's list offers the typed correction back, as taking
   any other reading does (#225).
 - Double-keying from empty lines no longer checks a line neither keyer typed as an empty one: it

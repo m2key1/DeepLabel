@@ -23,6 +23,8 @@ def decomposed(text: str | None) -> str | None:
 class LinePatch(BaseModel):
     corrected_text: str | None = None
     checked: bool | None = None
+    # A keyer's own tick that they are done with the line (#232); no check.
+    keyer_done: bool | None = None
     polygon: list[list[float]] | None = None
     orientation: int | None = None
     # The revision the client loaded; refused with 409 if someone saved since.
@@ -42,6 +44,8 @@ def patch_line(line_id: int, body: LinePatch, conn=Depends(get_db), user: str = 
     page_id = keying.page_of(conn, 'line', line_id)
     if keying.role(conn, page_id, auth['username']):
         return _key(conn, page_id, line_id, body, auth)
+    if body.keyer_done is not None:
+        raise HTTPException(400, 'Only a keyer of the page ticks its lines as done')
     row = line_row(conn, line_id)
     if row is None:
         raise HTTPException(404)
@@ -90,7 +94,7 @@ def reshape_line(conn, line_id: int, row, polygon: list) -> None:
 
 
 def _key(conn, page_id: int, line_id: int, body: LinePatch, auth: dict) -> dict:
-    """A keyer's save (#37): their text alone, kept apart from the line and shown to them. Locked
+    """A keyer's save (#37): their text and their tick alone, kept apart from the line and shown to them. Locked
     before it looks, so it cannot land after the other keyer's hand-in has compared the page."""
     store.write_lock(conn)
     if body.polygon is not None or body.orientation is not None or body.checked:
@@ -99,7 +103,10 @@ def _key(conn, page_id: int, line_id: int, body: LinePatch, auth: dict) -> dict:
         raise HTTPException(403, keying.KEYED)
     if 'corrected_text' in body.model_fields_set:
         keying.type_text(conn, line_id, auth['username'], body.corrected_text)
-        conn.commit()
+    # As with a check, new text is not done with unless the save says so.
+    if body.keyer_done is not None or 'corrected_text' in body.model_fields_set:
+        keying.tick(conn, line_id, auth['username'], bool(body.keyer_done))
+    conn.commit()
     return keying.lens(conn, page_id, auth['username'])(serializers.get_line(conn, line_id))
 
 

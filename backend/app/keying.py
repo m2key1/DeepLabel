@@ -100,6 +100,15 @@ def type_text(conn, line_id: int, username: str, text: str | None) -> None:
                  (line_id, username, text))
 
 
+def tick(conn, line_id: int, username: str, done: bool) -> None:
+    """A keyer's own mark that they are done with a line (#232): no check, seen by nobody else and
+    left out of the comparison."""
+    if done:
+        conn.execute('INSERT OR IGNORE INTO keying_ticks (line_id, username) VALUES (?, ?)', (line_id, username))
+    else:
+        conn.execute('DELETE FROM keying_ticks WHERE line_id = ? AND username = ?', (line_id, username))
+
+
 def blind(conn, page_id: int, username: str) -> bool:
     """Whether this person sees the page through their own keying: a keyer does until it is
     signed off."""
@@ -125,10 +134,13 @@ def lens(conn, page_id: int, username: str):
     typed = dict(conn.execute(
         'SELECT k.line_id, k.text FROM keyings k JOIN lines l ON l.id = k.line_id '
         'JOIN elements e ON e.id = l.element_id WHERE e.page_id = ? AND k.username = ?', (page_id, username)).fetchall())
+    ticked = {row[0] for row in conn.execute(
+        'SELECT k.line_id FROM keying_ticks k JOIN lines l ON l.id = k.line_id '
+        'JOIN elements e ON e.id = l.element_id WHERE e.page_id = ? AND k.username = ?', (page_id, username))}
 
     def through(line: dict) -> dict:
         seen = {**line, 'llm_agree_count': 0, 'checked': False, 'check_source': None,
-                'corrected_by': None, 'needs_ocr': False}
+                'corrected_by': None, 'needs_ocr': False, 'keyer_done': line['id'] in ticked}
         if from_empty:
             seen.update(text='', confidence=None, conf_profile=None, text_author='', corrected_text=None)
         if line['id'] in typed:
@@ -202,8 +214,9 @@ def being_typed(conn, job_id: str) -> int:
 
 
 def drop(conn, page_id: int, usernames: list[str]) -> None:
-    """Forget what people no longer keying the page typed on it."""
-    conn.executemany('DELETE FROM keyings WHERE username = ? AND line_id IN (SELECT l.id FROM lines l '
-                     'JOIN elements e ON e.id = l.element_id WHERE e.page_id = ?)',
-                     [(username, page_id) for username in usernames])
+    """Forget what people no longer keying the page typed and ticked on it."""
+    for table in ('keyings', 'keying_ticks'):
+        conn.executemany(f'DELETE FROM {table} WHERE username = ? AND line_id IN (SELECT l.id FROM lines l '
+                         'JOIN elements e ON e.id = l.element_id WHERE e.page_id = ?)',
+                         [(username, page_id) for username in usernames])
 
