@@ -1008,6 +1008,8 @@ export function TileEditorPage() {
     const [keep, ...drop] = picked
     pushTile({ patch: [{ region: keep, points: geom.points, holes: geom.holes }], delete: drop }, 'Merge')
     setMergeSet(new Set())
+    // Left on, the next tap would gather that shape with the one just merged.
+    setMultiToggle(false)
     setSelectedId(keep.id)
   }, [mergeSet, regions, tileW, tileH, flash, pushTile])
 
@@ -2040,7 +2042,7 @@ export function TileEditorPage() {
     : tool === 'draw' ? 'trace with the pen or tap each corner - fingers move and zoom'
     : cutArmed ? 'tap the selected line where it should be cut'
     : draft?.redraw ? 'tap points, then another dot of the outline to finish'
-    : mergeSet.size ? `${mergeSet.size} gathered`
+    : mergeSet.size ? `${mergeSet.size} gathered${mergeSet.size > 1 ? ' - Merge makes them one' : ''}`
     : 'tap to select, drag to move - fingers move and zoom'
   const sentence = coarse ? touchSentence : tool === 'hand'
     ? 'Hand - drag to move the tile; holding Space does the same in any tool'
@@ -2143,6 +2145,30 @@ export function TileEditorPage() {
                       </Toggle>
                     </>
                   )}
+                  <div className="flex w-full gap-1">
+                    <Button
+                      size="xs"
+                      data-testid="tile-merge"
+                      title="Merge the shapes picked with Multi into one"
+                      disabled={mergeSet.size < 2}
+                      onClick={mergeGathered}
+                      className="flex-1 text-[11px]"
+                    >
+                      Merge
+                    </Button>
+                    {lineJob && (
+                      <Toggle
+                        on={cutArmed}
+                        data-testid="tile-cut"
+                        title="Cut the selected line: tap where it should be cut"
+                        disabled={!cutArmed && (!selected || !isLine(selected) || mergeSet.size > 1)}
+                        onClick={toggleCut}
+                        className="flex-1 justify-center text-[11px]"
+                      >
+                        Cut
+                      </Toggle>
+                    )}
+                  </div>
                 </>
               )}
               {((draft && draft.pts.length >= (isRingDraft(draft) ? 3 : 2)) || (areaDraft && areaDraft.length >= 3)) && (

@@ -560,8 +560,11 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
     const outline = page.getByTestId('transcript-highlight').locator('polygon')
     await expect(page.getByTestId('transcript-scan').first()).toBeVisible()
     await expect(outline).toHaveCount(0)
-    await page.getByTestId('transcript-line').nth(1).tap()
-    await expect(outline).toHaveCount(1)
+    // The emulated tablet has a mouse as well, whose resting place can undo the first tap.
+    await expect(async () => {
+      await page.getByTestId('transcript-line').nth(1).tap()
+      await expect(outline).toHaveCount(1, { timeout: 1000 })
+    }).toPass()
   })
 
   test('on a touch screen every control is a target 36 px across', async ({ page }) => {

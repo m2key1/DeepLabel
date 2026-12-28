@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 import { getPageDetail, jobPageIds, seedCompletedJob, uniqueName } from '../helpers/api'
 import { LANDSCAPE, center, clickAt, enterEditMode, openViewer } from '../helpers/viewer'
-import { openTileEditor, seedMapJob, tileIds, tileRegions } from '../helpers/map'
+import { openTileEditor, roundPoints, seedMapJob, tileIds, tileRegions } from '../helpers/map'
 
 /** Dispatch a real PointerEvent sequence with the requested pointerType ('pen' | 'touch' | 'mouse')
  *  on the element underneath the coordinates, honoring pointer capture. */
@@ -57,6 +57,18 @@ async function penStep(page: Page, type: 'pointerdown' | 'pointermove' | 'pointe
   }, { type, x, y })
 }
 
+/** Where the scan lies once it has stopped moving: opening the editor re-frames it. */
+async function restingBox(page: Page, testId: string) {
+  const measure = async () => (await page.getByTestId(testId).boundingBox())!
+  let box = await measure()
+  await expect.poll(async () => {
+    const before = box
+    box = await measure()
+    return box !== null && JSON.stringify(box) === JSON.stringify(before)
+  }, { intervals: [250] }).toBe(true)
+  return box
+}
+
 const linesOf = async (jobId: string, pageId: number) =>
   (await getPageDetail(jobId, pageId)).elements.flatMap((e) => e.lines)
 
@@ -74,7 +86,7 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     const initialCount = (await getPageDetail(jobId, pageId)).elements.length
     await page.locator('[data-testid="pen-pill"][data-class="Paragraph"]').click()
 
-    const box = (await page.getByTestId('overlay-box').boundingBox())!
+    const box = await restingBox(page, 'overlay-box')
     const at = (nx: number, ny: number): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
 
     // 1. Finger/touch drag must pan (never draw a box).
@@ -83,7 +95,7 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     expect((await getPageDetail(jobId, pageId)).elements.length).toBe(initialCount)
 
     // Re-measure overlay box after touch pan.
-    const box2 = (await page.getByTestId('overlay-box').boundingBox())!
+    const box2 = await restingBox(page, 'overlay-box')
     const at2 = (nx: number, ny: number): [number, number] => [box2.x + nx * box2.width, box2.y + ny * box2.height]
 
     // 2. Apple Pencil ('pen') draws a Paragraph box, even if a palm touch lands mid-stroke.
@@ -131,7 +143,7 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     await enterEditMode(page)
     const before = await linesOf(jobId, pageId)
     await page.getByTestId('line-pen-box').click()
-    const box = (await page.getByTestId('overlay-box').boundingBox())!
+    const box = await restingBox(page, 'overlay-box')
     const at = (nx: number, ny: number): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
 
     await penStep(page, 'pointerdown', at(0.02, 0.6))
@@ -166,7 +178,7 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     await enterEditMode(page)
     const before = await linesOf(jobId, pageId)
     await page.getByTestId('line-pen-box').click()
-    const box = (await page.getByTestId('overlay-box').boundingBox())!
+    const box = await restingBox(page, 'overlay-box')
     const at = (nx: number, ny: number): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
 
     await pointerStroke(page, [at(0.02, 0.6), at(0.05, 0.6), at(0.09, 0.6)], 'pen')
@@ -188,7 +200,7 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     await enterEditMode(page)
     const before = await linesOf(jobId, pageId)
     await page.getByTestId('line-pen-polygon').click()
-    const box = (await page.getByTestId('overlay-box').boundingBox())!
+    const box = await restingBox(page, 'overlay-box')
     const at = (nx: number, ny: number): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
 
     await pointerStroke(page, [at(0.02, 0.6), at(0.06, 0.6), at(0.06, 0.7), at(0.02, 0.7), at(0.02, 0.6)], 'pen')
@@ -224,7 +236,7 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     const [pageId] = await jobPageIds(jobId)
     await openViewer(page, jobId, pageId)
     await enterEditMode(page)
-    const box = (await page.getByTestId('overlay-box').boundingBox())!
+    const box = await restingBox(page, 'overlay-box')
     const at = (nx: number, ny: number): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
     const units = (testId: string) => page.getByTestId(testId).evaluate((el) => {
       const { width, height } = (el as SVGGraphicsElement).getBBox()
@@ -248,7 +260,7 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     const [tileId] = await tileIds(jobId)
     await openTileEditor(page, jobId, tileId)
 
-    const box = (await page.getByTestId('tile-canvas').boundingBox())!
+    const box = await restingBox(page, 'tile-canvas')
     const at = (nx: number, ny: number): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
 
     // 1. Finger/touch tap & drag must NOT place draft points or draw regions.
@@ -258,7 +270,7 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     expect((await tileRegions(jobId, tileId)).length).toBe(0)
 
     // Re-measure canvas after touch pan.
-    const box2 = (await page.getByTestId('tile-canvas').boundingBox())!
+    const box2 = await restingBox(page, 'tile-canvas')
     const at2 = (nx: number, ny: number): [number, number] => [box2.x + nx * box2.width, box2.y + ny * box2.height]
 
     // 2. Pen taps place polygon vertices, and Finish shape button commits without right-click.
@@ -290,6 +302,107 @@ test.describe('iPad Apple Pencil drawing and touch palm rejection', () => {
     await pointerStroke(page, [[vBox.x + vBox.width / 2, vBox.y + vBox.height / 2]], 'pen')
     await expect.poll(async () => (await tileRegions(jobId, tileId))[0].points.length).toBe(4)
   })
+
+  test('Page viewer: Merge joins the lines picked with Multi, and Cut cuts the selected one, without a key (#228)', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('iPad merge and cut'), 1, LANDSCAPE)
+    const [pageId] = await jobPageIds(jobId)
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    const paragraph = async () =>
+      (await getPageDetail(jobId, pageId)).elements.find((e) => e.class_name === 'Paragraph')!.lines
+    const [first, second, third] = await paragraph()
+    const box = await restingBox(page, 'overlay-box')
+    const at = ([nx, ny]: [number, number]): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
+    const near = (ring: [number, number][]) => ring.map(([x, y]) => [expect.closeTo(x, 2), expect.closeTo(y, 2)])
+    const merge = page.getByTestId('merge-selection')
+    const cut = page.getByTestId('toggle-cut')
+
+    await expect(merge).toBeDisabled()
+    await expect(cut).toBeDisabled()
+    await pointerStroke(page, [at(center(first.polygon))], 'pen')
+    await expect(cut).toBeEnabled()
+    await expect(merge).toBeDisabled()
+
+    await page.getByTestId('toggle-multi-select').click()
+    await pointerStroke(page, [at(center(second.polygon))], 'pen')
+    await expect(cut).toBeDisabled()
+    await merge.click()
+    await expect.poll(async () => (await paragraph()).map((l) => l.id)).toEqual([first.id, third.id])
+    const [tl, tr] = first.polygon
+    const [, , br, bl] = second.polygon
+    const merged = (await paragraph())[0].polygon
+    expect(merged).toHaveLength(4)
+    expect(merged).toEqual(expect.arrayContaining(near([tl, tr, br, bl])))
+    await expect(merge).toBeDisabled()
+    await expect(page.getByTestId('toggle-multi-select')).toHaveAttribute('aria-pressed', 'false')
+
+    // A second tap on Cut puts the scissors away again.
+    await pointerStroke(page, [at(center(third.polygon))], 'pen')
+    await cut.click()
+    await expect(cut).toHaveAttribute('aria-pressed', 'true')
+    await cut.click()
+    await expect(cut).toHaveAttribute('aria-pressed', 'false')
+
+    await cut.click()
+    const [x, y] = center(third.polygon)
+    await pointerStroke(page, [at([x, y - 0.08]), at([x, y]), at([x, y + 0.08])], 'pen')
+    await expect.poll(async () => (await paragraph()).length).toBe(3)
+    const [a, b, c, d] = third.polygon
+    expect((await paragraph()).find((l) => l.id === third.id)!.polygon).toEqual(near([a, [x, b[1]], [x, c[1]], d]))
+    await expect(cut).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  test('Tile editor: Merge joins the polygons picked with Multi, and polygons offer no Cut (#228)', async ({ page }) => {
+    const jobId = await seedMapJob(uniqueName('iPad tile merge'))
+    const [tileId] = await tileIds(jobId)
+    await openTileEditor(page, jobId, tileId)
+    const box = await restingBox(page, 'tile-canvas')
+    const at = ([nx, ny]: readonly [number, number]): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
+    const shapes = [
+      [[0.2, 0.2], [0.6, 0.2], [0.6, 0.6], [0.2, 0.6]],
+      [[0.5, 0.5], [0.8, 0.5], [0.8, 0.8], [0.5, 0.8]],
+    ] as [number, number][][]
+    for (const [i, shape] of shapes.entries()) {
+      for (const pt of shape) await pointerStroke(page, [at(pt)], 'pen')
+      await page.getByTestId('tile-finish-draft').click()
+      await expect.poll(async () => (await tileRegions(jobId, tileId)).length).toBe(i + 1)
+    }
+    const [first] = await tileRegions(jobId, tileId)
+
+    await page.getByTestId('tool-select').click()
+    const merge = page.getByTestId('tile-merge')
+    await expect(merge).toBeDisabled()
+    await expect(page.getByTestId('tile-cut')).toHaveCount(0)
+    await pointerStroke(page, [at([0.35, 0.35])], 'pen')
+    await page.getByTestId('tile-toggle-multi').click()
+    await pointerStroke(page, [at([0.7, 0.7])], 'pen')
+    await merge.click()
+
+    await expect.poll(async () => (await tileRegions(jobId, tileId)).map((r) => r.id)).toEqual([first.id])
+    const sorted = (ring: [number, number][]) => [...ring].sort((p, q) => p[0] - q[0] || p[1] - q[1])
+    expect(sorted(roundPoints((await tileRegions(jobId, tileId))[0].points))).toEqual(sorted([
+      [0.2, 0.2], [0.6, 0.2], [0.6, 0.5], [0.8, 0.5], [0.8, 0.8], [0.5, 0.8], [0.5, 0.6], [0.2, 0.6],
+    ]))
+    await expect(page.getByTestId('tile-toggle-multi')).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  test('Tile editor: Cut cuts the selected traced line where the pen taps (#228)', async ({ page }) => {
+    const jobId = await seedMapJob(uniqueName('iPad tile cut'), 1, 'map_lines')
+    const [tileId] = await tileIds(jobId)
+    await openTileEditor(page, jobId, tileId)
+    const box = await restingBox(page, 'tile-canvas')
+    const at = (nx: number, ny: number): [number, number] => [box.x + nx * box.width, box.y + ny * box.height]
+    for (const x of [0.2, 0.8]) await pointerStroke(page, [at(x, 0.3)], 'pen')
+    await page.getByTestId('tile-finish-draft').click()
+    await expect.poll(async () => (await tileRegions(jobId, tileId)).length).toBe(1)
+
+    await page.getByTestId('tool-select').click()
+    await page.getByTestId('tile-cut').click()
+    await pointerStroke(page, [at(0.5, 0.3)], 'pen')
+    await expect.poll(async () => (await tileRegions(jobId, tileId)).map((r) => roundPoints(r.points)))
+      .toEqual([[[0.2, 0.3], [0.5, 0.3]], [[0.5, 0.3], [0.8, 0.3]]])
+    await expect(page.getByTestId('tile-cut')).toHaveAttribute('aria-pressed', 'false')
+  })
 })
 
 test.describe('Without a touch screen', () => {
@@ -303,7 +416,7 @@ test.describe('Without a touch screen', () => {
     const lineCount = async () => (await getPageDetail(jobId, pageId)).elements.reduce((n, e) => n + e.lines.length, 0)
 
     await expect(page.getByTestId('tool-select')).toBeVisible()
-    for (const toggle of ['toggle-multi-select', 'toggle-free-reshape', 'toggle-snap-angle']) {
+    for (const toggle of ['toggle-multi-select', 'toggle-free-reshape', 'toggle-snap-angle', 'merge-selection', 'toggle-cut']) {
       await expect(page.getByTestId(toggle)).toHaveCount(0)
     }
     await page.getByTestId('tool-erase').click()
@@ -327,7 +440,7 @@ test.describe('Without a touch screen', () => {
     const jobId = await seedMapJob(uniqueName('Desktop Tile Editor'))
     const [tileId] = await tileIds(jobId)
     await openTileEditor(page, jobId, tileId)
-    const box = (await page.getByTestId('tile-canvas').boundingBox())!
+    const box = await restingBox(page, 'tile-canvas')
 
     for (const [x, y] of [[0.2, 0.2], [0.6, 0.2], [0.6, 0.6]]) await page.mouse.click(box.x + x * box.width, box.y + y * box.height)
     await expect(page.getByTestId('draft-dot')).toHaveCount(3)
@@ -336,7 +449,7 @@ test.describe('Without a touch screen', () => {
 
     await page.getByTestId('tool-select').click()
     await expect(page.getByTestId('vertex-handle')).toHaveCount(3)
-    for (const control of ['tile-toggle-multi', 'tile-add-vertex', 'tile-remove-vertex']) {
+    for (const control of ['tile-toggle-multi', 'tile-add-vertex', 'tile-remove-vertex', 'tile-merge']) {
       await expect(page.getByTestId(control)).toHaveCount(0)
     }
   })

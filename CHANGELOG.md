@@ -10,6 +10,8 @@ the version in the app's footer opens.
 
 ### Added
 
+- **Merge** and **Cut** buttons beside Multi on a touch screen, in the page and the map editor, so
+  neither needs a keyboard (#228).
 - On a phone the line's picture stays above the keyboard while its text is typed, and the special
   characters used last come first.
 - **Try again** on a failed dataset and **Continue** on a cancelled one, beside Run and as a

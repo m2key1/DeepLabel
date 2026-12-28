@@ -1282,6 +1282,11 @@ export function PageViewerPage() {
   const cutAcross = (at: Pt): [Pt, Pt] =>
     selKind === 'line' && selectedLine ? acrossQuad(selectedLine.polygon, at, aspect) : [[at[0], 0], [at[0], 1]]
 
+  const toggleCut = () => {
+    setCutArmed((v) => !v)
+    setCutPos(null)
+  }
+
   // The merged one keeps the id of the first box in reading order, or of the topmost line.
   const commitMerge = (kind: 'element' | 'line', ids: number[]) => {
     if (ids.length < 2 || !page) return
@@ -1292,6 +1297,8 @@ export function PageViewerPage() {
       : ids.find((id) => merged.elements.some((el) => el.id === id))
     pushEdit(edit)
     setMergeSet(new Set())
+    // Left on, the next tap would gather that shape with the one just merged.
+    setMultiToggle(false)
     if (kept === undefined) return
     if (kind === 'line') {
       setSelKind('line')
@@ -4064,6 +4071,30 @@ export function PageViewerPage() {
                 >
                   Snap
                 </Toggle>
+                {tool !== 'erase' && (
+                  <div className="flex w-full gap-1">
+                    <Button
+                      size="xs"
+                      data-testid="merge-selection"
+                      title="Merge the shapes picked with Multi into one"
+                      disabled={mergeSet.size < 2}
+                      onClick={() => commitMerge(mergeKind.current, [...mergeSet])}
+                      className="flex-1 text-[11px]"
+                    >
+                      Merge
+                    </Button>
+                    <Toggle
+                      on={cutArmed}
+                      data-testid="toggle-cut"
+                      title="Cut the selected shape: draw across it, or tap where it should be cut"
+                      disabled={!cutArmed && (curSelId() === null || mergeSet.size > 1)}
+                      onClick={toggleCut}
+                      className="flex-1 justify-center text-[11px]"
+                    >
+                      Cut
+                    </Toggle>
+                  </div>
+                )}
                 {tool === 'erase' && (
                   <Toggle
                     on={eraseCheckedToggle}
@@ -4231,7 +4262,7 @@ export function PageViewerPage() {
     : lineDraft ? (lineDraft.b ? 'drag away from the side to give it its height' : 'tap the other end of the side')
     : boxDraft ? 'tap the opposite corner'
     : cutArmed ? 'drag a cut across the selection, or tap to cut straight across there'
-    : mergeSet.size ? `${gathered(mergeSet.size, mergeKind.current)} selected`
+    : mergeSet.size ? `${gathered(mergeSet.size, mergeKind.current)} selected${mergeSet.size > 1 ? ' - Merge makes them one' : ''}`
     : tool !== 'draw' ? 'tap to select, drag to edit - fingers move and zoom'
     : (drawingLines && linePenShape !== 'polygon') || drawingTurnedBox
       ? 'draw one side with the pen, then drag out the height'
