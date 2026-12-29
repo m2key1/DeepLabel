@@ -1,27 +1,97 @@
-# DeepLabel
+<div align="center">
 
-Transcription tool for scanned historical documents. Runs layout detection, line
-segmentation and OCR over page scans, lets people check and correct the result, and trains
-new models on the checked lines. Also annotates map tiles for segmentation.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+  <img src="docs/images/logo-light.svg" alt="DeepLabel" width="300">
+</picture>
 
-![Page viewer with layout boxes and lines over a scan](docs/images/overview.png)
+### Turn scanned documents into checked text - and into models that read yours better
 
-## Architecture
+[Try it](#try-it) · [Features](docs/FEATURES.md) · [Deployment](docs/DEPLOYMENT.md) · [API](docs/API.md) · [Changelog](CHANGELOG.md) · [deepex.at](https://deepex.at)
 
-| Service | Stack | Compose file |
-|---|---|---|
-| frontend | React + TypeScript (Vite), served by nginx, which also proxies the API | `compose.frontend.yml` |
-| auth | FastAPI, Authentik (OIDC) login, sessions, roles | `compose.frontend.yml`, `compose.authentik.yml` |
-| backend | FastAPI, SQLite, job queue for pipeline runs and trainings | `compose.backend.yml` |
-| model backends | one HTTP server per model type, from [deeplabel-backends](https://github.com/m2key1/deeplabel-backends) | `compose.models.yml` |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-dark.webp">
+  <img src="docs/images/page-light.webp" alt="A page in DeepLabel: the scan with its lines beside the text, and the current line magnified above" width="100%">
+</picture>
 
-Services talk only over HTTP and can run on separate hosts. The backend has no PyTorch;
-models run in the model backends, which follow the contract in
-[docs/MODEL-BACKENDS.md](docs/MODEL-BACKENDS.md).
+<br>
 
-## Try it without a GPU
+</div>
 
-Stub models return fixed boxes, lines and text; login is bypassed.
+DeepLabel finds the layout and the lines on a page, reads them, and lets people correct the
+result together. What they have checked trains the next model.
+
+It is made for historical documents and everything else that standard text recognition struggles
+with: handwriting, old print, unusual layouts, and collections with a look of their own. It runs
+on your own servers, so your documents can stay with you.
+
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workflow-dark.svg">
+  <img src="docs/images/workflow-light.svg" alt="Import, read, correct, train; the new model reads the next pages better" width="800">
+</picture>
+
+</div>
+
+## What it does
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><b>Reads print and handwriting</b><br>Layout, lines and text, with your own models or a language model you connect.</td>
+    <td width="50%" valign="top"><b>Makes correcting quick</b><br>Scan and text side by side, with keyboard shortcuts, special characters and undo.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>Trains models</b><br>On the lines you have checked, compared on test pages. Uses your own GPU; training on a Slurm cluster is experimental.</td>
+    <td width="50%" valign="top"><b>Lets teams work together</b><br>Workspaces, roles, assigned pages and sign-off. In double keying, two people type a page and the versions are compared.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>Tags people, places and dates</b><br>In the text itself, for TEI or for training.</td>
+    <td width="50%" valign="top"><b>Searches everything</b><br>All the datasets you can open, also when the spelling differs.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>Keeps track</b><br>Rights and sources per dataset, and a history of every run with a way back.</td>
+    <td width="50%" valign="top"><b>Fits in with other tools</b><br>PAGE XML, ALTO, hOCR, TEI and IIIF, for Transkribus, eScriptorium and others.<br><a href="docs/FORMATS.md">All formats</a></td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><b>Works on tablets and phones</b><br>Including the Apple Pencil on an iPad.</td>
+    <td width="50%" valign="top"><b>Annotates maps</b><br>Areas painted or outlined by hand, to train map segmentation.</td>
+  </tr>
+</table>
+
+More in [all features](docs/FEATURES.md).
+
+<table>
+  <tr>
+    <td width="74%" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/entities-dark.webp">
+  <img src="docs/images/entities-light.webp" alt="People, places and dates tagged in the text beside the scan" width="100%">
+</picture>
+    </td>
+    <td width="26%" valign="top">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-dark.webp">
+  <img src="docs/images/phone-light.webp" alt="Correcting a line on a phone, with the line from the scan above the special characters" width="100%">
+</picture>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">Tagging people, places and dates</td>
+    <td align="center">Correcting on a phone</td>
+  </tr>
+</table>
+
+<sub>The page in these pictures is made up.</sub>
+
+> [!NOTE]
+> The ready-made [DeepOCR](https://github.com/m2key1/DeepOCR) models are strongest on historical
+> European print and handwriting. For other material, train them on your own pages.
+
+## Try it
+
+You need Docker, but no graphics card. This demo uses stand-in models that return fixed text,
+and needs no login.
 
 ```bash
 git clone https://github.com/m2key1/DeepLabel.git
@@ -33,76 +103,31 @@ docker compose -f compose.e2e.yml down -v         # stop, delete data
 
 `DEEPLABEL_BACKENDS_ROOT` in `.env` points elsewhere if the backends clone is not next to this one.
 
-## Formats
+## Use it for real
 
-Import (New dataset: drop files, or one zip):
+**Run it yourself.** Reading and training need a GPU; the rest runs on any server. See
+[Deployment](docs/DEPLOYMENT.md) and [Login setup](AUTHENTIK.md).
 
-| What | Formats |
+**Or have it run for you.** DeepEx, the makers of DeepLabel, offer hosting, maintenance, training,
+and models for your own documents: [deepex.at](https://deepex.at).
+
+## For developers
+
+| Service | What it is |
 |---|---|
-| Scans | JPG, PNG, TIFF, BMP, WebP, PDF (one page per PDF page), or a zip of these |
-| IIIF | a Presentation 2 or 3 manifest or collection address; the chosen pages are downloaded from the image server |
-| Page transcriptions | `.txt` named like its scan, or a PDF's own text layer; matched to the recognised lines |
-| Whole-document text | any other `.txt`, cut across the pages it spans |
-| Transcribed datasets | zip of PAGE XML, ALTO, hOCR or TEI with the scans (Transkribus, eScriptorium, OCR-D, Tesseract, Kraken), or a DeepLabel zip. Taken over as they are, no recognition runs |
+| frontend | React and TypeScript, served by nginx, which also proxies the API |
+| auth | FastAPI: login through Authentik (OIDC), sessions, roles |
+| backend | FastAPI and SQLite, with the job queue |
+| model backends | one server per model type, from [deeplabel-backends](https://github.com/m2key1/deeplabel-backends) |
 
-Export (dataset > Export, all pages or reviewed lines only):
+The services talk only over HTTP and can run on separate machines. A model of your own connects
+through the [model backend contract](docs/MODEL-BACKENDS.md).
 
-| Format | Archive layout | Read by |
-|---|---|---|
-| PAGE XML 2019 | `page/<scan>.xml` + `images/` | Transkribus, eScriptorium, OCR-D |
-| ALTO v4 | `alto/<scan>.xml` + `images/` | libraries, eScriptorium |
-| hOCR | `hocr/<scan>.hocr` + `images/` | Tesseract and hOCR tools |
-| TEI P5 | `tei.xml` (facsimile zones, linked from `pb`/`lb`) + `images/` | editions, TEI Publisher |
-| DeepLabel zip | `job.json`, a JSON and Markdown file per page, `images/` | DeepLabel (lossless) |
-| JSON, Markdown, text | one file | |
-| IIIF Web Annotations (IIIF datasets) | `annotations/<scan>.json`, one AnnotationPage per canvas | Mirador, Universal Viewer |
+Everything the interface does is open to scripts through the [API](docs/API.md), with a Python
+client and the `deeplabel` command line tool in `client/`.
 
-Every export keeps regions with their class, line outlines (boxes in hOCR), the text, and
-which lines were checked; ALTO has no place for the last. A dataset imported from IIIF adds
-its manifest, attribution and rights (`SOURCE.txt`, the TEI header, PAGE metadata). The class and the checks are read
-back from files DeepLabel wrote. Map datasets export class-index PNG masks with geometry JSON.
-
-## Real models and production
-
-Build the model backends (DeepOCR v3 and Kraken are ready to use), then run the backend on
-a GPU host and the frontend and auth anywhere. Steps: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
-Login setup: [AUTHENTIK.md](AUTHENTIK.md).
-
-Configuration lives in `.env` files copied from `.env.backend.example` and
-`.env.frontend.example`; every variable is explained there.
-
-## API
-
-Everything the UI does is available with an API token (Profile > API tokens):
-
-```bash
-curl -H "Authorization: Bearer $DEEPLABEL_TOKEN" https://<host>/api/jobs
-```
-
-OpenAPI schema at `/docs`. Python client and `deeplabel` CLI in `client/`
-(`pip install -e client`), examples in [docs/API.md](docs/API.md).
-
-## Tests
-
-```bash
-cd backend  && uv run --group dev pytest
-cd auth     && uv run --group dev pytest
-cd client   && uv run --group dev pytest
-cd frontend && npm install && npx tsc -b && npx vitest run
-cd e2e      && npm install && npx playwright install chromium firefox webkit && npm run e2e
-```
-
-The e2e suite starts and stops the stub stack itself; see [e2e/README.md](e2e/README.md).
-
-## Docs
-
-- [docs/FEATURES.md](docs/FEATURES.md) - what the app does, by area
-- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) - development, model backends, production
-- [docs/MODEL-BACKENDS.md](docs/MODEL-BACKENDS.md) - the model backend contract
-- [docs/API.md](docs/API.md) - tokens, client, CLI
-- [CONTRIBUTING.md](CONTRIBUTING.md)
-
-Bugs and requests: [GitHub issues](https://github.com/m2key1/DeepLabel/issues).
+To contribute or run the tests, see [CONTRIBUTING.md](CONTRIBUTING.md). Bugs and ideas go into the
+[GitHub issues](https://github.com/m2key1/DeepLabel/issues).
 
 ## License
 
