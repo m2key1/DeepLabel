@@ -11,8 +11,10 @@ import {
 import { useAuth } from '../auth'
 import { reaches } from '../lib/roles'
 import { DatasetViews } from '../components/job/DatasetViews'
+import { ConfirmDialog, type Question } from '../components/ConfirmDialog'
 import { Modal, modalBtn } from '../components/Modal'
 import { useCrumb } from '../components/NavBar'
+import { ChevronIcon, UndoIcon } from '../components/icons'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Field'
@@ -37,6 +39,9 @@ type EntityUndoOp =
   | { kind: 'matches'; entity: EntitySpan }
   | { kind: 'patch'; id: number; before: { class_id: number; checked: boolean; needs_review: boolean }; after: { class_id: number; checked: boolean; needs_review: boolean } }
 
+// As tall as the buttons with text beside it.
+const ICON_BUTTON = 'inline-grid min-h-[26px] min-w-[26px] place-items-center pointer-coarse:min-h-9 pointer-coarse:min-w-9'
+
 function count(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`
 }
@@ -51,7 +56,7 @@ function PageNumber({ at, total, onGo }: { at: number; total: number; onGo: (idx
   }
   return (
     <span className="flex items-center gap-1 tabular-nums text-ink-muted" data-testid="entities-page-counter">
-      Page
+      <span className="phone:hidden">Page</span>
       <Input size="xs" inputMode="numeric" aria-label="Page number" data-testid="entities-page-number"
              className="w-12 text-center" value={typed ?? String(at + 1)}
              onFocus={(e) => e.target.select()}
@@ -85,11 +90,12 @@ function charOffsetInLine(lineEl: HTMLElement, targetNode: Node, targetOffset: n
 }
 
 function ClassesModal({
-  jobId, classes, onChanged, onClose, onError,
+  jobId, classes, onChanged, onRemove, onClose, onError,
 }: {
   jobId: string
   classes: EntityClass[]
   onChanged: () => void
+  onRemove: (cls: EntityClass) => void
   onClose: () => void
   onError: (msg: string) => void
 }) {
@@ -122,16 +128,6 @@ function ClassesModal({
     }
   }
 
-  const remove = async (cls: EntityClass) => {
-    if (!window.confirm(`Delete entity class "${cls.name}" and its spans on this dataset?`)) return
-    try {
-      await deleteEntityClass(jobId, cls.id)
-      onChanged()
-    } catch (e) {
-      onError((e as Error).message)
-    }
-  }
-
   return (
     <Modal title="Entity classes for this dataset" width="lg" onClose={onClose}>
       <p className="mb-3 text-xs text-ink-muted">
@@ -148,7 +144,8 @@ function ClassesModal({
             {c.shortcut && <kbd className="rounded border border-line px-1 text-[11px] text-ink-subtle">{c.shortcut}</kbd>}
             <button
               type="button"
-              onClick={() => void remove(c)}
+              data-testid="entity-class-remove"
+              onClick={() => onRemove(c)}
               className="ml-auto text-xs text-ink-subtle hover:text-danger"
             >
               Remove
@@ -207,6 +204,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
   const [pretagModelId, setPretagModelId] = useState<string>('')
   const [pretagging, setPretagging] = useState(false)
   const [classesOpen, setClassesOpen] = useState(false)
+  const [question, setQuestion] = useState<Question | null>(null)
   const [filterClassId, setFilterClassId] = useState<string>('')
   const [filterQuery, setFilterQuery] = useState('')
   const [undoStack, setUndoStack] = useState<EntityUndoOp[]>([])
@@ -537,16 +535,8 @@ function EntitiesView({ jobId }: { jobId: string }) {
     }
   }
 
-  const tagAll = async (entity: EntitySpan) => {
-    const text = entity.text.replace(/\s+/g, ' ')
+  const suggestMatches = async (entity: EntitySpan) => {
     try {
-      const found = await countEntityMatches(entity.id)
-      if (found.count === 0) {
-        setNotice(`No other untagged "${text}" in this dataset.`)
-        return
-      }
-      if (!window.confirm(`Suggest ${entity.class_name} for ${count(found.count, 'more place')} that ${
-        found.count === 1 ? 'says' : 'say'} "${text}", on ${count(found.pages, 'page')}? Each waits to be confirmed.`)) return
       const made = await suggestEntityMatches(entity.id)
       pushUndo({ kind: 'matches', entity })
       setNotice(`Suggested ${entity.class_name} for ${count(made.count, 'place')} on ${count(made.pages, 'page')}.`)
@@ -556,9 +546,27 @@ function EntitiesView({ jobId }: { jobId: string }) {
     }
   }
 
-  const dismissAll = async (entity: EntitySpan) => {
-    const text = entity.text_snapshot.replace(/\s+/g, ' ')
-    if (!window.confirm(`Delete every unconfirmed suggestion of "${text}" as ${entity.class_name} in this dataset?`)) return
+  const tagAll = async (entity: EntitySpan) => {
+    const text = entity.text.replace(/\s+/g, ' ')
+    try {
+      const found = await countEntityMatches(entity.id)
+      if (found.count === 0) {
+        setNotice(`No other untagged "${text}" in this dataset.`)
+        return
+      }
+      setQuestion({
+        title: `Tag every "${text}"?`,
+        text: `Suggests ${entity.class_name} for ${count(found.count, 'more place')} on ${
+          count(found.pages, 'page')}. Each waits to be confirmed.`,
+        action: `Suggest ${found.count}`,
+        onConfirm: () => void suggestMatches(entity),
+      })
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const dismissMatches = async (entity: EntitySpan) => {
     try {
       const gone = await dismissEntityMatches(entity.id)
       setNotice(`Deleted ${count(gone.count, 'suggestion')} on ${count(gone.pages, 'page')}.`)
@@ -567,6 +575,31 @@ function EntitiesView({ jobId }: { jobId: string }) {
       setError((e as Error).message)
     }
   }
+
+  const askToDismiss = (entity: EntitySpan) => setQuestion({
+    title: `Delete every suggested "${entity.text_snapshot.replace(/\s+/g, ' ')}"?`,
+    text: `Deletes the suggestions as ${entity.class_name} in the whole dataset that nobody has confirmed.`,
+    action: 'Delete all',
+    danger: true,
+    onConfirm: () => void dismissMatches(entity),
+  })
+
+  const removeClass = async (cls: EntityClass) => {
+    try {
+      await deleteEntityClass(jobId, cls.id)
+      refreshEntities()
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
+
+  const askToRemoveClass = (cls: EntityClass) => setQuestion({
+    title: `Delete the class "${cls.name}"?`,
+    text: 'Deletes the class and every tag of it in this dataset.',
+    action: 'Delete',
+    danger: true,
+    onConfirm: () => void removeClass(cls),
+  })
 
   const goToNextOpen = async () => {
     if (!currentPage || !pages) return
@@ -599,14 +632,14 @@ function EntitiesView({ jobId }: { jobId: string }) {
           {pages && pages.length > 0 && (
             <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs">
               <Button size="xs" disabled={pageIdx <= 0} onClick={() => setPageIdx((i) => Math.max(0, i - 1))}
-                      data-testid="entities-prev-page">
-                Prev
+                      data-testid="entities-prev-page" aria-label="Previous page" title="Previous page" className={ICON_BUTTON}>
+                <ChevronIcon dir="left" />
               </Button>
               <PageNumber at={pageIdx} total={pages.length} onGo={setPageIdx} />
               <Button size="xs" disabled={pageIdx >= pages.length - 1}
                       onClick={() => setPageIdx((i) => Math.min(pages.length - 1, i + 1))}
-                      data-testid="entities-next-page">
-                Next
+                      data-testid="entities-next-page" aria-label="Next page" title="Next page" className={ICON_BUTTON}>
+                <ChevronIcon dir="right" />
               </Button>
               {canEdit && (
                 <Button size="xs" onClick={() => void goToNextOpen()} data-testid="entities-next-open"
@@ -636,12 +669,12 @@ function EntitiesView({ jobId }: { jobId: string }) {
           {canEdit && (
             <div className="flex items-center gap-1">
               <Button size="xs" disabled={undoStack.length === 0} onClick={() => void undoEntity()}
-                      data-testid="entities-undo" title="Undo (Ctrl+Z)">
-                Undo
+                      data-testid="entities-undo" aria-label="Undo" title="Undo (Ctrl+Z)" className={ICON_BUTTON}>
+                <UndoIcon />
               </Button>
               <Button size="xs" disabled={redoStack.length === 0} onClick={() => void redoEntity()}
-                      data-testid="entities-redo" title="Redo (Ctrl+Shift+Z)">
-                Redo
+                      data-testid="entities-redo" aria-label="Redo" title="Redo (Ctrl+Shift+Z)" className={ICON_BUTTON}>
+                <UndoIcon redo />
               </Button>
             </div>
           )}
@@ -924,7 +957,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
                             type="button"
                             data-testid="entity-dismiss-all"
                             title="Delete every unconfirmed suggestion like this one in the dataset"
-                            onClick={(e) => { e.stopPropagation(); void dismissAll(ent) }}
+                            onClick={(e) => { e.stopPropagation(); askToDismiss(ent) }}
                             className="text-ink-subtle hover:text-danger"
                           >
                             Delete all like this
@@ -950,11 +983,14 @@ function EntitiesView({ jobId }: { jobId: string }) {
         </div>
       )}
 
-      {classesOpen && (
+      {question && <ConfirmDialog question={question} onClose={() => setQuestion(null)} />}
+
+      {classesOpen && !question && (
         <ClassesModal
           jobId={jobId}
           classes={classes}
           onChanged={refreshEntities}
+          onRemove={askToRemoveClass}
           onClose={() => setClassesOpen(false)}
           onError={setError}
         />

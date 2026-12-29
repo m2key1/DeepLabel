@@ -579,7 +579,8 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
         body: JSON.stringify({ corrected_text: 'Reise nach Wien', checked: true }),
       })
     }
-    page.on('dialog', (dialog) => void dialog.accept())
+    // Safari on an iPhone can answer the browser's own question with no, unseen.
+    await page.addInitScript(() => { window.confirm = () => false })
     await settle(page, `/jobs/${jobId}/entities`)
     await page.getByTestId('entity-line').filter({ hasText: 'Reise nach Wien' }).evaluate((el) => {
       const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!
@@ -590,6 +591,7 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
     await expect.poll(stored).toEqual([[first, 'Wien', 'human', true]])
     await expect(page.getByTestId('entity-selection-hint')).toHaveText('Select text below, then tap a class.')
     await page.getByTestId('entity-tag-all').tap()
+    await page.getByRole('dialog').getByRole('button', { name: 'Suggest 1' }).tap()
     await expect.poll(stored).toEqual([[first, 'Wien', 'human', true], [second, 'Wien', 'match', false]])
     await page.getByRole('button', { name: 'Next unconfirmed' }).tap()
     await expect(page.getByTestId('entities-page-number')).toHaveValue('2')

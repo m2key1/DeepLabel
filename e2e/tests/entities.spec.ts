@@ -87,6 +87,13 @@ test.describe('Scenario: tagging named entities in the text (#38)', () => {
       await page.getByTestId('entity-class-new-bio').fill('MONEY')
       await page.getByTestId('entity-class-add').click()
       await expect(page.locator('[data-testid="entity-class-btn"][data-class="currency"]')).toBeVisible()
+      await page.getByTestId('entity-class-remove').last().click()
+      await page.getByRole('dialog', { name: 'Delete the class "currency"?' })
+        .getByRole('button', { name: 'Delete' }).click()
+      await expect(page.locator('[data-testid="entity-class-btn"][data-class="currency"]')).toHaveCount(0)
+      await expect.poll(async () => (await backendFetch(`/api/jobs/${jobId}/entities/classes`, { headers: DEV }))
+        .classes.map((c: { name: string }) => c.name)).toEqual(
+        ['persName', 'placeName', 'orgName', 'roleName', 'date', 'term'])
       await page.getByRole('button', { name: 'Close' }).click()
 
       // Verify TEI, JSON, and BIO exports all carry the tagged entities.
@@ -180,8 +187,8 @@ test.describe('Scenario: tagging named entities in the text (#38)', () => {
         await new Promise<void>((go) => { late.push(go) })
         await route.continue()
       })
-      await page.getByTestId('entities-next-page').click()
-      await page.getByTestId('entities-next-page').click()
+      await page.getByRole('button', { name: 'Next page' }).click()
+      await page.getByRole('button', { name: 'Next page' }).click()
       const lineId = page.getByTestId('entity-line').first()
       await expect(lineId).toHaveAttribute('data-entity-line-id', String(third.id))
       const answered = page.waitForResponse('**/transcript/pages/1')
@@ -233,17 +240,21 @@ test.describe('Scenario: tagging named entities in the text (#38)', () => {
       await page.keyboard.press('2')
       await expect.poll(stored).toEqual([[1, 11, 'human', true]])
 
-      const asked: string[] = []
-      page.on('dialog', (dialog) => { asked.push(dialog.message()); void dialog.accept() })
       const suggested = [[2, 10, 'match', false], [2, 16, 'match', false], [3, 4, 'match', false]]
       await page.getByTestId('entity-tag-all').click()
+      const question = page.getByRole('dialog', { name: 'Tag every "Wien"?' })
+      await expect(question.getByTestId('confirm-text')).toHaveText(
+        'Suggests placeName for 3 more places on 2 pages. Each waits to be confirmed.')
+      await question.getByRole('button', { name: 'Cancel' }).click()
+      await expect(question).toHaveCount(0)
+      expect(await stored()).toEqual([[1, 11, 'human', true]])
+      await page.getByTestId('entity-tag-all').click()
+      await question.getByRole('button', { name: 'Suggest 3' }).click()
       await expect(page.getByTestId('entities-notice')).toHaveText('Suggested placeName for 3 places on 2 pages.')
-      expect(asked).toEqual([
-        'Suggest placeName for 3 more places that say "Wien", on 2 pages? Each waits to be confirmed.'])
       await expect.poll(stored).toEqual([[1, 11, 'human', true], ...suggested])
-      await page.getByTestId('entities-undo').click()
+      await page.getByRole('button', { name: 'Undo' }).click()
       await expect.poll(stored).toEqual([[1, 11, 'human', true]])
-      await page.getByTestId('entities-redo').click()
+      await page.getByRole('button', { name: 'Redo' }).click()
       await expect.poll(stored).toEqual([[1, 11, 'human', true], ...suggested])
 
       await page.getByTestId('entities-next-open').click()
@@ -256,6 +267,8 @@ test.describe('Scenario: tagging named entities in the text (#38)', () => {
       await page.getByTestId('entities-next-open').click()
       await expect(number).toHaveValue('3')
       await page.getByTestId('entity-dismiss-all').click()
+      await page.getByRole('dialog', { name: 'Delete every suggested "Wien"?' })
+        .getByRole('button', { name: 'Delete all' }).click()
       await expect.poll(stored).toEqual([[1, 11, 'human', true], [2, 10, 'match', true], [2, 16, 'match', true]])
       await page.getByTestId('entities-next-open').click()
       await expect(page.getByTestId('entities-notice')).toHaveText('No tags left to confirm in this dataset.')

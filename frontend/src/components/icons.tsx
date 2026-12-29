@@ -158,6 +158,15 @@ export function ChevronIcon({ dir }: { dir: 'left' | 'right' }) {
 }
 
 // The volume as a row of plates, for the strip that shows them all at once.
+export function UndoIcon({ redo = false }: { redo?: boolean }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden
+         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d={redo ? 'm15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13' : 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11'} />
+    </svg>
+  )
+}
+
 export function PagesIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"

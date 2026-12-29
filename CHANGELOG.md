@@ -220,7 +220,8 @@ the version in the app's footer opens.
 
 ### Fixed
 
-- Entities: tapping a class tags the selected text in Safari on a touch screen too (#239).
+- Entities: tapping a class tags the selected text in Safari on a touch screen too (#239), and Tag all
+  asks in a dialog of the app, which an iPhone does not suppress (#240).
 - An entity tag stays on its text when a line gets a new reading or is split, merged or replaced,
   and asks for a review where that is not certain (#235). TEI and BIO exports hold confirmed tags
   only, nest a tag inside another, and are valid whatever a file is called (#236). Pre-tagging finds
