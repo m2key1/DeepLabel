@@ -2,6 +2,11 @@ name: Bug report
 description: Something does not work as described
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report is public.** Leave out passwords, tokens and scans that are not yours to share.
+        Report a security problem [privately](https://github.com/m2key1/DeepLabel/security/advisories/new) instead.
   - type: textarea
     id: what
     attributes:
@@ -20,7 +25,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: Shown under the tabs of your profile, e.g. DeepLabel 0.1.0 · a1b2c3d
+      description: Shown under the tabs of your profile, e.g. DeepLabel 0.2.1 · a1b2c3d
     validations:
       required: true
   - type: input

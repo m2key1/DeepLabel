@@ -5,6 +5,8 @@ Issues are welcome. Before writing code, open one so the approach can be agreed,
 
 - **Branch off `dev`.** `main` is what is deployed and only moves with a release; pull
   requests go to `dev`.
+- **One problem per pull request.** Leave unrelated fixes, refactoring and formatting for
+  another one. Say what you tested, and what you did not.
 - **Tests in the same change.** A bug fix comes with a regression test that fails without
   it. Pure backend logic gets pytest tests (`backend/tests`, `auth/tests`); user journeys
   get Playwright tests in `e2e/tests`. The commands are below.
@@ -34,9 +36,10 @@ change that needs action from whoever runs or calls DeepLabel (an API or data ch
 not automatic), the minor for new features, the patch for fixes only. To release `X.Y.Z`
 from `dev`:
 
-1. Set the version in `backend/pyproject.toml` and `frontend/package.json` (`npm version
-   X.Y.Z --no-git-tag-version` in `frontend/` updates the lockfile too); a test fails while
-   they differ.
+1. Set the version in the `pyproject.toml` of `backend`, `auth` and `client` (`uv lock` in each
+   updates its lockfile) and in `frontend/package.json` (`npm version X.Y.Z
+   --no-git-tag-version` in `frontend/` updates the lockfile too), and in the tests that name
+   it: `backend/tests/test_version.py` and `e2e/tests/app-navigation.spec.ts`.
 2. In `CHANGELOG.md`, rename Unreleased to `[X.Y.Z] - <date>`, open a new empty Unreleased
    above it, and update the two link references at the bottom.
 3. Commit, merge into `main`, tag `vX.Y.Z` and push the tag.
