@@ -11,10 +11,10 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/page-dark.webp">
-  <img src="docs/images/page-light.webp" alt="A page in DeepLabel: the scan with its lines beside the text, and the current line magnified above" width="100%">
+  <img src="docs/images/page-light.webp" alt="A handwritten recipe page in DeepLabel: the scan with its lines beside the text, and the current line magnified above" width="100%">
 </picture>
 
-<br>
+<br><br>
 
 </div>
 
@@ -61,28 +61,30 @@ on your own servers, so your documents can stay with you.
 
 More in [all features](docs/FEATURES.md).
 
+## See it work
+
+**Correcting.** The model read "Wilk" where the page says "Milk". Fix it, press Shift + Enter, and
+the next line is up.
+
+<img src="docs/images/demo-correct.avif" alt="Wilk is corrected to Milk, then line after line is checked with Shift + Enter" width="100%"><br><br>
+
 <table>
   <tr>
     <td width="74%" valign="top">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/entities-dark.webp">
-  <img src="docs/images/entities-light.webp" alt="People, places and dates tagged in the text beside the scan" width="100%">
-</picture>
+      <b>Tagging.</b> Select a place, press its key, and let <b>Tag all</b> suggest it wherever else it stands.<br><br>
+      <img src="docs/images/demo-tag.avif" alt="Glasgow, Edinburg and Loch Ketturin are tagged as places, and Tag all finds the next Loch Ketturin" width="100%">
     </td>
     <td width="26%" valign="top">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/phone-dark.webp">
-  <img src="docs/images/phone-light.webp" alt="Correcting a line on a phone, with the line from the scan above the special characters" width="100%">
-</picture>
+      <b>On the phone.</b> The line from the scan stays above the keys.<br><br>
+      <img src="docs/images/demo-phone.avif" alt="A line is tapped and corrected on a phone" width="100%">
     </td>
-  </tr>
-  <tr>
-    <td align="center">Tagging people, places and dates</td>
-    <td align="center">Correcting on a phone</td>
   </tr>
 </table>
 
-<sub>The page in these pictures is made up.</sub>
+<sub>Text and confidences as the public DeepOCR v4.1 model read them. Pages: recipe book of the
+<a href="https://wellcomecollection.org/works/szsmewjm">Coley family</a>, mid-18th century, and
+<a href="https://wellcomecollection.org/works/np3js5sg">Varrentrapp's travel diary</a>, 1839;
+Wellcome Collection, Public Domain Mark.</sub>
 
 > [!NOTE]
 > The ready-made [DeepOCR](https://github.com/m2key1/DeepOCR) models are strongest on historical
@@ -90,8 +92,11 @@ More in [all features](docs/FEATURES.md).
 
 ## Try it
 
-You need Docker, but no graphics card. This demo uses stand-in models that return fixed text,
-and needs no login.
+Try DeepLabel on your own computer. You only need Docker: no graphics card, no account.
+
+**The text recognition is only simulated here:** every page gets the same sample text, whatever it
+says. Everything else, such as correcting, tagging and exporting, works as in the real app. To read
+your own pages, see [Use it for real](#use-it-for-real).
 
 ```bash
 git clone https://github.com/m2key1/DeepLabel.git
@@ -108,8 +113,8 @@ docker compose -f compose.e2e.yml down -v         # stop, delete data
 **Run it yourself.** Reading and training need a GPU; the rest runs on any server. See
 [Deployment](docs/DEPLOYMENT.md) and [Login setup](AUTHENTIK.md).
 
-**Or have it run for you.** DeepEx, the makers of DeepLabel, offer hosting, maintenance, training,
-and models for your own documents: [deepex.at](https://deepex.at).
+**Need a hand?** DeepEx, the makers of DeepLabel, can host it for you, support your own
+installation, or train models on your documents. [Contact us](https://deepex.at/en/contact/).
 
 ## For developers
 
