@@ -17,7 +17,10 @@ from PIL import Image
 from app import config, weights
 
 CONNECT_TIMEOUT = 10
+LOAD_REQUEST_TIMEOUT = 30
 LOAD_POLL_SECONDS = 2.0
+# How long a backend busy loading weights may leave questions unanswered.
+SILENCE_SECONDS = 300
 # What a model loaded beside others on a card must leave free of it (3.9).
 HEADROOM = 0.10
 SECRET_HEADER = 'X-Model-Backend-Secret'
@@ -26,11 +29,13 @@ SECRET_HEADER = 'X-Model-Backend-Secret'
 class BackendError(Exception):
     """A model backend refused or failed a call, in the contract's own terms (3.7)."""
 
-    def __init__(self, code: str, message: str, retryable: bool = False, status: int | None = None):
+    def __init__(self, code: str, message: str, retryable: bool = False, status: int | None = None,
+                 timed_out: bool = False):
         super().__init__(f'{code}: {message}')
         self.code = code
         self.message = message
         self.retryable = retryable
+        self.timed_out = timed_out
         self.status = status
 
 
@@ -110,13 +115,13 @@ class BackendClient:
         return card_turn(self.backend.gpu_group, self.on_wait)
 
     def _call(self, method: str, path: str, body: bytes | None = None, content_type: str | None = None,
-              timeout: float = CONNECT_TIMEOUT) -> dict:
+              timeout: float | None = None) -> dict:
         headers = {SECRET_HEADER: self.backend.secret, 'Accept': 'application/json'}
         if content_type:
             headers['Content-Type'] = content_type
         request = urllib.request.Request(f'{self.backend.url}{path}', data=body, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with urllib.request.urlopen(request, timeout=timeout or CONNECT_TIMEOUT) as response:
                 answer = json.loads(response.read() or b'{}')
         except urllib.error.HTTPError as error:
             try:
@@ -128,13 +133,25 @@ class BackendClient:
         except (urllib.error.URLError, OSError) as error:
             reason = getattr(error, 'reason', error)
             raise BackendError('unreachable', f'model backend "{self.backend.name}" at {self.backend.url}: {reason}',
-                               retryable=True) from None
+                               retryable=True, timed_out=isinstance(reason, TimeoutError)) from None
         except ValueError:
             answer = None
         if not isinstance(answer, dict):
             raise BackendError('bad_answer', f'model backend "{self.backend.name}" answered {method} {path} '
                                'with something other than a JSON object')
         return answer
+
+    def _call_patiently(self, *args, **kwargs) -> dict:
+        """A call that changes nothing when repeated, asked again while its answer is late:
+        a backend loading weights may be too busy to answer. One that is gone refuses the
+        connection and fails at once."""
+        deadline = time.monotonic() + SILENCE_SECONDS
+        while True:
+            try:
+                return self._call(*args, **kwargs)
+            except BackendError as error:
+                if not error.timed_out or time.monotonic() > deadline:
+                    raise
 
     def info(self) -> dict:
         if self._info is None:
@@ -194,7 +211,7 @@ class BackendClient:
         neighbours = self._neighbours()
         if not neighbours:
             return
-        state = self._call('GET', f'/v1/weights/{sha256}')
+        state = self._call_patiently('GET', f'/v1/weights/{sha256}')
         if state.get('state') == 'loaded':
             return
         need, card = state.get('gpu_memory'), self._card()
@@ -255,7 +272,8 @@ class BackendClient:
 
     def _loaded(self, request: dict) -> dict:
         sha = request['sha256']
-        state = self._call('POST', '/v1/weights/load', json.dumps(request).encode(), 'application/json', timeout=30)
+        state = self._call_patiently('POST', '/v1/weights/load', json.dumps(request).encode(), 'application/json',
+                                     timeout=LOAD_REQUEST_TIMEOUT)
         deadline = time.monotonic() + config.MODEL_BACKEND_LOAD_TIMEOUT
         while state.get('state') != 'loaded':
             if state.get('state') == 'error':
@@ -265,7 +283,7 @@ class BackendClient:
                 raise BackendError('timeout', f'weights {sha[:12]} not loaded after '
                                               f'{config.MODEL_BACKEND_LOAD_TIMEOUT:.0f} s')
             time.sleep(LOAD_POLL_SECONDS)
-            state = self._call('GET', f'/v1/weights/{sha}')
+            state = self._call_patiently('GET', f'/v1/weights/{sha}')
         return state
 
     def predict(self, task: str, weights_block: dict | None, params: dict, items: list[Item],

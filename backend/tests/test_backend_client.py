@@ -3,6 +3,7 @@ reads what comes back, against a small backend served from the test itself."""
 import json
 import threading
 import time
+import urllib.error
 from email.parser import BytesParser
 from email.policy import default
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,6 +25,8 @@ class FakeBackend(BaseHTTPRequestHandler):
     """Records what it was sent; answers as the stub backend would."""
     calls: ClassVar[list] = []
     script: ClassVar[dict] = {}
+    # Per path, how many of the next answers come too late to be read.
+    slow: ClassVar[dict] = {}
     builtin = False
     # How long a predict takes, and the most predicts it was ever answering at once.
     predict_seconds = 0.0
@@ -43,6 +46,11 @@ class FakeBackend(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def scripted(self, path: str) -> bool:
+        if self.slow.get(path):
+            self.slow[path] -= 1
+            time.sleep(0.4)
+            self.close_connection = True
+            return True
         queue = self.script.get(path)
         if queue:
             status, body = queue.pop(0)
@@ -93,6 +101,7 @@ class FakeBackend(BaseHTTPRequestHandler):
 @pytest.fixture
 def backend(monkeypatch, tmp_path):
     FakeBackend.calls, FakeBackend.script, FakeBackend.builtin = [], {}, False
+    FakeBackend.slow = {}
     FakeBackend.predict_seconds, FakeBackend.busy, FakeBackend.most_busy = 0.0, 0, 0
     monkeypatch.setattr(config, 'DATA_DIR', tmp_path)
     server = ThreadingHTTPServer(('127.0.0.1', 0), FakeBackend)
@@ -395,6 +404,61 @@ def test_an_unreachable_backend_is_named_in_the_error():
         BackendClient(gone).info()
     assert raised.value.code == 'unreachable'
     assert 'model backend "ocr"' in raised.value.message
+
+
+@pytest.fixture
+def impatient(monkeypatch):
+    """One question waits 0.2 s for its answer; a load request, which may wait longer, as well."""
+    monkeypatch.setattr(backend_client, 'CONNECT_TIMEOUT', 0.2)
+    monkeypatch.setattr(backend_client, 'LOAD_REQUEST_TIMEOUT', 0.2)
+
+
+STATE = f'/v1/weights/{SHA}'
+
+
+@pytest.mark.parametrize('path', ['/v1/weights/load', STATE])
+def test_a_slow_answer_while_weights_load_is_asked_for_again(conn, backend, impatient, path):
+    """#244: a backend busy loading took over ten seconds to answer once, and the run failed."""
+    FakeBackend.slow = {path: 2}
+
+    weights, facts = BackendClient(backend).load(conn, 1)
+
+    assert (weights['sha256'], facts['target_height']) == (SHA, 128)
+    assert [c[1] for c in FakeBackend.calls].count(path) == 3
+
+
+def test_a_slow_answer_before_making_room_is_asked_for_again(conn, crowded, impatient):
+    FakeBackend.slow = {STATE: 1}
+    FakeBackend.script = {STATE: [(200, {'state': 'loaded'})]}
+
+    BackendClient(config.MODEL_BACKENDS['ocr']).make_room(SHA)
+
+    assert [c[1] for c in FakeBackend.calls] == [STATE, STATE]
+
+
+def test_a_backend_silent_for_too_long_fails_the_load(conn, backend, impatient, monkeypatch):
+    monkeypatch.setattr(backend_client, 'SILENCE_SECONDS', 0.5)
+    FakeBackend.slow = {STATE: 100}
+
+    with pytest.raises(BackendError, match='model backend "ocr" at .*timed out') as raised:
+        BackendClient(backend).load(conn, 1)
+
+    assert raised.value.code == 'unreachable'
+    assert [c[1] for c in FakeBackend.calls].count(STATE) == 3
+
+
+def test_a_backend_that_is_gone_fails_the_load_at_once(conn, monkeypatch):
+    asked = []
+
+    def refused(request, timeout):
+        asked.append(request.full_url)
+        raise urllib.error.URLError(ConnectionRefusedError(111, 'Connection refused'))
+    monkeypatch.setattr(backend_client.urllib.request, 'urlopen', refused)
+
+    with pytest.raises(BackendError, match='Connection refused'):
+        BackendClient(config.ModelBackend('ocr', 'http://gone', SECRET, 'default'))._loaded({'sha256': SHA})
+
+    assert asked == ['http://gone/v1/weights/load']
 
 
 @pytest.mark.parametrize('body', [b'<html>proxy error</html>', b'["not", "an", "object"]'])

@@ -15,6 +15,8 @@ the version in the app's footer opens.
   once (#242).
 - Layout detection no longer stores a region twice: of two text boxes over the same region the
   more confident one stays (#243).
+- A model backend that answers late while it loads a model no longer fails the dataset; it is asked
+  again for up to five minutes (#244).
 
 ## [0.2.0] - 2026-12-29
 
