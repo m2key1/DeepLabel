@@ -63,16 +63,16 @@ More in [all features](docs/FEATURES.md).
 
 ## See it work
 
-**Correcting.** The model read "Wilk" where the page says "Milk". Fix it, press Shift + Enter, and
-the next line is up.
+**What the models found.** Layout, lines, reading order and confidence, each a click away. Confidence
+colors every letter: yellow is sure, violet is where to look first.
 
-<img src="docs/images/demo-correct.avif" alt="Wilk is corrected to Milk, then line after line is checked with Shift + Enter" width="100%"><br><br>
+<img src="docs/images/demo-views.avif" alt="On a printed page, the buttons Layout, Lines, Order and Confidence show what the models found, one after the other" width="100%"><br><br>
 
 <table>
   <tr>
     <td width="74%" valign="top">
-      <b>Tagging.</b> Select a place, press its key, and let <b>Tag all</b> suggest it wherever else it stands.<br><br>
-      <img src="docs/images/demo-tag.avif" alt="Glasgow, Edinburg and Loch Ketturin are tagged as places, and Tag all finds the next Loch Ketturin" width="100%">
+      <b>Correcting.</b> The model read "Wilk" where the page says "Milk". Fix it, press Shift + Enter, and the next line is up.<br><br>
+      <img src="docs/images/demo-correct.avif" alt="Wilk is corrected to Milk, then line after line is checked with Shift + Enter" width="100%">
     </td>
     <td width="26%" valign="top">
       <b>On the phone.</b> The line from the scan stays above the keys.<br><br>
@@ -81,7 +81,17 @@ the next line is up.
   </tr>
 </table>
 
-<sub>Text and confidences as the public DeepOCR v4.1 model read them. Pages: recipe book of the
+**Tagging.** Select a place, press its key, and let **Tag all** suggest it wherever else it stands.
+
+<img src="docs/images/demo-tag.avif" alt="Glasgow, Edinburg and Loch Ketturin are tagged as places, and Tag all finds the next Loch Ketturin" width="100%"><br><br>
+
+**With a pen.** On a tablet, trace around a line the model missed. Fingers move and zoom the page.
+
+<img src="docs/images/demo-pen.avif" alt="A pen traces around an ornate handwritten title, which becomes a new line" width="100%">
+
+<sub>Text and confidences as the public DeepOCR v4.1 model read them; some boxes and outlines were
+corrected by hand. Pages: <a href="https://wellcomecollection.org/works/t72bxwck">Medicinal-Schematismus</a>,
+1896 (scan brightened), recipe book of the
 <a href="https://wellcomecollection.org/works/szsmewjm">Coley family</a>, mid-18th century, and
 <a href="https://wellcomecollection.org/works/np3js5sg">Varrentrapp's travel diary</a>, 1839;
 Wellcome Collection, Public Domain Mark.</sub>
@@ -136,10 +146,6 @@ To contribute or run the tests, see [CONTRIBUTING.md](CONTRIBUTING.md). Bugs and
 
 ## License
 
-DeepLabel is open source under the [GNU AGPL v3](LICENSE). You may use, change and share it, also
-commercially. If you pass it on, or let others use a version you changed over a network, you must
-offer them its source under the same licence.
+DeepLabel is free and open source under the [GNU AGPL v3](LICENSE).
 
-The Python [client](client) is under [Apache 2.0](client/LICENSE), so any program can use it.
-Releases before 0.2.0 stay under Apache 2.0. The models have licences of their own. If you need
-other terms, [contact DeepEx](https://deepex.at/en/contact/).
+Does the AGPL not fit your project? [Talk to DeepEx](https://deepex.at/en/contact/) about other terms.

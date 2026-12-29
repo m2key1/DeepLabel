@@ -82,18 +82,19 @@ scenario proves that re-matching stored reads cost no API call.
 
 ## Recording the README's demos
 
-`demo/record.mjs` operates a running e2e stack and writes the README's three animations and its
+`demo/record.mjs` operates a running e2e stack and writes the README's animations and its
 top picture to `docs/images`. It photographs the app once per state; `demo/scene.mjs` then draws
 the pointer, the camera and the fades in between at 60 frames a second. It needs `ffmpeg` with
-SVT-AV1, and deletes and imports its two datasets anew:
+SVT-AV1, and deletes and imports its own datasets anew:
 
 ```bash
 docker compose -f compose.e2e.yml up -d --build
-cd e2e && node demo/record.mjs
+cd e2e && node demo/record.mjs                   # or only some: node demo/record.mjs looking drawing
 ```
 
-The zips hold two public-domain pages from Wellcome Collection with the lines as Kraken found
-them and the text and confidences as DeepOCR v4.1 read them.
+The zips hold public-domain pages from Wellcome Collection with the text and confidences as
+DeepOCR v4.1 read them. The lines of the two handwritten pages are Kraken's; layout and lines of the
+printed one come from DeepEx's own models. Some boxes and outlines were corrected by hand.
 
 ## Conventions
 
@@ -102,4 +103,4 @@ them and the text and confidences as DeepOCR v4.1 read them.
 - Tests authenticate via a session created once in `global-setup.ts`; only
   `auth.spec.ts` starts logged out, because the login bounce is what it tests.
 - Fixture scans are generated in-process (`helpers/image.ts`), no binary files in git
-  beside the two pages in `demo/`.
+  beside the pages in `demo/`.

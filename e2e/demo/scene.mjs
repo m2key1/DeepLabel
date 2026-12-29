@@ -15,8 +15,9 @@ export class Scene {
   keys = []
   taps = []
 
-  constructor(page) {
+  constructor(page, { pen = null } = {}) {
     this.page = page
+    this.pen = pen
     this.size = page.viewportSize()
     this.pointer = { x: this.size.width * 0.62, y: this.size.height * 0.8 }
     this.whole = { x: this.size.width / 2, y: this.size.height / 2, zoom: 1 }
@@ -36,13 +37,17 @@ export class Scene {
     this.time += ms
   }
 
-  /** Glides the pointer; the farther, the longer, as a hand does. */
-  async moveTo(x, y) {
+  /** Glides the pointer; the farther, the longer, as a hand does. The app does not notice. */
+  glide(x, y) {
     const distance = Math.hypot(x - this.pointer.x, y - this.pointer.y)
     const lasts = Math.min(950, 320 + distance * 0.9)
     this.moves.push({ from: this.pointer, to: { x, y }, at: this.time, lasts })
     this.pointer = { x, y }
     this.time += lasts
+  }
+
+  async moveTo(x, y) {
+    this.glide(x, y)
     await this.page.mouse.move(x, y, { steps: 5 })
     await this.show(250, { early: 130 })
   }
@@ -61,6 +66,26 @@ export class Scene {
     await this.page.mouse.click(this.pointer.x, this.pointer.y)
     this.hold(90)
     await this.show(settle)
+  }
+
+  /** Touches down with the pen and draws through the points; one point alone is a tap. */
+  async stroke(points, each = 34) {
+    const send = (type, [x, y], buttons) => this.pen.send('Input.dispatchMouseEvent', {
+      type, x, y, buttons, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1, pointerType: 'pen',
+    })
+    const [first, ...rest] = points
+    this.taps.push({ x: first[0], y: first[1], at: this.time })
+    await send('mousePressed', first, 1)
+    for (const [x, y] of rest) {
+      this.moves.push({ from: this.pointer, to: { x, y }, at: this.time, lasts: each, steady: true })
+      this.pointer = { x, y }
+      this.time += each
+      await send('mouseMoved', [x, y], 1)
+      await this.show(20, { fade: 0 })
+    }
+    await send('mouseReleased', points.at(-1), 0)
+    this.hold(60)
+    await this.show(600)
   }
 
   async tap(x, y) {
@@ -99,14 +124,18 @@ export class Scene {
     const studio = await browser.newPage()
     const { states, moves, cameras, keys, taps, start, whole, size } = this
     const touch = taps.some((tap) => tap.finger)
-    await studio.evaluate(prepare, { states, moves, cameras, keys, taps, start, whole, size, touch, width, height, length: this.time })
+    await studio.evaluate(prepare, { states: states.map(({ at, fade }) => ({ at, fade })), moves, cameras, keys, taps, start, whole, size, touch, pen: Boolean(this.pen), width, height, length: this.time })
     const encoder = spawn('ffmpeg', ['-v', 'error', '-y', '-f', 'image2pipe', '-c:v', 'png', '-framerate', String(FPS), '-i', '-',
       '-vf', 'scale=out_color_matrix=bt709:out_range=pc,format=yuv420p', '-color_range', 'pc', '-colorspace', 'bt709',
       '-color_primaries', 'bt709', '-color_trc', 'iec61966-2-1',
       '-c:v', 'libsvtav1', '-preset', '5', '-crf', '40', '-g', '9999', '-loop', '0', file], { stdio: ['pipe', 'inherit', 'inherit'], env: { ...process.env, SVT_LOG: '1' } })
     const frames = Math.ceil(this.time / 1000 * FPS)
     let held
+    let loaded = 0
     for (let i = 0; i < frames; i++) {
+      while (loaded < states.length && states[loaded].at <= i * 1000 / FPS) {
+        await studio.evaluate((png) => window.load(png), states[loaded++].png)
+      }
       const frame = await studio.evaluate((at) => window.draw(at), i * 1000 / FPS)
       if (frame) held = Buffer.from(frame, 'base64')
       if (!encoder.stdin.write(held)) await once(encoder.stdin, 'drain')
@@ -121,16 +150,19 @@ export class Scene {
 
 /** Runs in the studio page: leaves `draw(at)`, which paints one moment and returns it as a PNG,
  *  or nothing when it looks like the moment before. */
-async function prepare({ states, moves, cameras, keys, taps, start, whole, size, touch, width, height, length }) {
+async function prepare({ states, moves, cameras, keys, taps, start, whole, size, touch, pen, width, height, length }) {
   const canvas = Object.assign(document.createElement('canvas'), { width, height })
   const ctx = canvas.getContext('2d')
   ctx.imageSmoothingQuality = 'high'
-  const pictures = await Promise.all(states.map(async ({ png }) => {
+  const pictures = []
+  // Only the first, for the loop, and the last two, for a fade, are kept: a pen stroke has a hundred.
+  window.load = async (png) => {
     const image = new Image()
     image.src = `data:image/png;base64,${png}`
     await image.decode()
-    return image
-  }))
+    pictures.push(image)
+    if (pictures.length > 3) pictures[pictures.length - 3] = null
+  }
   const scale = width / size.width
   const share = (at, from, lasts) => Math.min(1, Math.max(0, (at - from) / lasts))
   const ease = (x) => (x < 0.5 ? 4 * x ** 3 : 1 - (2 - 2 * x) ** 3 / 2)
@@ -178,7 +210,25 @@ async function prepare({ states, moves, cameras, keys, taps, start, whole, size,
       ctx.fill()
     }
     ctx.globalAlpha = 1
-    if (!touch) {
+    if (pen) {
+      const [x, y] = place(hand)
+      ctx.save()
+      ctx.translate(x, y)
+      ctx.rotate(-0.62)
+      ctx.scale(1.5 * scale * Math.sqrt(view.zoom), 1.5 * scale * Math.sqrt(view.zoom))
+      ctx.shadowColor = '#0006'
+      ctx.shadowBlur = 9
+      ctx.shadowOffsetX = 4
+      ctx.fillStyle = '#f7f7f5'
+      ctx.fill(new Path2D('M0 0L6 17V150H-6V17Z'))
+      ctx.shadowColor = 'transparent'
+      ctx.strokeStyle = '#8d9692'
+      ctx.lineWidth = 0.8
+      ctx.stroke(new Path2D('M0 0L6 17V150H-6V17ZM-6 17H6'))
+      ctx.fillStyle = '#191c1b'
+      ctx.fill(new Path2D('M0 0L2.1 6H-2.1Z'))
+      ctx.restore()
+    } else if (!touch) {
       const [x, y] = place(hand)
       ctx.save()
       ctx.translate(x, y)
