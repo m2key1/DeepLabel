@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
-  <img src="docs/images/logo-light.svg" alt="DeepLabel" width="300">
+  <img src="docs/images/logo-light.svg" alt="DeepLabel by DeepEx" width="300">
 </picture>
 
 ### Turn scanned documents into checked text - and into models that read yours better
