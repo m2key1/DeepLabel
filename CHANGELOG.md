@@ -8,12 +8,12 @@ the version in the app's footer opens.
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-28
+## [0.2.0] - 2026-12-29
 
 ### Added
 
 - **Tag all** in Entities suggests a tag's class wherever the dataset has the same text, and
-  **Next to confirm** goes from page to page with tags that wait for someone.
+  **Next unconfirmed** goes from page to page with tags that wait for someone.
 - Entities opens a page by its number, and a reload or a shared link returns to it.
 - **Store the run in** in the training form: a cluster run keeps its data in a project folder or in
   the home folder, with the free space shown, and is refused before the upload if it does not
@@ -220,6 +220,7 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- Entities: tapping a class tags the selected text in Safari on a touch screen too (#239).
 - An entity tag stays on its text when a line gets a new reading or is split, merged or replaced,
   and asks for a review where that is not certain (#235). TEI and BIO exports hold confirmed tags
   only, nest a tag inside another, and are valid whatever a file is called (#236). Pre-tagging finds
@@ -408,5 +409,5 @@ the version in the app's footer opens.
 The first public release.
 
 [Unreleased]: https://github.com/m2key1/DeepLabel/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/m2key1/DeepLabel/compare/v0.1.0...v0.2.0
+[0.2.0]: https://github.com/m2key1/DeepLabel/releases/tag/v0.2.0
 [0.1.0]: https://github.com/m2key1/DeepLabel/releases/tag/v0.1.0

@@ -527,7 +527,7 @@ Press `e` to edit the page.
 - **Tag all** on a confirmed tag suggests its class wherever the dataset has the same text as
   whole words, also across a line break, after saying how many places and pages that is. Places
   already tagged are left alone. Suggestions wait to be confirmed; **Undo** or **Delete all like
-  this** takes the unconfirmed ones back. **Next to confirm** goes to the next page with a tag to
+  this** takes the unconfirmed ones back. **Next unconfirmed** goes to the next page with a tag to
   confirm or review.
 - Type a page number to go to that page. The address names the page, so a reload or a shared
   link opens it again.

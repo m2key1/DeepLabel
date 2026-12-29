@@ -16,7 +16,7 @@ import { useCrumb } from '../components/NavBar'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Field'
-import { useIsPhone } from '../hooks/useMediaQuery'
+import { useIsCoarse, useIsPhone } from '../hooks/useMediaQuery'
 import { Splitter } from '../components/ui/Splitter'
 import { LineInk } from '../components/viewer/LineInk'
 import { characters, entitySegments } from '../lib/entitySegments'
@@ -200,6 +200,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
   const [activeEntityId, setActiveEntityId] = useState<number | null>(null)
   // As in the transcript, a phone shows the text alone.
   const phone = useIsPhone()
+  const touch = useIsCoarse()
   const [hoverPoly, setHoverPoly] = useState<number[][] | null>(null)
   const [split, setSplit] = useState(0.46)
   const [models, setModels] = useState<LlmModel[]>([])
@@ -610,7 +611,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
               {canEdit && (
                 <Button size="xs" onClick={() => void goToNextOpen()} data-testid="entities-next-open"
                         title="Go to the next page with tags to confirm or review">
-                  Next to confirm
+                  Next unconfirmed
                 </Button>
               )}
             </div>
@@ -728,7 +729,6 @@ function EntitiesView({ jobId }: { jobId: string }) {
                     data-testid="entity-class-btn"
                     data-class={cls.name}
                     onMouseDown={(e) => e.preventDefault()}
-                    onPointerDown={(e) => e.preventDefault()}
                     onClick={() => void applyClassToSelection(cls)}
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium text-ink transition disabled:cursor-default disabled:opacity-75"
                     style={{
@@ -738,7 +738,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
                     title={`Tag selection as ${cls.name} (<${cls.tei_tag}> / ${cls.bio_label})${cls.shortcut ? ` [key ${cls.shortcut}]` : ''}`}
                   >
                     {cls.shortcut && (
-                      <kbd className="rounded bg-surface/80 px-1 font-mono text-[10px]">{cls.shortcut}</kbd>
+                      <kbd className="rounded bg-surface/80 px-1 font-mono text-[10px] phone:hidden">{cls.shortcut}</kbd>
                     )}
                     <span>{cls.name}</span>
                   </button>
@@ -746,8 +746,8 @@ function EntitiesView({ jobId }: { jobId: string }) {
               </div>
               <p className="mt-1.5 text-xs text-ink-muted" data-testid="entity-selection-hint">
                 {selection
-                  ? `Selected "${selection.text.trim().slice(0, 60)}${selection.text.trim().length > 60 ? '…' : ''}" - click a class above or press its key.`
-                  : phone ? 'Select text below, then tap a class.'
+                  ? `Selected "${selection.text.trim().slice(0, 60)}${selection.text.trim().length > 60 ? '…' : ''}" - ${touch ? 'tap a class above' : 'click a class above or press its key'}.`
+                  : touch ? 'Select text below, then tap a class.'
                   : 'Select text across one or more lines below, then click a class or press its shortcut key.'}
               </p>
             </div>
@@ -817,7 +817,7 @@ function EntitiesView({ jobId }: { jobId: string }) {
             </div>
 
             {/* Entities on this page */}
-            <div className="max-h-56 phone:max-h-32 overflow-y-auto border-t border-line bg-ground/40 px-4 py-2.5"
+            <div className="max-h-56 overflow-y-auto border-t border-line bg-ground/40 px-4 py-2.5"
                  data-testid="entity-list">
               <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
                 <span className="font-medium text-ink">

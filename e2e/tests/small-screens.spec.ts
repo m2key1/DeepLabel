@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 import {
-  createGroup, getPageDetail, jobPageIds, moveJobToGroup, pageLines, seedCompletedJob, seedJobWithoutPipeline,
+  backendFetch, createGroup, getPageDetail, jobPageIds, moveJobToGroup, pageLines, seedCompletedJob, seedJobWithoutPipeline,
   shareGroup, uniqueName,
 } from '../helpers/api'
 import { seedMapJob, tileIds } from '../helpers/map'
@@ -565,6 +565,37 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
       await page.getByTestId('transcript-line').nth(1).tap()
       await expect(outline).toHaveCount(1, { timeout: 1000 })
     }).toPass()
+  })
+
+  test('selected text is tagged by tapping a class, and the tag spread and confirmed by taps', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('Tagging by touch'), 2)
+    const [first, second] = await jobPageIds(jobId)
+    const stored = async () => (await backendFetch(`/api/jobs/${jobId}/entities`)).entities
+      .map((e: { page_id: number; text: string; source: string; checked: boolean }) => [e.page_id, e.text, e.source, e.checked])
+    for (const pageId of [first, second]) {
+      const [line] = await pageLines(jobId, pageId)
+      await backendFetch(`/api/lines/${line.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ corrected_text: 'Reise nach Wien', checked: true }),
+      })
+    }
+    page.on('dialog', (dialog) => void dialog.accept())
+    await settle(page, `/jobs/${jobId}/entities`)
+    await page.getByTestId('entity-line').filter({ hasText: 'Reise nach Wien' }).evaluate((el) => {
+      const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!
+      document.getSelection()!.setBaseAndExtent(text, 11, text, 15)
+    })
+    await expect(page.getByTestId('entity-selection-hint')).toContainText('Selected "Wien"')
+    await page.locator('[data-testid="entity-class-btn"][data-class="placeName"]').tap()
+    await expect.poll(stored).toEqual([[first, 'Wien', 'human', true]])
+    await expect(page.getByTestId('entity-selection-hint')).toHaveText('Select text below, then tap a class.')
+    await page.getByTestId('entity-tag-all').tap()
+    await expect.poll(stored).toEqual([[first, 'Wien', 'human', true], [second, 'Wien', 'match', false]])
+    await page.getByRole('button', { name: 'Next unconfirmed' }).tap()
+    await expect(page.getByTestId('entities-page-number')).toHaveValue('2')
+    await expect(page.getByTestId('entity-confirm')).toBeInViewport()
+    await page.getByTestId('entity-confirm').tap()
+    await expect.poll(stored).toEqual([[first, 'Wien', 'human', true], [second, 'Wien', 'match', true]])
   })
 
   test('on a touch screen every control is a target 36 px across', async ({ page }) => {
