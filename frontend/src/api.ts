@@ -3703,7 +3703,14 @@ export interface Operator {
   logo: string | null
 }
 
-export function getSignInOptions(): Promise<{ sign_up: boolean; operator: Operator | null }> {
+export interface SignInOptions {
+  sign_up: boolean
+  operator: Operator | null
+  /** The repository of the version that runs here. */
+  source: string
+}
+
+export function getSignInOptions(): Promise<SignInOptions> {
   return request('/api/sign-in/options')
 }
 

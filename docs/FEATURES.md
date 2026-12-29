@@ -3,7 +3,7 @@
 A short guide to what DeepLabel does and how to use it. The [README](../README.md) has the
 overview and setup, and [CHANGELOG.md](../CHANGELOG.md) what each release changed. The version
 in the footer of every page opens the running release's notes on GitHub. The footer and the sign-in
-page can name who runs the deployment, and the top bar shows a small scene behind the name around
+page link to its source and can name who runs the deployment, and the top bar shows a small scene behind the name around
 Christmas, New Year, Easter and Halloween.
 
 ## Contents

@@ -136,4 +136,10 @@ To contribute or run the tests, see [CONTRIBUTING.md](CONTRIBUTING.md). Bugs and
 
 ## License
 
-Apache 2.0, see [LICENSE](LICENSE).
+DeepLabel is open source under the [GNU AGPL v3](LICENSE). You may use, change and share it, also
+commercially. If you pass it on, or let others use a version you changed over a network, you must
+offer them its source under the same licence.
+
+The Python [client](client) is under [Apache 2.0](client/LICENSE), so any program can use it.
+Releases before 0.2.0 stay under Apache 2.0. The models have licences of their own. If you need
+other terms, [contact DeepEx](https://deepex.at/en/contact/).

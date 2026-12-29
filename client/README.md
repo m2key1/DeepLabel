@@ -131,3 +131,7 @@ many.
 lines by id in one call. New text is saved unchecked unless `checked` is True; a `revision` per
 line refuses lines edited since. It returns the ids written and the lines that could not be,
 each with its reason.
+
+## Licence
+
+Apache 2.0, see [LICENSE](LICENSE). DeepLabel itself is under the AGPL v3.

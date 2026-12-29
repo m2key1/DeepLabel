@@ -66,7 +66,7 @@ test.describe('Scenario: finding out which release this is and where to report a
     // The release's own page, with what it changed.
     await expect(footer.getByRole('link', { name: 'DeepLabel 0.2.0' })).toHaveAttribute('href', `${repo}/releases/tag/v0.2.0`)
     await expect(footer.getByRole('link', { name: 'Documentation' })).toHaveAttribute('href', `${repo}/blob/main/docs/FEATURES.md`)
-    await expect(footer.getByRole('link', { name: 'Source on GitHub' })).toHaveAttribute('href', repo)
+    await expect(footer.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', repo)
     await expect(footer.getByRole('link', { name: 'Report a problem' })).toHaveAttribute('href', `${repo}/issues/new`)
     await expect(page.getByTestId('profile').getByTestId('app-version')).toHaveCount(0)
 

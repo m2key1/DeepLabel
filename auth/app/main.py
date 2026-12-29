@@ -387,10 +387,10 @@ def _sign_up_enabled() -> bool:
 
 @app.get('/api/sign-in/options')
 def sign_in_options():
-    """What the sign-in page may offer besides signing in, and who runs this deployment."""
+    """What the sign-in page may offer besides signing in, who runs this deployment, and where its source is."""
     operator = {'name': config.OPERATOR_NAME, 'url': config.OPERATOR_URL or None,
                 'logo': config.OPERATOR_LOGO or None} if config.OPERATOR_NAME else None
-    return {'sign_up': _sign_up_enabled(), 'operator': operator}
+    return {'sign_up': _sign_up_enabled(), 'operator': operator, 'source': config.SOURCE_URL}
 
 
 @app.get('/api/sign-in/password-rules')

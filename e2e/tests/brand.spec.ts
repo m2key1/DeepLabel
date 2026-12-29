@@ -1,8 +1,10 @@
 import type { Page } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 
-const nameOperator = (page: Page, operator: object | null) =>
-  page.route('**/api/sign-in/options', (route) => route.fulfill({ json: { sign_up: false, operator } }))
+const REPOSITORY = 'https://github.com/m2key1/DeepLabel'
+
+const nameOperator = (page: Page, operator: object | null, source = REPOSITORY) =>
+  page.route('**/api/sign-in/options', (route) => route.fulfill({ json: { sign_up: false, operator, source } }))
 
 test.describe('Scenario: the top bar follows the season', () => {
   for (const [day, season] of [
@@ -46,5 +48,26 @@ test.describe('Scenario: a deployment names who runs it', () => {
     await page.goto('/queue')
     await expect(page.getByTestId('app-version')).toBeVisible()
     await expect(page.getByTestId('operator')).toHaveCount(0)
+  })
+})
+
+test.describe('Scenario: finding the source of the version one uses', () => {
+  test('the sign-in page and the footer link to it, before and after signing in', async ({ page }) => {
+    for (const address of ['/sign-in', '/queue']) {
+      await page.goto(address)
+      await expect(page.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', REPOSITORY)
+    }
+  })
+
+  test('a changed version links to its own source, and to its own release', async ({ page }) => {
+    const own = 'https://git.example.org/our-deeplabel'
+    await nameOperator(page, null, own)
+    for (const address of ['/sign-in', '/queue']) {
+      await page.goto(address)
+      await expect(page.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', own)
+    }
+    const footer = page.getByTestId('app-footer')
+    await expect(footer.getByRole('link', { name: 'DeepLabel 0.2.0' })).toHaveAttribute('href', `${own}/releases/tag/v0.2.0`)
+    await expect(footer.getByRole('link', { name: 'Documentation' })).toHaveAttribute('href', `${REPOSITORY}/blob/main/docs/FEATURES.md`)
   })
 })

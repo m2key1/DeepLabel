@@ -54,3 +54,7 @@ SELF_SIGN_UP = _bool_env('SELF_SIGN_UP', 'false')
 OPERATOR_NAME = os.environ.get('OPERATOR_NAME', '').strip()
 OPERATOR_URL = os.environ.get('OPERATOR_URL', '').strip()
 OPERATOR_LOGO = os.environ.get('OPERATOR_LOGO', '').strip()
+
+# Where the source of the running version is. The AGPL asks whoever runs a changed version to
+# offer its source to the people using it, so a changed version names its own repository here.
+SOURCE_URL = os.environ.get('SOURCE_URL', '').strip().rstrip('/') or 'https://github.com/m2key1/DeepLabel'

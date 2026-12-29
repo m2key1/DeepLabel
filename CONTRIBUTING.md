@@ -1,7 +1,7 @@
 # Contributing
 
-Issues and pull requests are welcome. For anything larger than a small fix, open an issue
-first so the approach can be agreed before the work starts.
+Issues are welcome. Before writing code, open one so the approach can be agreed, and read
+[Licence of contributions](#licence-of-contributions).
 
 - **Branch off `dev`.** `main` is what is deployed and only moves with a release; pull
   requests go to `dev`.
@@ -19,6 +19,13 @@ first so the approach can be agreed before the work starts.
   backend.
 - **Commit messages** are a single imperative subject line ("Keep checked lines when
   re-detecting"), with a short body only when the reason is not obvious from the diff.
+
+## Licence of contributions
+
+DeepLabel is under the AGPL v3, its Python client (`client/`) under Apache 2.0. DeepEx, who make
+DeepLabel, also want to be able to offer it under other terms, and are preparing a short agreement
+for contributors that allows this. Until it is ready, pull requests from outside cannot be merged;
+issues are as welcome as ever.
 
 ## Releasing
 

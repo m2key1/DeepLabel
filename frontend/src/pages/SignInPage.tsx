@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
-import { getSignInOptions, signIn } from '../api'
+import { useState } from 'react'
+import { signIn } from '../api'
 import type { SecondFactorStep } from '../api'
 import { AccountCard, AccountError, AccountField } from '../components/account/AccountCard'
 import { SecondFactor } from '../components/account/SecondFactor'
 import { Button } from '../components/ui/Button'
+import { useSignInOptions } from '../hooks/useSignInOptions'
 
 /** Where the page asked to go back to, as the auth service handed it over. The service
  *  checks it again, so a link to another site never gets further than this. */
@@ -20,12 +21,8 @@ export function SignInPage() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [signUp, setSignUp] = useState(false)
+  const signUp = useSignInOptions()?.sign_up
   const [asked, setAsked] = useState<{ step: SecondFactorStep; pending: string } | null>(null)
-
-  useEffect(() => {
-    getSignInOptions().then((o) => setSignUp(o.sign_up)).catch(() => undefined)
-  }, [])
 
   const submit = async () => {
     setBusy(true)

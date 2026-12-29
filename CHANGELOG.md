@@ -127,6 +127,11 @@ the version in the app's footer opens.
 
 ### Changed
 
+- DeepLabel is now licensed under the GNU AGPL v3 instead of Apache 2.0: whoever runs a changed
+  version for others offers them its source. The Python client stays under Apache 2.0, and so do
+  the releases before this one.
+- The footer and the sign-in page link to the source of the running version; `SOURCE_URL` names
+  another repository for a changed one.
 - The phone version is compact: one row of controls with the rest in menus, cards for datasets,
   one line per row in the page viewer, page buttons at the bottom, special characters above the
   keyboard, and no drawing tools (#219, #220).

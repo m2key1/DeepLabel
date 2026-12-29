@@ -9,6 +9,8 @@ from fastapi.testclient import TestClient
 from app import auth, config, store
 from tests.fake_authentik import REDIRECT_URI, install
 
+REPOSITORY = 'https://github.com/m2key1/DeepLabel'
+
 
 @pytest.fixture
 def fake(tmp_path, monkeypatch):
@@ -324,13 +326,13 @@ class TestSignUpAndApproval:
                            json={'name': 'Mia', 'email': email, 'password': password})
 
     def test_sign_up_is_off_unless_it_is_switched_on(self, fake):
-        assert browser().get('/api/sign-in/options').json() == {'sign_up': False, 'operator': None}
+        assert browser().get('/api/sign-in/options').json() == {'sign_up': False, 'operator': None, 'source': REPOSITORY}
         assert self.sign_up(browser()).status_code == 404
         assert fake.by(email='mia@example.org') is None
 
     def test_a_new_account_is_made_signed_in_and_waits(self, open_sign_up):
         client = browser()
-        assert client.get('/api/sign-in/options').json() == {'sign_up': True, 'operator': None}
+        assert client.get('/api/sign-in/options').json() == {'sign_up': True, 'operator': None, 'source': REPOSITORY}
 
         response = self.sign_up(client)
 
@@ -551,3 +553,8 @@ def test_the_sign_in_page_names_who_runs_the_deployment_when_the_settings_do(mon
     monkeypatch.setattr(config, 'OPERATOR_URL', 'https://deepex.at')
     assert browser().get('/api/sign-in/options').json()['operator'] == {
         'name': 'DeepEx', 'url': 'https://deepex.at', 'logo': None}
+
+
+def test_a_changed_version_offers_its_own_source(monkeypatch):
+    monkeypatch.setattr(config, 'SOURCE_URL', 'https://git.example.org/our-deeplabel')
+    assert browser().get('/api/sign-in/options').json()['source'] == 'https://git.example.org/our-deeplabel'

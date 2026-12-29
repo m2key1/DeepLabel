@@ -1,7 +1,7 @@
 [project]
 name = "deeplabel-auth"
 version = "0.2.0"
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
 authors = [{ name = "David Fleischhacker" }]
 description = "OIDC auth + server-side sessions + roles for DeepLabel"
 requires-python = ">=3.12"

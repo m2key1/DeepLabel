@@ -1,4 +1,5 @@
 import type { ComponentProps, FormEvent, ReactNode } from 'react'
+import { useSignInOptions } from '../../hooks/useSignInOptions'
 import { OperatorMark } from '../OperatorMark'
 import { cardChrome } from '../ui/Card'
 import { Input } from '../ui/Field'
@@ -12,6 +13,7 @@ export function AccountCard({ title, testid, onSubmit, footer, children }: {
   footer?: ReactNode
   children: ReactNode
 }) {
+  const options = useSignInOptions()
   const body = (
     <>
       <h2 className="text-base font-semibold text-ink">{title}</h2>
@@ -32,7 +34,14 @@ export function AccountCard({ title, testid, onSubmit, footer, children }: {
           <div data-testid={testid} className={card}>{body}</div>
         )}
         {footer && <div className="mt-4 text-center text-xs text-ink-subtle">{footer}</div>}
-        <div className="mt-8 flex justify-center text-xs text-ink-subtle"><OperatorMark /></div>
+        {options && (
+          <div className="mt-8 flex justify-center gap-x-4 text-xs text-ink-subtle">
+            {options.operator && <OperatorMark operator={options.operator} />}
+            <a href={options.source} target="_blank" rel="noreferrer" className="hover:text-accent-ink hover:underline">
+              Source code
+            </a>
+          </div>
+        )}
       </div>
     </main>
   )

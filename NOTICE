@@ -1,7 +1,12 @@
 DeepLabel
 Copyright 2026 David Fleischhacker and contributors
 
-This product is licensed under the Apache License 2.0 (LICENSE).
+This product is licensed under the GNU Affero General Public License, version 3 only (LICENSE).
+
+- client/, the Python client and command line, is licensed under the Apache License 2.0
+  (client/LICENSE), so that any program may use it.
+- Releases before 0.2.0 were published under the Apache License 2.0 and stay available under it.
+  Contributions received until then came in under that licence.
 
 It includes two fonts licensed under the SIL Open Font License 1.1, each with its licence
 beside it in frontend/public/fonts/:

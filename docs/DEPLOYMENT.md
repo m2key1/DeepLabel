@@ -92,6 +92,13 @@ configured with the `SLURM_*` variables and one cluster image per model backend
 Map tiling and pre-annotation are optional (`MAPSEG_*`); without them, map datasets are
 annotation-only.
 
+### If you change DeepLabel
+
+DeepLabel is under the AGPL v3. If you change its code and let others use your version, also only
+over the network, offer them the source of what you run: publish it and set `SOURCE_URL` in the
+public server's `.env` to its address. The footer and the sign-in page then link there. Settings,
+your own logo and your data are not changes to the code.
+
 ## Upgrading
 
 Back up `app.db` and `auth.db` first; the new version migrates both as it starts.

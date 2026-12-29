@@ -1,14 +1,7 @@
-import { useEffect, useState } from 'react'
-import { getSignInOptions, type Operator } from '../api'
+import type { Operator } from '../api'
 
-/** Who runs this deployment, small, where the settings name someone. */
-export function OperatorMark() {
-  const [operator, setOperator] = useState<Operator | null>(null)
-  useEffect(() => {
-    getSignInOptions().then((o) => setOperator(o.operator)).catch(() => undefined)
-  }, [])
-  if (!operator) return null
-
+/** Who runs this deployment, small. */
+export function OperatorMark({ operator }: { operator: Operator }) {
   const mark = operator.logo ? `url("${operator.logo}") center / contain no-repeat` : null
   const inside = (
     <>
