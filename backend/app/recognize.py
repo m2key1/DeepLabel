@@ -337,7 +337,7 @@ def _lay_out(found: PageLayout, found_lines: RemoteLines, rules: reading_order.R
         lines, _ = text_job.lines_in_elements(found_lines, image, [{'class_name': d.class_name} for d in content],
                                               [d.bbox for d in content])
     else:
-        lines, page_lines = [], found_lines.detect([sent], 'page')[0]
+        lines, page_lines = [], geometry.distinct(found_lines.detect([sent], 'page')[0])
         order = _page_order(found, rules, page_lines, setting)
         loose = [page_lines[j] for run in order.runs for j in run]
     containers = [boxes[i] for i in order.containers + order.content if i >= len(found.content)]
@@ -754,7 +754,7 @@ def read_pages(conn, account: str, plan: PagesPlan, uploads: list[Upload], reque
                 models['lines'] = {'id': row['id'], 'name': row['name']}
             if layout is None:
                 outlines = [_in_pixels(o, image.width, image.height)
-                            for o in _swept(found_lines.detect([sent], 'page')[0], plan.order)]
+                            for o in _swept(geometry.distinct(found_lines.detect([sent], 'page')[0]), plan.order)]
             else:
                 laid = laid_out[i] = _lay_out(regions_of[i], found_lines, layout.rules, plan.order, image, sent)
                 page['regions'] = [{'class': found.class_name, 'role': role,

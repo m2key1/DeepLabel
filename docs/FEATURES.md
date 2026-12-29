@@ -326,6 +326,8 @@ source and pages. Changes apply to the next run; nothing already recognised is t
   checked lines too** in the Re-run dialog or the page's **Run** menu to replace them as well;
   discarding checked lines that way takes a Manager. A layout re-run still replaces every box
   and line.
+- A line is stored once. Detecting a box again replaces the unchecked Unassigned lines inside it,
+  and a line that lies in two overlapping boxes goes to the smaller one.
 - Before anything is discarded or queued, a run asks each model backend it needs whether it
   answers. When one does not, the run is refused with that backend's error and the pages keep
   what they have.

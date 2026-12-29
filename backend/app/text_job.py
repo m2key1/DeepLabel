@@ -277,13 +277,24 @@ def _inside(ring: list | None, poly: list) -> bool:
     return geometry.point_in_ring(cx, cy, ring)
 
 
+def _found_once(el_boxes, per_element, orphans):
+    """Each line of a page once: found in overlapping boxes it is the smallest one's, as
+    lines are filed after an edit."""
+    found = []
+    once = list(per_element)
+    for i in sorted(range(len(el_boxes)), key=lambda i: geometry.polygon_area(geometry.bbox_ring(el_boxes[i]))):
+        once[i] = geometry.distinct(per_element[i], found)
+        found += once[i]
+    return once, geometry.distinct(orphans, found)
+
+
 def _lines_per_crop(stage, img, el_boxes, skip=frozenset(), rings=None):
     """Detect lines inside each element crop. Returns (per_element_polys, orphans);
     with no elements the whole page is detected and returned as orphans. An element with
     an outline is detected on its crop painted out beyond it, and keeps only the lines
     whose centre falls inside it."""
     if not el_boxes:
-        return [], stage.detect([img], 'page')[0]
+        return [], geometry.distinct(stage.detect([img], 'page')[0])
 
     width, height = img.size
     rings = rings or [None] * len(el_boxes)
@@ -306,7 +317,7 @@ def _lines_per_crop(stage, img, el_boxes, skip=frozenset(), rings=None):
         merged = _merge_row_fragments([[[x * cw, y * ch] for x, y in poly] for poly in polys])
         on_page = [[[(pt[0] + ex0) / width, (pt[1] + ey0) / height] for pt in poly] for poly in merged]
         per_el[i] = [poly for poly in on_page if _inside(rings[i], poly)]
-    return per_el, []
+    return _found_once(el_boxes, per_el, [])
 
 
 def _lines_per_page(stage, img, el_boxes, skip=frozenset(), rings=None):
@@ -326,7 +337,7 @@ def _lines_per_page(stage, img, el_boxes, skip=frozenset(), rings=None):
         if idx in skip:
             continue
         (per_el[idx] if idx is not None else orphans).append(norm)
-    return per_el, orphans
+    return _found_once(el_boxes, per_el, orphans)
 
 
 def _rings(conn, job_id: str, elements) -> list | None:
@@ -495,8 +506,12 @@ def phase_relines(conn, job_id: str, stage, stale):
         # page, which would disturb elements that are not stale.
         polygons_per_element, _ = lines_in_elements(stage, img, elements, el_boxes, rings=_rings(conn, job_id, elements))
 
+        claimed = geometry.claim_unassigned(conn, page_id, set(element_ids))
         kept_on_page = _kept_lines(conn, page_id)
         kept_polygons = [json.loads(line['polygon']) for line in kept_on_page]
+        elsewhere = [json.loads(row['polygon']) for row in conn.execute(
+            'SELECT l.polygon FROM lines l JOIN elements e ON e.id = l.element_id WHERE e.page_id = ? '
+            f'AND e.deleted = 0 AND l.deleted = 0 AND e.id NOT IN ({marks})', (page_id, *element_ids))]
         for element, polygons in zip(elements, polygons_per_element):
             # Whatever was read or corrected under this element goes to the pool first;
             # rematch below gives it back to whichever new line covers the same place.
@@ -512,9 +527,11 @@ def phase_relines(conn, job_id: str, stage, stale):
                          (element['id'],))
             for line_id in replaced:
                 store.log_line(conn, line_id, stage.author, 'delete')
-            fresh = geometry.uncovered(polygons, kept_polygons)
+            fresh = geometry.distinct(geometry.uncovered(polygons, kept_polygons), elsewhere)
             _insert_among(conn, stage.author, element['id'], fresh, kept)
             conn.execute('UPDATE elements SET lines_bbox = bbox WHERE id = ?', (element['id'],))
+        if claimed:
+            geometry.resequence_page(conn, page_id)
         counts = candidates.rematch_page(conn, page_id)
         if counts['restored']:
             print(f"page {page_id}: {counts['restored']} correction(s) re-attached, "

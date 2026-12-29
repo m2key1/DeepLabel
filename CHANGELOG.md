@@ -8,6 +8,12 @@ the version in the app's footer opens.
 
 ## [Unreleased]
 
+### Fixed
+
+- Line detection no longer stores a line twice: detecting a box again replaces the Unassigned
+  lines inside it, and a line found in two overlapping boxes, or twice by the model, is kept
+  once (#242).
+
 ## [0.2.0] - 2026-12-29
 
 ### Added

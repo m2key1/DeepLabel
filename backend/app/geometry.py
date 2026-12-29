@@ -447,6 +447,23 @@ def refile_lines(conn, page_id: int, only: set[int] | None = None) -> set[int]:
     return {line['id'] for line, _ in moves}
 
 
+def claim_unassigned(conn, page_id: int, element_ids: set[int]) -> set[int]:
+    """File the Unassigned lines that lie in one of these boxes under it, so detecting the
+    box again finds them there. Returns the lines that moved."""
+    boxes = conn.execute(
+        "SELECT id, bbox FROM elements WHERE page_id = ? AND kind = 'content' AND deleted = 0",
+        (page_id,)).fetchall()
+    bounds = [json.loads(b['bbox']) for b in boxes]
+    lying_in = set()
+    for line in conn.execute(
+            'SELECT l.id, l.polygon FROM lines l JOIN elements e ON l.element_id = e.id '
+            "WHERE e.page_id = ? AND e.kind = 'orphan' AND e.deleted = 0 AND l.deleted = 0", (page_id,)):
+        i = smallest_box_at(bounds, *line_center(json.loads(line['polygon'])))
+        if i is not None and boxes[i]['id'] in element_ids:
+            lying_in.add(line['id'])
+    return refile_lines(conn, page_id, only=lying_in) if lying_in else set()
+
+
 # Where a moved line is put for now, after every other; resequencing gives it its place.
 LAST = 1 << 30
 
@@ -645,6 +662,20 @@ def same_place(first: list, second: list) -> bool:
 def uncovered(polygons: list, kept: list) -> list:
     """The detected polygons that are not a kept line found again."""
     return [polygon for polygon in polygons if not any(same_place(polygon, line) for line in kept)]
+
+
+# At or above this two detections are one line found twice. Close lines of dense text share
+# up to about half their outline.
+FOUND_TWICE_IOU = 0.7
+
+
+def distinct(polygons: list, found: list = ()) -> list:
+    """The detected polygons that are neither in `found` already nor repeat one another."""
+    kept = []
+    for polygon in polygons:
+        if not any(iou(polygon, other) >= FOUND_TWICE_IOU for other in (*found, *kept)):
+            kept.append(polygon)
+    return kept
 
 
 def iou(first: list, second: list) -> float:
