@@ -343,6 +343,22 @@ def create(client, canvases: list[str], **extra):
         'run_layout': False, 'run_lines': False, 'run_ocr': False, **extra})
 
 
+FIRST_IMAGE = f'{ARCHIVE}/img/1/full/6000,/0/default.jpg'
+SECOND_IMAGE = f'{ARCHIVE}/img/2/full/4000,/0/default.jpg'
+
+
+@pytest.fixture
+def waits(monkeypatch) -> list:
+    """The pauses made, without making them."""
+    made = []
+    monkeypatch.setattr(text_job.time, 'sleep', made.append)
+    return made
+
+
+def pages_of(conn, job_id: str) -> list[tuple]:
+    return [tuple(r) for r in conn.execute('SELECT status, error FROM pages WHERE job_id = ? ORDER BY idx', (job_id,))]
+
+
 class TestImport:
     def test_inspect_answers_the_manifest_and_the_page_limit(self, api):
         client, *_ = api
@@ -398,6 +414,56 @@ class TestImport:
         assert [r[0] for r in conn.execute('SELECT status FROM pages WHERE job_id = ? ORDER BY idx', (job_id,))] == [
             'ingested', 'ingested']
         assert client.post(f'/api/jobs/{job_id}/iiif/retry', headers=MEMBER).status_code == 409
+
+    @pytest.mark.parametrize('status', [429, 503])
+    def test_an_archive_that_limits_requests_is_waited_for(self, api, waits, status):
+        """#245: every page after the limit set in was marked unreadable at once."""
+        client, conn, routes, requested = api
+        answers = [httpx.Response(status, headers={'Retry-After': '30'}), httpx.Response(status),
+                   httpx.Response(200, content=jpeg(600, 750, 90))]
+        routes[FIRST_IMAGE] = lambda: answers.pop(0)
+        job_id = create(client, [f'{ARCHIVE}/canvas/1']).json()['job_id']
+
+        text_job.phase_ingest(conn, job_id, config.job_dir(job_id))
+
+        assert pages_of(conn, job_id) == [('ingested', None)]
+        # As long as the archive says, else a pause that grows with each try.
+        assert waits == [30, text_job.ARCHIVE_PAUSES[1]]
+        assert requested.count(FIRST_IMAGE) == 3
+
+    def test_an_archive_that_keeps_refusing_is_waited_for_on_one_page_only(self, api, waits):
+        client, conn, routes, requested = api
+        routes[FIRST_IMAGE] = routes[SECOND_IMAGE] = httpx.Response(503)
+        job_id = create(client, [f'{ARCHIVE}/canvas/1', f'{ARCHIVE}/canvas/2']).json()['job_id']
+
+        text_job.phase_ingest(conn, job_id, config.job_dir(job_id))
+
+        assert pages_of(conn, job_id) == [
+            ('unreadable', '0001_fol-1r.jpg: the server answered 503 for the image'),
+            ('unreadable', '0002_fol-1v.jpg: the server answered 503 for the image')]
+        assert waits == list(text_job.ARCHIVE_PAUSES)
+        assert (requested.count(FIRST_IMAGE), requested.count(SECOND_IMAGE)) == (len(waits) + 1, 1)
+
+    def test_an_image_that_is_not_there_is_not_waited_for(self, api, waits):
+        client, conn, routes, requested = api
+        job_id = create(client, [f'{ARCHIVE}/canvas/1']).json()['job_id']
+
+        text_job.phase_ingest(conn, job_id, config.job_dir(job_id))
+
+        assert pages_of(conn, job_id) == [('unreadable', '0001_fol-1r.jpg: the server answered 404 for the image')]
+        assert (waits, requested.count(FIRST_IMAGE)) == ([], 1)
+
+    def test_a_dataset_cancelled_during_a_wait_stops_there_and_keeps_its_pages(self, api, waits, monkeypatch):
+        client, conn, routes, requested = api
+        routes[FIRST_IMAGE] = httpx.Response(503)
+        job_id = create(client, [f'{ARCHIVE}/canvas/1', f'{ARCHIVE}/canvas/2']).json()['job_id']
+        monkeypatch.setattr(text_job.time, 'sleep', lambda seconds: conn.execute(
+            "UPDATE jobs SET status = 'cancelled' WHERE id = ?", (job_id,)))
+
+        text_job.phase_ingest(conn, job_id, config.job_dir(job_id))
+
+        assert pages_of(conn, job_id) == [('pending', None), ('pending', None)]
+        assert (requested.count(FIRST_IMAGE), requested.count(SECOND_IMAGE)) == (1, 0)
 
     def test_the_manifests_metadata_becomes_the_datasets_and_each_canvases_its_pages(self, api):
         """A label a manifest gives twice is one field, its values joined, as the dataset's

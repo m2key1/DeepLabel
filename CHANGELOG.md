@@ -17,6 +17,8 @@ the version in the app's footer opens.
   more confident one stays (#243).
 - A model backend that answers late while it loads a model no longer fails the dataset; it is asked
   again for up to five minutes (#244).
+- An import from a IIIF manifest waits and asks again when the archive limits requests, instead of
+  marking every further page unreadable (#245).
 
 ## [0.2.0] - 2026-12-29
 

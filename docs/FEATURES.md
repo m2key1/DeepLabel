@@ -115,10 +115,11 @@ another of your datasets already has stops the Source step, with a link to that 
   collection lists its manifests to choose from. The form shows the manifest's title, page
   count, attribution and rights. The pages are downloaded through the archive's image server
   when the dataset starts, no wider than the deployment allows, and from then on behave like
-  uploaded scans. A page whose image cannot be downloaded is left out with the reason and can
-  be fetched again with **Retry** on the dataset page. The dataset keeps its manifest,
-  attribution and rights, shows them under its name, and every export carries them. Private
-  and internal addresses are never fetched.
+  uploaded scans. When the archive limits requests, the download pauses and asks again. A page
+  whose image still cannot be downloaded is left out with the reason and can be fetched again
+  with **Retry** on the dataset page. The dataset keeps its manifest, attribution and rights,
+  shows them under its name, and every export carries them. Private and internal addresses are
+  never fetched.
 - When the archive publishes its own transcriptions, the form says for how many pages and in
   what form, and **Use them** is on. A page's ALTO file linked under seeAlso is taken first
   (else a PAGE XML or hOCR file), and its text annotations otherwise; a few pages are fetched

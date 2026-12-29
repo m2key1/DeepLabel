@@ -29,6 +29,15 @@ class IiifError(Exception):
     """Something about a manifest or an image that the person importing it can act on."""
 
 
+class ArchiveBusy(IiifError):
+    """The server limits requests or is overloaded; `retry_after` is how many seconds it
+    asks to be left alone, None when it does not say."""
+
+    def __init__(self, message: str, retry_after: int | None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
 def _client() -> httpx.Client:
     return outbound.pinned_client(
         allowed_hosts=lambda: config.IIIF_ALLOWED_HOSTS,
@@ -70,6 +79,10 @@ def fetch(url: str, max_bytes: int, what: str) -> tuple[bytes, str]:
                     if response.is_redirect and 'location' in response.headers:
                         url = urljoin(url, response.headers['location'])
                         continue
+                    if response.status_code in (429, 503):
+                        seconds = response.headers.get('retry-after', '')
+                        raise ArchiveBusy(f'the server answered {response.status_code} for {what}',
+                                          int(seconds) if seconds.isdecimal() else None)
                     if response.status_code != 200:
                         raise IiifError(f'the server answered {response.status_code} for {what}')
                     if _declared_length(response) > max_bytes:

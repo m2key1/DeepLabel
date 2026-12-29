@@ -2,6 +2,7 @@ import argparse
 import json
 import math
 import statistics
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -87,18 +88,35 @@ def materialize_pdf_page(conn, page, specs: dict, job_path: Path):
     return conn.execute('SELECT * FROM pages WHERE id = ?', (page['id'],)).fetchone()
 
 
-def download_iiif_page(conn, page) -> bool:
-    """Fetch a IIIF page's image to where the row points, unless it is there already;
-    a page whose image cannot be had is marked unreadable with the reason."""
+# Seconds to leave an archive that limits requests alone, before each further try, and the
+# longest it is left alone when it asks for more.
+ARCHIVE_PAUSES = (5, 15, 45, 90)
+LONGEST_ARCHIVE_PAUSE = 300
+
+
+def download_iiif_page(conn, page, pauses: tuple = ARCHIVE_PAUSES) -> bool:
+    """Fetch a IIIF page's image to where the row points, unless it is there already,
+    waiting for an archive that limits requests; a page whose image cannot be had is marked
+    unreadable with the reason. A dataset cancelled during a wait leaves its page pending.
+    Raises ArchiveBusy, the page marked, when the archive still refuses after every pause."""
     target = Path(page['source_file'])
     if target.exists():
         return True
-    try:
-        iiif.download(json.loads(page['iiif'])['image'], target)
-    except iiif.IiifError as error:
-        scans.mark_unreadable(conn, page['id'], f"{page['filename']}: {error}")
-        return False
-    return True
+    for pause in (*pauses, None):
+        try:
+            iiif.download(json.loads(page['iiif'])['image'], target)
+            return True
+        except iiif.ArchiveBusy as error:
+            if pause is None:
+                scans.mark_unreadable(conn, page['id'], f"{page['filename']}: {error}")
+                raise
+            conn.commit()
+            time.sleep(min(error.retry_after or pause, LONGEST_ARCHIVE_PAUSE))
+            if is_cancelled(conn, page['job_id']):
+                return False
+        except iiif.IiifError as error:
+            scans.mark_unreadable(conn, page['id'], f"{page['filename']}: {error}")
+            return False
 
 
 def phase_ingest(conn, job_id: str, job_path: Path):
@@ -118,12 +136,23 @@ def phase_ingest(conn, job_id: str, job_path: Path):
         specs[pdf_path] = {s.page: s for s in pdf.probe(Path(pdf_path))}
 
     uncounted = False
+    # Once an archive refused through every pause its other pages are asked for once each,
+    # until one arrives: a server that is down would otherwise hold the dataset for hours.
+    refusing = False
     for page in pages:
         if page['source_pdf']:
             page = materialize_pdf_page(conn, page, specs, job_path)
-        if page['iiif'] and not download_iiif_page(conn, page):
-            uncounted = True
-            continue
+        if page['iiif']:
+            try:
+                downloaded = download_iiif_page(conn, page, () if refusing else ARCHIVE_PAUSES)
+                refusing = refusing and not downloaded
+            except iiif.ArchiveBusy:
+                downloaded, refusing = False, True
+            if not downloaded:
+                uncounted = True
+                if is_cancelled(conn, job_id):
+                    break
+                continue
         if scans.ingest_page(conn, page, job_path, seen, config.BLOBS_DIR, 'ingested') != 'ingested':
             uncounted = True
             continue
