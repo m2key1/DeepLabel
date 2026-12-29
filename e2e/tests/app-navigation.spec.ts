@@ -53,7 +53,7 @@ test.describe('Scenario: following a link to nowhere', () => {
 
 test.describe('Scenario: finding out which release this is and where to report a problem', () => {
   test('every page but the editors and the transcript ends with the version and the project links', async ({ page }) => {
-    expect(await backendFetch('/api/meta')).toEqual({ version: '0.2.0', commit: null })
+    expect(await backendFetch('/api/meta')).toEqual({ version: '0.2.1', commit: null })
     const jobId = await seedCompletedJob(uniqueName('Footer'), 1, LANDSCAPE)
     const [first] = await jobPageIds(jobId)
     const repo = 'https://github.com/m2key1/DeepLabel'
@@ -61,10 +61,10 @@ test.describe('Scenario: finding out which release this is and where to report a
 
     for (const path of ['/', `/jobs/${jobId}`, '/models', '/people/dev']) {
       await page.goto(path)
-      await expect(footer.getByTestId('app-version')).toHaveText('DeepLabel 0.2.0')
+      await expect(footer.getByTestId('app-version')).toHaveText('DeepLabel 0.2.1')
     }
     // The release's own page, with what it changed.
-    await expect(footer.getByRole('link', { name: 'DeepLabel 0.2.0' })).toHaveAttribute('href', `${repo}/releases/tag/v0.2.0`)
+    await expect(footer.getByRole('link', { name: 'DeepLabel 0.2.1' })).toHaveAttribute('href', `${repo}/releases/tag/v0.2.1`)
     await expect(footer.getByRole('link', { name: 'Documentation' })).toHaveAttribute('href', `${repo}/blob/main/docs/FEATURES.md`)
     await expect(footer.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', repo)
     await expect(footer.getByRole('link', { name: 'Report a problem' })).toHaveAttribute('href', `${repo}/issues/new`)

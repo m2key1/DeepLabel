@@ -8,6 +8,8 @@ the version in the app's footer opens.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-29
+
 ### Fixed
 
 - Line detection no longer stores a line twice: detecting a box again replaces the Unassigned
@@ -428,6 +430,7 @@ the version in the app's footer opens.
 
 The first public release.
 
-[Unreleased]: https://github.com/m2key1/DeepLabel/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/m2key1/DeepLabel/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/m2key1/DeepLabel/releases/tag/v0.2.1
 [0.2.0]: https://github.com/m2key1/DeepLabel/releases/tag/v0.2.0
 [0.1.0]: https://github.com/m2key1/DeepLabel/releases/tag/v0.1.0
