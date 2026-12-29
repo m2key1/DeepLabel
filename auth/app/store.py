@@ -364,7 +364,7 @@ def upsert_user(conn: sqlite3.Connection, subject: str, username: str, role: str
     if row is None:
         role = role or 'member'
         conn.execute('INSERT INTO users (subject, username, email, display_name, role, pending, train_local, '
-                     'train_cluster) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                     'train_cluster) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(subject) DO NOTHING',
                      (subject, username or '', email or '', display_name or '', role, int(pending),
                       *grant_column_defaults(role)))
     else:

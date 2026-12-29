@@ -226,6 +226,7 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- A new account that signs in twice at the same moment no longer gets an error in one of the two (#241).
 - Entities: tapping a class tags the selected text in Safari on a touch screen too (#239), and Tag all
   asks in a dialog of the app, which an iPhone does not suppress (#240).
 - An entity tag stays on its text when a line gets a new reading or is split, merged or replaced,
