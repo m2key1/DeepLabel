@@ -328,6 +328,8 @@ source and pages. Changes apply to the next run; nothing already recognised is t
   and line.
 - A line is stored once. Detecting a box again replaces the unchecked Unassigned lines inside it,
   and a line that lies in two overlapping boxes goes to the smaller one.
+- When a layout model returns the same region twice, only its more confident box is stored. A box
+  inside a larger one stays.
 - Before anything is discarded or queued, a run asks each model backend it needs whether it
   answers. When one does not, the run is refused with that backend's error and the pages keep
   what they have.

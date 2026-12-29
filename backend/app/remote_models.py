@@ -4,8 +4,11 @@ from pathlib import Path
 
 from PIL import Image
 
-from app import conventions, layout_templates, registry
+from app import conventions, layout_scores, layout_templates, registry
 from app.backend_client import BackendClient, Encoded, Item
+
+# At or above this overlap two text boxes hold the same region.
+SAME_REGION_IOU = 0.7
 
 PASS_THROUGH = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png'}
 
@@ -78,8 +81,23 @@ class RemoteLayout:
                 class_name, raw, kind = self.vocabulary.resolve(found['label'])
                 detection = Detection(class_name, raw, [float(v) for v in found['bbox']], found.get('confidence'))
                 (containers if kind == 'container' else content).append(detection)
-            pages.append(PageLayout(content, containers, ordered=False))
+            pages.append(PageLayout(self._regions_once(content), containers, ordered=False))
         return pages
+
+    def _regions_once(self, content: list[Detection]) -> list[Detection]:
+        """The boxes without the less confident of two over the same region. Only boxes
+        stored as text compete: a container may lie exactly around one, and a label without
+        a class here is stored nowhere."""
+        def held_as_text(found: Detection) -> bool:
+            placed = self.vocabulary.place(found.raw_class_name)
+            return placed is not None and self.vocabulary.resolve(placed)[2] == 'content'
+
+        kept: list[int] = []
+        text = [i for i, found in enumerate(content) if held_as_text(found)]
+        for i in sorted(text, key=lambda i: -(content[i].confidence or 0)):
+            if all(layout_scores.iou(content[i].bbox, content[j].bbox) < SAME_REGION_IOU for j in kept):
+                kept.append(i)
+        return [found for i, found in enumerate(content) if i in kept or i not in text]
 
     def close(self):
         pass

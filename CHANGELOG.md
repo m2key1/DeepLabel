@@ -13,6 +13,8 @@ the version in the app's footer opens.
 - Line detection no longer stores a line twice: detecting a box again replaces the Unassigned
   lines inside it, and a line found in two overlapping boxes, or twice by the model, is kept
   once (#242).
+- Layout detection no longer stores a region twice: of two text boxes over the same region the
+  more confident one stays (#243).
 
 ## [0.2.0] - 2026-12-29
 
