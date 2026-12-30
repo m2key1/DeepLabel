@@ -616,16 +616,20 @@ several pages.
 Any OpenAI-compatible endpoint (a hosted provider, vLLM, Ollama) can read pages as a second
 reader.
 
-- Add a connection under Settings. **Ask what it offers** tests it and lists its models.
-  Connections are private; an admin can publish one to everyone, and mark one as
-  **Self-hosted** for datasets that keep their pages in the house ([Data use](#data-use)).
-  API keys are stored encrypted and never shown again in full.
-- Each model keeps its own image size, token limit, concurrency cap and extra request
-  fields under **Settings**. Prompts live in two places: **Your default prompt** under
-  Settings and a dataset's own prompt in the transcribe dialog (any older per-model prompt
+- Add a connection in your profile under **LLM connections**. It is tested at once, and again
+  with **Test**: whether the address and the key work, and how many models the service offers.
+  **Add model** lists them. A key for an `http://` address is sent unencrypted, and the page says so.
+- Connections are private. In a connection's **⋯** menu an admin can publish it to everyone, whose
+  reading is then billed to the owner's key, and mark it as **Self-hosted** for datasets that keep
+  their pages in the house ([Data use](#data-use)). API keys are stored encrypted and never shown
+  again in full.
+- Each model has a switch to take it out of use and its own **Settings**: the image size (1600, 3000,
+  4000 pixels or any from 256 to 6000 for the longer side), and under Advanced the longest answer, the
+  pages at once and extra request fields. Prompts live in two places: your default prompt
+  on this page and a dataset's own prompt in the transcribe dialog (any older per-model prompt
   is shown read-only under the model's Settings so it can be copied or cleared).
-- **Your default prompt** under Settings is always open and saves itself as you type; it
-  says whether it is the shipped wording or your own, and **Back to shipped** resets it.
+- **Your default prompt** is on the same page: **Edit** opens it, and it saves itself as you type. It
+  says whether it is the standard wording or your own, and **Back to standard** resets it.
   Both personal and dataset prompts let you attach up to four reference images (for example
   a glyph chart), give each a short caption sent beside the image, reorder them, and place
   or drag images directly into the prompt text where they belong. A model receives that

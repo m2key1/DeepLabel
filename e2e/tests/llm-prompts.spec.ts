@@ -37,13 +37,19 @@ async function readAndEcho(page: import('@playwright/test').Page, jobId: string,
   return readings()
 }
 
+/** The default prompt shows its first lines until it is edited. */
+async function editDefaultPrompt(page: import('@playwright/test').Page) {
+  await page.getByTestId('edit-default-prompt').click()
+  await expect(page.getByTestId('default-prompt')).toBeVisible()
+}
+
 /** Sets - or clears, with null - the personal default, and waits until the backend agrees.
  *  Every test here reads as the same person, so a half-applied change would be the next
  *  test's wording. */
 async function setPersonalPrompt(page: import('@playwright/test').Page, text: string | null) {
   await page.goto('/settings?section=llm')
-  // The editor appears once the prompt has loaded, and with it whether there is one to reset.
-  await expect(page.getByTestId('default-prompt')).toBeVisible()
+  // It can be edited once the prompt has loaded, and with it whether there is one to reset.
+  await editDefaultPrompt(page)
   if (text === null) {
     // Already the shipped wording when there is nothing to go back from.
     const reset = page.getByTestId('reset-default-prompt')
@@ -63,7 +69,8 @@ test.describe('Scenario: deciding how the models are asked', () => {
 
       await page.goto('/settings?section=llm')
       // What every model with no wording of its own is asked with, there to read.
-      await expect(page.getByTestId('default-prompt')).toContainText('Never modernise')
+      await expect(page.getByTestId('default-prompt-preview')).toContainText('Never modernise')
+      await expect(page.getByTestId('default-prompt')).toHaveCount(0)
 
       const jobId = await seedDistinctPagesJob(uniqueName('Shipped wording'), 1, 20)
       await resetLlmStats()
@@ -215,7 +222,7 @@ test.describe('Scenario: a model that thinks before it answers', () => {
         .locator(`[data-testid="llm-model"][data-label="${connection} ${THINKING}"]`)
       await row.getByTestId('llm-model-edit').click()
       await row.getByTestId('llm-model-extra').fill('{"chat_template_kwargs": null}')
-      await row.getByTestId('llm-prompt-save').click()
+      await row.getByTestId('llm-save').click()
       await expect.poll(async () => {
         const models = (await backendFetch('/api/llm/models', { headers: DEV })).models
         return models.find((m: { id: number }) => m.id === seeded.models[0].id).extra_body
@@ -239,6 +246,7 @@ test.describe('Scenario: a model that thinks before it answers', () => {
     await page.goto('/settings?section=llm')
     await page.getByTestId('llm-reference-file').setInputFiles(
       { name: 'rings.png', mimeType: 'image/png', buffer: scanPng(120, 60, 7) })
+    await editDefaultPrompt(page)
     const place = page.getByTestId('prompt-place-picture')
     await expect(place).toHaveCount(1)
     const [picture] = (await backendFetch('/api/llm/references', { headers: DEV })).references
@@ -254,6 +262,8 @@ test.describe('Scenario: a model that thinks before it answers', () => {
 
       // Reopened, the picture is back in its place.
       await page.reload()
+      await expect(page.getByTestId('default-prompt-preview')).toContainText('Rings mean ae: [image] Read the page.')
+      await editDefaultPrompt(page)
       await expect(page.getByTestId('default-prompt').getByTestId('prompt-picture')).toHaveAttribute(
         'data-image-id', String(picture.id))
 

@@ -199,7 +199,7 @@ export function LlmReferences({
   return (
     <div data-testid="llm-references" data-inherited={inherited || undefined}>
       <div className="mb-1 flex flex-wrap items-center gap-2">
-        <span className="text-sm">{label}</span>
+        <span className={`text-sm ${jobId ? '' : 'font-medium'}`}>{label}</span>
         <span className="text-xs text-ink-muted">
           {references.length === 0
             ? 'nothing - the page only'
@@ -208,7 +208,7 @@ export function LlmReferences({
               : `${references.length} of ${limit}`}
         </span>
         {canEdit && (inherited || references.length < limit) && (
-          <Button size="xs" disabled={busy} data-testid="add-llm-reference"
+          <Button size="xs" className={jobId ? '' : 'ml-auto'} disabled={busy} data-testid="add-llm-reference"
                   onClick={() => picker.current?.click()}>
             {busy ? 'Adding…' : 'Add image'}
           </Button>
