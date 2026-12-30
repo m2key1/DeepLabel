@@ -17,6 +17,7 @@ the version in the app's footer opens.
 
 - **Re-apply LLM agreement** can now mark lines reviewed that language models had already agreed on
   before that setting was switched on, and the agreement settings can be changed there (#246).
+- Uploads over 8 MB work again; since 0.2.0 they failed with a 500 (#250).
 
 ## [0.2.1] - 2026-12-29
 

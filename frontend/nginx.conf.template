@@ -143,6 +143,9 @@ server {
     # Internal auth resolution subrequest
     location = /_authz {
         internal;
+        # The check gets the length of the upload it is made for, never the upload itself, so the
+        # server's own limit would refuse every large one here.
+        client_max_body_size 0;
         proxy_pass $auth/validate;
         proxy_pass_request_body off;
         proxy_set_header Content-Length "";
