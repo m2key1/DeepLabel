@@ -31,6 +31,33 @@ const pageXml = (image: string) => `<?xml version="1.0" encoding="UTF-8"?>
 </PcGts>`
 
 test.describe('Scenario: importing an existing dataset', () => {
+  test('a zip larger than the limit on the sign-in routes is imported (#250)', async ({ page }) => {
+    const beyondLimit = Buffer.alloc(9 * 1024 * 1024)
+    const zip = makeZip({
+      'export/page/folio_1.xml': pageXml('folio_1.png'),
+      'export/folio_1.png': scanPng(),
+      'export/notes.bin': beyondLimit,
+    })
+    expect(zip.length).toBeGreaterThan(beyondLimit.length)
+
+    const imported = await page.request.post('/api/jobs/import', {
+      multipart: {
+        name: uniqueName('Large import'), reviewed: 'false',
+        file: { name: 'export.zip', mimeType: 'application/zip', buffer: zip },
+      },
+    })
+    expect(imported.status()).toBe(200)
+    const { job_id: jobId } = await imported.json()
+    await waitForJobStatus(jobId, 'done')
+    const [pageId] = await jobPageIds(jobId)
+    const detail = await getPageDetail(jobId, pageId)
+    expect(detail.elements.flatMap((e: { lines: { text: string }[] }) => e.lines.map((l) => l.text)))
+      .toEqual(['Schematismus 1837', 'Pfarre Wien', 'Kaplan Johann Huber'])
+
+    const withoutSession = await page.request.post('/api/sign-up', { data: beyondLimit })
+    expect(withoutSession.status()).toBe(413)
+  })
+
   test('a PAGE XML export becomes a reviewable dataset without any recognition', async ({ page }) => {
     const zip = makeZip({
       'export/page/folio_1.xml': pageXml('folio_1.png'),

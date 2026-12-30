@@ -8,6 +8,10 @@ the version in the app's footer opens.
 
 ## [Unreleased]
 
+### Fixed
+
+- Uploads over 8 MB work again; since 0.2.0 they failed with a 500 (#250).
+
 ## [0.2.1] - 2026-12-29
 
 ### Fixed
