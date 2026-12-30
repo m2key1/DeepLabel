@@ -4,13 +4,13 @@ import {
   getLlmPrompt, getLlmReadPreview, listLlmReferences, listUsableLlmModels, setJobLlmSettings,
   startLlmRead, type LlmModel, type LlmReadPreview, type LlmReference, type LlmReferenceList,
 } from '../../api'
+import { AgreementFields, changedAgreement } from './AgreementFields'
 import { KeptOutModels, keptOut } from './DataUseSwitches'
 import { Modal, modalBtn, modalPrimaryBtn } from '../Modal'
 import { LlmReferences } from '../llm/LlmReferences'
 import { PromptEditor } from '../llm/PromptEditor'
 import { VisibilityBadge } from '../llm/VisibilityBadge'
 import { Button } from '../ui/Button'
-import { Input } from '../ui/Field'
 import { Hint } from '../ui/Hint'
 import { DocumentRead } from '../corpus/DocumentRead'
 import { Segmented } from '../ui/Segmented'
@@ -110,9 +110,8 @@ export function LlmReadDialog({
   const [models, setModels] = useState<(LlmModel & { shared: boolean; self_hosted: boolean })[]>([])
   const [chosen, setChosen] = useState<number[]>(selected)
   const [preview, setPreview] = useState<LlmReadPreview | null>(null)
-  const [minAgree, setMinAgree] = useState(consensusMin)
-  const [autoCheck, setAutoCheck] = useState(autocheck)
-  const [withOcr, setWithOcr] = useState(consensusWithOcr)
+  const savedAgreement = { minimum: consensusMin, autocheck, withOcr: consensusWithOcr }
+  const [agreement, setAgreement] = useState(savedAgreement)
   const [sourceChoice, setSourceChoice] = useState<PromptChoice>(promptSource)
   const [ownPrompt, setOwnPrompt] = useState(prompt)
   // Whether the wording was changed here. What this dialog was handed is the dataset as
@@ -178,9 +177,7 @@ export function LlmReadDialog({
     setBusy(true)
     try {
       const changed = {
-        ...(minAgree !== consensusMin ? { llm_consensus_min: minAgree } : {}),
-        ...(autoCheck !== autocheck ? { llm_autocheck: autoCheck } : {}),
-        ...(withOcr !== consensusWithOcr ? { llm_consensus_with_ocr: withOcr } : {}),
+        ...changedAgreement(agreement, savedAgreement),
         ...(promptEdited ? { llm_prompt: ownPrompt } : {}),
         ...(sourceChoice !== promptSource ? { llm_prompt_source: sourceChoice } : {}),
       }
@@ -218,8 +215,6 @@ export function LlmReadDialog({
         : `${picturesSummary.count} image${picturesSummary.count === 1 ? '' : 's'}${picturesSummary.inherited ? ' of yours' : ''}`,
     ].join(' · ')
 
-  const settingLabel = 'flex cursor-pointer items-center gap-2'
-  const settingBox = 'cursor-pointer accent-accent'
 
   const modes = withDocuments && (
     <Segmented<ReadMode> value={mode} onChange={setMode} className="mb-3 w-fit" options={[
@@ -364,41 +359,7 @@ export function LlmReadDialog({
       </Section>
 
       <Section title="When they agree" hint={AGREE_HINT} testId="llm-when-they-agree">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink-muted">
-          <label className="flex items-center gap-2">
-            <Input
-              type="number"
-              min={1}
-              max={10}
-              value={minAgree}
-              onChange={(e) => setMinAgree(Number(e.target.value))}
-              aria-label="Models that must agree"
-              data-testid="llm-consensus-min"
-              className="w-14"
-            />
-            must agree
-          </label>
-          <label className={settingLabel}>
-            <input
-              type="checkbox"
-              checked={withOcr}
-              onChange={(e) => setWithOcr(e.target.checked)}
-              data-testid="llm-consensus-with-ocr"
-              className={settingBox}
-            />
-            Count Deep OCR as one of them
-          </label>
-          <label className={settingLabel}>
-            <input
-              type="checkbox"
-              checked={autoCheck}
-              onChange={(e) => setAutoCheck(e.target.checked)}
-              data-testid="llm-autocheck"
-              className={settingBox}
-            />
-            Mark settled lines reviewed
-          </label>
-        </div>
+        <AgreementFields value={agreement} onChange={setAgreement} />
       </Section>
 
       {preview && preview.stale_prompt > 0 && (

@@ -401,7 +401,7 @@ class TestWithdrawingAnAutocheckedAgreement:
     def test_settling_again_counts_it_among_the_lines_it_would_put_back(self, conn):
         settings(conn, minimum=3, autocheck=True)
 
-        assert consensus.settle_preview(conn, 'j1') == {'lines': 1, 'fill': 0, 'clear': 1}
+        assert consensus.settle_preview(conn, 'j1') == {'lines': 1, 'fill': 0, 'clear': 1, 'check': 0}
 
     def test_a_person_ticking_it_since_keeps_the_fill_in(self, conn):
         store.check_line_as_person(conn, 1, True)
@@ -433,7 +433,7 @@ class TestSettlingAgain:
         assert line(conn)['corrected_text'] is None
 
         settings(conn, minimum=2)
-        assert consensus.settle_preview(conn, 'j1') == {'lines': 1, 'fill': 1, 'clear': 0}
+        assert consensus.settle_preview(conn, 'j1') == {'lines': 1, 'fill': 1, 'clear': 0, 'check': 0}
         # Asking is not doing.
         assert line(conn)['corrected_text'] is None
 
@@ -447,7 +447,7 @@ class TestSettlingAgain:
         consensus.settle_page(conn, 1)
 
         settings(conn, minimum=3)
-        assert consensus.settle_preview(conn, 'j1') == {'lines': 1, 'fill': 0, 'clear': 1}
+        assert consensus.settle_preview(conn, 'j1') == {'lines': 1, 'fill': 0, 'clear': 1, 'check': 0}
 
         assert consensus.settle_job(conn, 'j1')['cleared'] == 1
         assert line(conn)['corrected_text'] is None
@@ -464,7 +464,7 @@ class TestSettlingAgain:
         store.check_line_as_person(conn, 2, True)
         conn.commit()
 
-        assert consensus.settle_preview(conn, 'j1') == {'lines': 0, 'fill': 0, 'clear': 0}
+        assert consensus.settle_preview(conn, 'j1') == {'lines': 0, 'fill': 0, 'clear': 0, 'check': 0}
         assert consensus.settle_job(conn, 'j1')['filled'] == 0
         assert line(conn, 1)['corrected_text'] == 'What alice typed'
         assert line(conn, 2)['corrected_text'] is None
@@ -476,13 +476,68 @@ class TestSettlingAgain:
         conn.execute('UPDATE pages SET deleted = 1 WHERE id = 1')
         conn.commit()
 
-        assert consensus.settle_preview(conn, 'j1') == {'lines': 0, 'fill': 0, 'clear': 0}
+        assert consensus.settle_preview(conn, 'j1') == {'lines': 0, 'fill': 0, 'clear': 0, 'check': 0}
         assert consensus.settle_job(conn, 'j1')['filled'] == 0
         assert line(conn)['corrected_text'] is None
 
     def test_a_dataset_that_does_not_exist_has_nothing_to_settle(self, conn):
-        assert consensus.settle_preview(conn, 'nope') == {'lines': 0, 'fill': 0, 'clear': 0}
+        assert consensus.settle_preview(conn, 'nope') == {'lines': 0, 'fill': 0, 'clear': 0, 'check': 0}
         assert consensus.settle_job(conn, 'nope') == {'agreed': 0, 'filled': 0, 'cleared': 0, 'checked': 0}
+
+
+class TestCheckingSwitchedOnAfterTheReadings:
+    """Lines the models already filled in, on a dataset that only later lets agreement check."""
+
+    @pytest.fixture(autouse=True)
+    def filled(self, conn):
+        read(conn, 1, 'Joh. Bapt. Mayr, Cooperator')
+        read(conn, 2, 'Joh. Bapt. Mayr, Cooperator')
+        assert consensus.settle_page(conn, 1) == {'agreed': 1, 'filled': 1, 'cleared': 0, 'checked': 0}
+        settings(conn, autocheck=True)
+
+    def test_settling_again_checks_the_line_as_the_models_do(self, conn):
+        assert consensus.settle_preview(conn, 'j1') == {'lines': 1, 'fill': 0, 'clear': 0, 'check': 1}
+        assert line(conn)['checked'] == 0
+
+        assert consensus.settle_job(conn, 'j1') == {'agreed': 1, 'filled': 0, 'cleared': 0, 'checked': 1}
+
+        assert (line(conn)['corrected_text'], line(conn)['checked'], line(conn)['check_source']) == \
+            ('Joh. Bapt. Mayr, Cooperator', 1, 'llm')
+        assert [r['action'] for r in conn.execute('SELECT action FROM revisions ORDER BY id')] == ['update', 'check']
+        assert consensus.settle_preview(conn, 'j1') == {'lines': 0, 'fill': 0, 'clear': 0, 'check': 0}
+
+    def test_the_count_can_be_asked_for_settings_not_saved_yet(self, conn):
+        settings(conn, autocheck=False)
+
+        assert consensus.settle_preview(conn, 'j1') == {'lines': 0, 'fill': 0, 'clear': 0, 'check': 0}
+        assert consensus.settle_preview(conn, 'j1', autocheck=True) == \
+            {'lines': 1, 'fill': 0, 'clear': 0, 'check': 1}
+        assert consensus.settle_preview(conn, 'j1', minimum=3) == \
+            {'lines': 1, 'fill': 0, 'clear': 1, 'check': 0}
+
+    def test_a_line_a_person_unticked_stays_unticked(self, conn):
+        consensus.settle_job(conn, 'j1')
+        store.check_line_as_person(conn, 1, False)
+        store.log_line(conn, 1, 'alice', 'update')
+        conn.commit()
+
+        assert consensus.settle_preview(conn, 'j1') == {'lines': 0, 'fill': 0, 'clear': 0, 'check': 0}
+        assert consensus.settle_job(conn, 'j1')['checked'] == 0
+        assert line(conn)['checked'] == 0
+
+    def test_a_line_a_person_corrected_since_is_not_checked(self, conn):
+        conn.execute("UPDATE lines SET corrected_text = 'What alice typed', corrected_by = 'alice'")
+        conn.commit()
+
+        assert consensus.settle_job(conn, 'j1')['checked'] == 0
+        assert (line(conn)['corrected_text'], line(conn)['checked']) == ('What alice typed', 0)
+
+    def test_a_text_the_models_no_longer_agree_on_is_not_checked(self, conn):
+        for model_id in (3, 4, 5):
+            read(conn, model_id, 'Johann Baptist Mayr')
+
+        assert consensus.settle_job(conn, 'j1')['checked'] == 0
+        assert (line(conn)['corrected_text'], line(conn)['checked']) == ('Joh. Bapt. Mayr, Cooperator', 0)
 
 
 class TestSettlingAWholeDataset:
@@ -518,7 +573,7 @@ class TestSettlingAWholeDataset:
 
         seen = self._statements(conn, lambda: consensus.settle_preview(conn, 'j1'))
 
-        assert consensus.settle_preview(conn, 'j1') == {'lines': 3, 'fill': 3, 'clear': 0}
+        assert consensus.settle_preview(conn, 'j1') == {'lines': 3, 'fill': 3, 'clear': 0, 'check': 0}
         assert len([s for s in seen if 'FROM candidates' in s]) == 1
 
     def test_the_dataset_is_settled_one_page_commit_at_a_time(self, conn):

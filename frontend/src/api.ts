@@ -4333,10 +4333,19 @@ export interface LlmSettlePreview {
   lines: number
   fill: number
   clear: number
+  check: number
 }
 
-export function getLlmSettlePreview(jobId: string): Promise<LlmSettlePreview> {
-  return request(`/api/jobs/${jobId}/llm/settle`)
+export interface AgreementSettings {
+  minimum: number
+  autocheck: boolean
+  withOcr: boolean
+}
+
+/** What re-applying these settings would change, asked before they are saved. */
+export function getLlmSettlePreview(jobId: string, settings: AgreementSettings): Promise<LlmSettlePreview> {
+  const { minimum, autocheck, withOcr } = settings
+  return request(`/api/jobs/${jobId}/llm/settle?minimum=${minimum}&autocheck=${autocheck}&with_ocr=${withOcr}`)
 }
 
 export interface LlmSettleResult {

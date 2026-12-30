@@ -384,6 +384,57 @@ test.describe('Scenario: applying changed agreement settings to lines already re
     })
 })
 
+test.describe('Scenario: letting agreement check lines after the models have read', () => {
+  test('switching it on in Re-apply checks the lines already filled in, but not one a person unticked',
+    async ({ page }) => {
+      const jobId = await seedDistinctPagesJob(uniqueName('Check later'), 1, 96)
+      const connection = uniqueName('Early pair')
+      await seedLlmConnection(connection, [PERFECT, SECOND], DEV)
+      await resetLlmStats()
+      await startLlmRead(page, jobId, connection, [PERFECT, SECOND])
+      const [pageId] = await jobPageIds(jobId)
+      const state = async () => (await pageLines(jobId, pageId))
+        .map((l) => ({ corrected_text: l.corrected_text, checked: l.checked, check_source: l.check_source }))
+      const filled = STUB_LINES.map((text) => ({ corrected_text: text, checked: false, check_source: null }))
+      expect(await state()).toEqual(filled)
+
+      await page.goto(`/jobs/${jobId}`)
+      await datasetAction(page, 'llm-settle-again')
+      const count = page.getByTestId('llm-settle-again-count')
+      const apply = page.getByTestId('llm-settle-again-confirm')
+      await expect(count).toHaveText('Nothing to change: these settings already hold for every line read.')
+      await expect(apply).toBeDisabled()
+
+      await page.getByTestId('llm-autocheck').check()
+      await expect(count).toHaveText('6 lines would change: 6 already hold the LLM reading and would be marked reviewed.')
+      expect(await state()).toEqual(filled)
+      expect((await getJob(jobId)).llm_autocheck).toBe(false)
+
+      await apply.click()
+      await expect(page.getByTestId('llm-settle-again-result')).toHaveText('6 lines marked reviewed.')
+      const reviewed = STUB_LINES.map((text) => ({ corrected_text: text, checked: true, check_source: 'llm' }))
+      await expect.poll(state).toEqual(reviewed)
+      expect((await getJob(jobId)).llm_autocheck).toBe(true)
+
+      const [first] = await pageLines(jobId, pageId)
+      await backendFetch(`/api/lines/${first.id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ checked: false }),
+      })
+      await page.reload()
+      await datasetAction(page, 'llm-settle-again')
+      await expect(page.getByTestId('llm-autocheck')).toBeChecked()
+      await expect(count).toHaveText('Nothing to change: these settings already hold for every line read.')
+      expect((await state())[0]).toEqual({ corrected_text: STUB_LINES[0], checked: false, check_source: null })
+
+      // A setting that touches no line can still be saved here.
+      await page.getByTestId('llm-consensus-min').fill('1')
+      await expect(apply).toHaveText('Save settings')
+      await apply.click()
+      await expect.poll(async () => (await getJob(jobId)).llm_consensus_min).toBe(1)
+      expect((await llmStats()).total).toBe(2)
+    })
+})
+
 test.describe('Scenario: removing language model readings', () => {
   test("one line's reading, then one model's, then every model's - a checked line keeps its own",
     async ({ page }) => {

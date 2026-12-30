@@ -8,6 +8,11 @@ the version in the app's footer opens.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Re-apply LLM agreement** can now mark lines reviewed that language models had already agreed on
+  before that setting was switched on, and the agreement settings can be changed there (#246).
+
 ## [0.2.1] - 2026-12-29
 
 ### Fixed

@@ -584,11 +584,13 @@ def _live_page(conn, page_id: int):
 
 
 @router.get('/api/jobs/{job_id}/llm/settle')
-def settle_preview(job_id: str, conn=Depends(get_db), user: dict = Depends(current_user)):
-    """How many lines already read the current agreement settings would settle or un-settle.
+def settle_preview(job_id: str, minimum: int | None = Query(None, ge=1, le=10), autocheck: bool | None = None,
+                   with_ocr: bool | None = None, conn=Depends(get_db), user: dict = Depends(current_user)):
+    """How many lines already read the agreement settings would settle or un-settle: the
+    saved ones, or those given here before they are saved.
     The owner's question, like the settings it is about: an assignee cannot change them."""
     require_job_role(conn, job_id, user, 'annotator')
-    return consensus.settle_preview(conn, job_id)
+    return consensus.settle_preview(conn, job_id, minimum, autocheck, with_ocr)
 
 
 @router.post('/api/jobs/{job_id}/llm/settle')

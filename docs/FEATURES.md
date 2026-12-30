@@ -643,9 +643,12 @@ reader.
   optionally checked. Hover the agreement badge to compare every reader's text. The OCR
   model does not vote by default. Agreement never overwrites a person's correction or
   check.
-- **Re-apply LLM agreement** (in the dataset page's **⋯** menu) applies changed agreement
-  settings to lines already read; **Remove LLM readings** deletes a model's readings from a
-  dataset. **Remove readings** in the page viewer's **Run** menu does the same for one page.
+- **Re-apply LLM agreement** (in the dataset page's **⋯** menu) changes the agreement settings
+  after the models have read, for example to check the lines they agree on, and applies them
+  to the lines already read. It shows first how many lines would change, asks no model, and
+  leaves alone what a person checked, unchecked or typed.
+- **Remove LLM readings**, in the same menu, deletes a model's readings from a dataset.
+  **Remove readings** in the page viewer's **Run** menu does the same for one page.
 - A deployment can switch the feature off entirely.
 
 ## Models

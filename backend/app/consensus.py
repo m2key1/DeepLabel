@@ -99,17 +99,31 @@ def _scored_lines(conn, page_id: int, with_ocr: bool) -> list[tuple]:
     return scored
 
 
-def _verdict(line, agreed: int, minimum: int) -> str | None:
+def _unticked(conn, page_id: int) -> set[int]:
+    """The unchecked lines on the page that an agreement had checked: a person took the
+    check off again, and it is not put back."""
+    return {row['id'] for row in conn.execute(
+        "SELECT l.id FROM lines l JOIN elements e ON l.element_id = e.id "
+        "WHERE e.page_id = ? AND l.checked = 0 AND l.corrected_by LIKE ? AND 'check' = ("
+        "  SELECT r.action FROM revisions r WHERE r.target_type = 'line' AND r.target_id = l.id "
+        "  AND r.author LIKE ? ORDER BY r.id DESC LIMIT 1)",
+        (page_id, SETTLED_BY + '%', SETTLED_BY + '%'))}
+
+
+def _verdict(line, text: str, agreed: int, minimum: int, may_check: bool) -> str | None:
     """What the agreement may do to the line now: 'fill' in the reading enough models share,
-    'clear' a fill-in of its own that the readings left on the line no longer carry, or
-    nothing. A line a person checked or typed is never touched either way - and a fill-in
+    'check' a fill-in of its own they still share, 'clear' one that the readings left on
+    the line no longer carry, or nothing. A line a person checked or typed is never touched either way - and a fill-in
     signed by the agreement is the one kind of correction nobody typed, as a tick autocheck
     put on it is the one kind of check nobody made."""
     settled = (line['corrected_by'] or '').startswith(SETTLED_BY)
     if line['checked'] and not (settled and line['check_source'] == 'llm'):
         return None
     if agreed >= minimum:
-        return None if line['corrected_text'] else 'fill'
+        if not line['corrected_text']:
+            return 'fill'
+        still_shared = settled and normalize(line['corrected_text']) == normalize(text)
+        return 'check' if may_check and still_shared and not line['checked'] else None
     if settled:
         return 'clear'
     return None
@@ -129,7 +143,7 @@ def settle_page(conn, page_id: int) -> dict:
     if settings is None:
         return counts
     minimum, autocheck, with_ocr = settings
-    agreed, changes = _plan(conn, page_id, minimum, with_ocr)
+    agreed, changes = _plan(conn, page_id, minimum, autocheck, with_ocr)
     counts['agreed'] = agreed
     _write(conn, changes, autocheck, counts)
     conn.commit()
@@ -146,14 +160,15 @@ def _no_changes() -> dict:
 DECIDED_ON = ('corrected_text', 'corrected_by', 'checked', 'check_source', 'llm_agree_count', 'deleted')
 
 
-def _plan(conn, page_id: int, minimum: int, with_ocr: bool) -> tuple[int, list[dict]]:
+def _plan(conn, page_id: int, minimum: int, autocheck: bool, with_ocr: bool) -> tuple[int, list[dict]]:
     """How many lines on the page the models agree on, and what settling it would write.
     Only reads, so a whole dataset can be planned without holding up anyone's save."""
     agreed_lines, changes = 0, []
+    unticked = _unticked(conn, page_id) if autocheck else set()
     for line, text, agreed in _scored_lines(conn, page_id, with_ocr):
         if agreed >= minimum:
             agreed_lines += 1
-        verdict = _verdict(line, agreed, minimum)
+        verdict = _verdict(line, text, agreed, minimum, autocheck and line['id'] not in unticked)
         if verdict is not None or line['llm_agree_count'] != agreed:
             changes.append({'line_id': line['id'], 'seen': tuple(line[f] for f in DECIDED_ON),
                             'agreed': agreed, 'verdict': verdict, 'text': text})
@@ -178,30 +193,33 @@ def _write(conn, changes: list[dict], autocheck: bool, counts: dict) -> None:
                          (change['text'], author, line_id))
             store.log_line(conn, line_id, author, 'update')
             counts['filled'] += 1
-            if autocheck:
-                conn.execute("UPDATE lines SET checked = 1, check_source = 'llm' WHERE id = ?", (line_id,))
-                store.log_line(conn, line_id, author, 'check')
-                counts['checked'] += 1
-        else:
+        if verdict == 'check' or (verdict == 'fill' and autocheck):
+            conn.execute("UPDATE lines SET checked = 1, check_source = 'llm' WHERE id = ?", (line_id,))
+            store.log_line(conn, line_id, author, 'check')
+            counts['checked'] += 1
+        if verdict == 'clear':
             conn.execute('UPDATE lines SET corrected_text = NULL, corrected_by = NULL, checked = 0, '
                          'check_source = NULL WHERE id = ?', (line_id,))
             store.log_line(conn, line_id, author, 'update')
             counts['cleared'] += 1
 
 
-def settle_preview(conn, job_id: str) -> dict:
-    """How many lines settling the dataset again would touch under its current settings,
-    and which way. Nothing is written: this is the number the person is asked to confirm."""
-    counts = {'lines': 0, 'fill': 0, 'clear': 0}
+def settle_preview(conn, job_id: str, minimum: int | None = None, autocheck: bool | None = None,
+                   with_ocr: bool | None = None) -> dict:
+    """How many lines settling the dataset again would touch under its current settings, or
+    under the ones given instead, and which way. Nothing is written: this is the number the
+    person is asked to confirm."""
+    counts = {'lines': 0, 'fill': 0, 'clear': 0, 'check': 0}
     settings = _settings(conn, job_id)
     if settings is None:
         return counts
-    minimum, _autocheck, with_ocr = settings
+    minimum, autocheck, with_ocr = (
+        saved if asked is None else asked for asked, saved in zip((minimum, autocheck, with_ocr), settings))
     for page_id in _live_pages(conn, job_id):
-        for line, _text, agreed in _scored_lines(conn, page_id, with_ocr):
-            verdict = _verdict(line, agreed, minimum)
-            if verdict is not None:
-                counts[verdict] += 1
+        _agreed, changes = _plan(conn, page_id, minimum, autocheck, with_ocr)
+        for change in changes:
+            if change['verdict'] is not None:
+                counts[change['verdict']] += 1
                 counts['lines'] += 1
     return counts
 
@@ -215,7 +233,7 @@ def settle_job(conn, job_id: str) -> dict:
     if settings is None:
         return counts
     minimum, autocheck, with_ocr = settings
-    plans = [_plan(conn, page_id, minimum, with_ocr) for page_id in _live_pages(conn, job_id)]
+    plans = [_plan(conn, page_id, minimum, autocheck, with_ocr) for page_id in _live_pages(conn, job_id)]
     for agreed, changes in plans:
         counts['agreed'] += agreed
         if not changes:

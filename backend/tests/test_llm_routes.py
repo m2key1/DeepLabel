@@ -444,13 +444,20 @@ class TestSettlingAgain:
 
     def test_the_count_follows_the_settings_and_saving_them_settles_nothing(self, client, conn, readings):
         assert client.get('/api/jobs/j1/llm/settle', headers=ALICE).json() == \
-            {'lines': 0, 'fill': 0, 'clear': 0}
+            {'lines': 0, 'fill': 0, 'clear': 0, 'check': 0}
 
         assert client.patch('/api/jobs/j1', json={'llm_consensus_min': 2},
                             headers=ALICE).status_code == 200, 'settings save'
         assert client.get('/api/jobs/j1/llm/settle', headers=ALICE).json() == \
-            {'lines': 1, 'fill': 1, 'clear': 0}
+            {'lines': 1, 'fill': 1, 'clear': 0, 'check': 0}
         assert self.line(conn)['corrected_text'] is None
+
+    def test_the_count_can_be_asked_for_settings_before_they_are_saved(self, client, conn, readings):
+        assert client.get('/api/jobs/j1/llm/settle?minimum=2', headers=ALICE).json() == \
+            {'lines': 1, 'fill': 1, 'clear': 0, 'check': 0}
+        assert client.get('/api/jobs/j1/llm/settle?minimum=0', headers=ALICE).status_code == 422
+        assert client.get('/api/jobs/j1/llm/settle?minimum=11', headers=ALICE).status_code == 422
+        assert conn.execute("SELECT llm_consensus_min FROM jobs WHERE id = 'j1'").fetchone()[0] == 3
 
     def test_settling_again_fills_from_the_readings_on_file_and_asks_no_model(
             self, client, conn, readings, monkeypatch):
