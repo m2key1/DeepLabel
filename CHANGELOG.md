@@ -18,6 +18,14 @@ the version in the app's footer opens.
 - The LLM connections page starts with the connections, tests them when they are saved, offers the
   image size as a choice, and says when a key is sent unencrypted and who pays for reading (#251).
 
+### Security
+
+- Disabling an account deletes the LLM keys it had saved, and connections it had published with one
+  are no longer offered. Accounts that are already disabled lose theirs with the upgrade.
+- An LLM key can only be saved for an `https://` address or a server in the own network.
+- An `LLM_SECRET_KEY` under 32 characters no longer accepts new keys; `python -m app.change_llm_secret`
+  moves the saved ones to a new secret.
+
 ### Fixed
 
 - **Re-apply LLM agreement** can now mark lines reviewed that language models had already agreed on

@@ -99,7 +99,27 @@ over the network, offer them the source of what you run: publish it and set `SOU
 public server's `.env` to its address. The footer and the sign-in page then link there. Settings,
 your own logo and your data are not changes to the code.
 
+### Changing the secret for LLM keys
+
+`LLM_SECRET_KEY` encrypts the API keys people save for language models. It needs at least 32
+characters; with a shorter one the saved keys still work, but no new one can be saved. To change it
+without anyone entering their key again, put the new secret into `.env`, restart the backend, and
+run the command below. It asks for the old secret.
+
+```bash
+docker compose -f compose.backend.yml up -d backend
+docker compose -f compose.backend.yml exec backend python -m app.change_llm_secret
+```
+
+Until it has run, reading with the saved keys fails. Whoever holds both the secret and a copy of
+`app.db` can read the keys, so keep `.env` out of the database's backups. If both may have leaked, a
+new secret is not enough: the keys themselves have to be replaced at the provider.
+
 ## Upgrading
+
+An account that is disabled now loses its saved LLM keys, and accounts disabled before the upgrade
+lose theirs too. For this the auth service calls the backend, so the public server's auth container
+gets `BACKEND_URL` and `FRONTEND_SECRET` from the `.env` that already holds them.
 
 Back up `app.db` and `auth.db` first; the new version migrates both as it starts.
 

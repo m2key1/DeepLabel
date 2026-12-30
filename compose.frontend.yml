@@ -26,10 +26,14 @@ services:
       SOURCE_URL: ${SOURCE_URL:-}
       SESSION_COOKIE: ${SESSION_COOKIE:-sid}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      # It asks the backend to delete the LLM keys of an account that is disabled.
+      BACKEND_URL: ${BACKEND_URL:?set BACKEND_URL in .env}
+      FRONTEND_SECRET: ${FRONTEND_SECRET:?set FRONTEND_SECRET in .env}
     volumes:
       - ${AUTH_DATA_DIR:-./data/auth}:/data
     extra_hosts:
       - "localhost:host-gateway"
+      - "host.docker.internal:host-gateway"
 
   frontend:
     build: ./frontend

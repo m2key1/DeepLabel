@@ -4129,8 +4129,9 @@ export interface LlmConnection {
 export interface LlmSettings {
   /** False where the deployment switched LLM pre-annotation off entirely. */
   enabled: boolean
-  /** False when the backend has no LLM_SECRET_KEY, so no API key can be stored. */
+  /** False when the backend has no LLM_SECRET_KEY or one that is too short, so no API key can be stored. */
   secret_configured: boolean
+  secret_too_short: boolean
   default_prompt: string
   connections: LlmConnection[]
 }

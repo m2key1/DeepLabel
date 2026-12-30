@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS users (
     -- to what is shared with the person (app/former_roles.py). NULL for an account made since.
     former_role TEXT,
     active INTEGER NOT NULL DEFAULT 1,
+    -- Disabled, and the backend has not yet said that this person's LLM keys are deleted.
+    llm_keys_to_forget INTEGER NOT NULL DEFAULT 0,
     -- Training is granted per person and per target, because the two cost different
     -- things: the local GPU is one card everyone shares, the cluster is someone's
     -- allocation. Independent, so a person can have the cluster without tying up the
@@ -293,6 +295,9 @@ def connect(db_path: Path) -> sqlite3.Connection:
         # file on disk and versions the URL, so a new picture is a new address and nothing
         # has to ask a cache to forget the old one.
         conn.execute("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''")
+    if 'llm_keys_to_forget' not in columns:
+        conn.execute('ALTER TABLE users ADD COLUMN llm_keys_to_forget INTEGER NOT NULL DEFAULT 0')
+        conn.execute('UPDATE users SET llm_keys_to_forget = 1 WHERE active = 0')
     if 'former_role' not in columns:
         conn.execute('ALTER TABLE users ADD COLUMN former_role TEXT')
     if conn.execute('PRAGMA user_version').fetchone()[0] < TRAINING_OVERRIDES_MOVED:
@@ -532,6 +537,20 @@ def set_user_active(conn: sqlite3.Connection, user_id: int, active: bool):
     if not active:  # revoke any live sessions and tokens immediately
         conn.execute('DELETE FROM sessions WHERE user_id = ?', (user_id,))
         conn.execute('DELETE FROM api_tokens WHERE user_id = ?', (user_id,))
+        conn.execute('UPDATE users SET llm_keys_to_forget = 1 WHERE id = ?', (user_id,))
+
+
+def users_with_llm_keys_to_forget(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute('SELECT id, username, subject FROM users WHERE llm_keys_to_forget = 1 ORDER BY id').fetchall()
+
+
+def llm_keys_forgotten(conn: sqlite3.Connection, user_id: int):
+    conn.execute('UPDATE users SET llm_keys_to_forget = 0 WHERE id = ?', (user_id,))
+
+
+def backend_name(user) -> str:
+    """What the backend knows an account by, fit for a header."""
+    return (user['username'] or user['subject']).replace('\n', ' ').replace('\r', ' ')
 
 
 def create_api_token(conn: sqlite3.Connection, user_id: int, name: str, token_hash: str,

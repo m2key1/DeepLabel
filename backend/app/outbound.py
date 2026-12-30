@@ -16,6 +16,10 @@ class BlockedAddress(ValueError):
     """A host that failed DNS lookup or resolved to a private, loopback, link-local or multicast IP."""
 
 
+class UnknownHost(BlockedAddress):
+    """A host whose address could not be looked up."""
+
+
 def resolve_public(host: str, allowed_hosts: frozenset[str],
                    resolver: Callable | None = None) -> str | None:
     """Validate every address `host` resolves to and return the first public IP to connect to,
@@ -25,7 +29,7 @@ def resolve_public(host: str, allowed_hosts: frozenset[str],
     try:
         infos = (resolver or socket.getaddrinfo)(host, None)
     except socket.gaierror:
-        raise BlockedAddress(f'{host} could not be found') from None
+        raise UnknownHost(f'{host} could not be found') from None
     first: str | None = None
     for info in infos:
         raw = info[4][0].split('%')[0]
@@ -36,8 +40,18 @@ def resolve_public(host: str, allowed_hosts: frozenset[str],
         if first is None:
             first = str(address)
     if first is None:
-        raise BlockedAddress(f'{host} could not be found')
+        raise UnknownHost(f'{host} could not be found')
     return first
+
+
+def on_the_internet(host: str, allowed_hosts: frozenset[str]) -> bool:
+    """Whether `host` is outside the own network: neither allowlisted nor at a private address."""
+    try:
+        return resolve_public(host, allowed_hosts) is not None
+    except UnknownHost:
+        raise
+    except BlockedAddress:
+        return False
 
 
 class PinnedBackend(httpcore.SyncBackend):

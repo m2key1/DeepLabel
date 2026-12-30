@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 from contextlib import asynccontextmanager
@@ -8,14 +9,16 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from app import auth, authentik, avatars, config, sign_in, store
+from app import auth, authentik, avatars, config, llm_keys, sign_in, store
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _check_auth_config()
     store.connect(config.DB_PATH).close()
+    asking = asyncio.create_task(llm_keys.keep_asking())
     yield
+    asking.cancel()
 
 
 app = FastAPI(title='deeplabel-auth', lifespan=lifespan)
@@ -905,6 +908,7 @@ def reject(user_id: int, me: dict = Depends(require_admin_session)):
         conn.execute('UPDATE users SET pending = 0 WHERE id = ?', (user_id,))
         store.log_user_change(conn, user_id, _actor(me), 'rejected', 'pending', 'disabled')
         conn.commit()
+        llm_keys.forget_waiting()
         return _user_payload(store.get_user(conn, user_id))
     finally:
         conn.close()
@@ -972,6 +976,8 @@ def patch_user(user_id: int, body: UserPatch, me: dict = Depends(require_admin_s
             apply(conn, user_id, value)
             store.log_user_change(conn, user_id, _actor(me), field, before[field], _setting_text(value))
         conn.commit()
+        if body.active is False:
+            llm_keys.forget_waiting()
         return _user_payload(store.get_user(conn, user_id))
     finally:
         conn.close()
@@ -1206,8 +1212,7 @@ def validate(request: Request):
     user, readonly, scope = found
     if _held_back(user):
         return Response(status_code=403)
-    username = (user['username'] or user['subject']).replace('\n', ' ').replace('\r', ' ')
-    headers = {'X-Auth-User': username, 'X-Auth-Role': user['role']}
+    headers = {'X-Auth-User': store.backend_name(user), 'X-Auth-Role': user['role']}
     if readonly:
         headers['X-Auth-Readonly'] = '1'
     if scope != 'all':

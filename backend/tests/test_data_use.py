@@ -23,7 +23,7 @@ ALL_ON = {'training': True, 'test': True, 'external_llm': True, 'export': True}
 def conn(tmp_path, monkeypatch):
     monkeypatch.setattr('app.config.TRAININGS_DIR', tmp_path / 'trainings')
     monkeypatch.setattr('app.config.JOBS_DIR', tmp_path / 'jobs')
-    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'passphrase-for-tests')
+    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'passphrase-for-tests-of-32-characters')
     monkeypatch.setattr('app.llm._fernet', None)
     connection = store.connect(tmp_path / 'app.db')
     connection.executescript("""

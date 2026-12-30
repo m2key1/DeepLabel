@@ -20,7 +20,7 @@ services:
       SLURM_GPUS: rtx6000bb:7,h200:8,l40s:4:inference
       # Encrypts the API keys the LLM connections keep in app.db. Any string works; the
       # Fernet key is derived from it.
-      LLM_SECRET_KEY: e2e-llm-secret
+      LLM_SECRET_KEY: e2e-llm-secret-of-more-than-32-characters
       # The stub model backend (deeplabel-backends' stub/) serves every model: layout, lines
       # and OCR on their task's default backend, one container each because a backend
       # trains one snapshot kind; "edges" for area detection; and "stub", no task's default,
@@ -105,6 +105,8 @@ services:
     build: ./auth
     container_name: deeplabel-e2e-auth
     environment:
+      BACKEND_URL: http://backend:8000
+      FRONTEND_SECRET: e2e-secret
       AUTH_DATA_DIR: /data
       DEV_AUTH: "true"
       SESSION_COOKIE_SECURE: "false"
@@ -145,6 +147,8 @@ services:
     depends_on:
       - authentik
     environment:
+      BACKEND_URL: http://backend:8000
+      FRONTEND_SECRET: e2e-secret
       AUTH_DATA_DIR: /data
       OIDC_ISSUER: http://authentik:9000/application/o/deeplabel/
       OIDC_CLIENT_ID: e2e-client

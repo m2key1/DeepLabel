@@ -24,6 +24,7 @@ PROMPT_SOURCES = ('dataset', 'user')
 MIN_IMAGE_EDGE = 256
 MAX_IMAGE_EDGE = 6000
 KEY_HINT_CHARS = 4
+MIN_SECRET_LENGTH = 32
 
 # A diplomatic transcription: the record is what the page prints, down to the broken word
 # at a line end and the glyph that has no modern equivalent. Every rule here exists because
@@ -145,18 +146,34 @@ class SecretUnavailable(RuntimeError):
     can be neither stored nor read back."""
 
 
+def box_for(secret: str) -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.encode()).digest()))
+
+
+def secret_too_short() -> bool:
+    return 0 < len(config.LLM_SECRET_KEY) < MIN_SECRET_LENGTH
+
+
 def fernet() -> Fernet | None:
     """Fernet built from LLM_SECRET_KEY, or None when the deployment set none. Derived
     by hashing so operators can use any passphrase rather than a generated 32-byte key."""
     global _fernet
     with _lock:
         if _fernet is None and config.LLM_SECRET_KEY:
-            digest = hashlib.sha256(config.LLM_SECRET_KEY.encode()).digest()
-            _fernet = Fernet(base64.urlsafe_b64encode(digest))
+            _fernet = box_for(config.LLM_SECRET_KEY)
         return _fernet
 
 
+def check_secret() -> None:
+    """Whether keys may be stored under the configured secret. Those stored before are still read
+    under a short one, so an update takes nothing away."""
+    if secret_too_short():
+        raise SecretUnavailable(f'LLM_SECRET_KEY is shorter than {MIN_SECRET_LENGTH} characters, so an API key '
+                                'cannot be stored safely. An admin has to set a longer one.')
+
+
 def encrypt_key(plain: str) -> str:
+    check_secret()
     box = fernet()
     if box is None:
         raise SecretUnavailable(

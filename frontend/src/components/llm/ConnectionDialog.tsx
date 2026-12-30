@@ -6,9 +6,10 @@ import { sendsKeyInTheOpen } from './connectionSafety'
 import { DialogField, LlmFormDialog } from './LlmFormDialog'
 
 /** Adds a connection, or edits the one given. */
-export function ConnectionDialog({ connection, secretConfigured, onSaved, onClose }: {
+export function ConnectionDialog({ connection, secretConfigured, secretTooShort, onSaved, onClose }: {
   connection?: LlmConnection
   secretConfigured: boolean
+  secretTooShort: boolean
   onSaved: (saved: LlmConnection) => void
   onClose: () => void
 }) {
@@ -36,7 +37,12 @@ export function ConnectionDialog({ connection, secretConfigured, onSaved, onClos
       </DialogField>
       <DialogField label="API key" detail="optional" help={secretConfigured
         ? 'Stored encrypted and never shown again.'
-        : <span data-testid="llm-no-secret">This server has no LLM_SECRET_KEY, so it cannot store a key. Services without a key work.</span>}>
+        : <span data-testid="llm-no-secret">
+            {secretTooShort
+              ? 'The LLM_SECRET_KEY of this server is too short to store keys safely. '
+              : 'This server has no LLM_SECRET_KEY, so it cannot store a key. '}
+            Services without a key work.
+          </span>}>
         <Input value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" size="md"
                autoComplete="off" disabled={!secretConfigured}
                placeholder={connection?.has_key ? 'Leave empty to keep the saved key' : ''}

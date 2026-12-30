@@ -1,9 +1,11 @@
+from urllib.parse import urlsplit
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from app import config, consensus, data_use, keying, llm, llm_client, llm_ocr, store
-from app.deps import current_user, get_db, require_job_access, require_job_role, require_page_access, require_role_on
+from app import config, consensus, data_use, keying, llm, llm_client, llm_ocr, outbound, store
+from app.deps import current_user, get_db, require_job_access, require_job_role, require_page_access, require_role, require_role_on
 from app.routes.selection import selected_pages
 
 router = APIRouter(tags=['llm'])
@@ -30,6 +32,19 @@ def _clean_url(url: str) -> str:
         return llm.normalize_base_url(url)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
+
+
+def _check_key_stays_private(base_url: str) -> None:
+    """Refuse to store a key that every call would send over the internet in the open."""
+    url = urlsplit(base_url)
+    if url.scheme != 'http':
+        return
+    try:
+        public = outbound.on_the_internet(url.hostname or '', config.LLM_ALLOWED_HOSTS)
+    except outbound.UnknownHost as exc:
+        raise HTTPException(400, str(exc))
+    if public:
+        raise HTTPException(400, 'the key would cross the internet unencrypted - use an https:// address')
 
 
 def _clean_prompt(prompt: str) -> str:
@@ -75,7 +90,8 @@ def list_connections(conn=Depends(get_db), user: dict = Depends(current_user)):
     the deployment's state too, so the Settings page can say why a key cannot be saved."""
     return {
         'enabled': config.ENABLE_LLM_OCR,
-        'secret_configured': llm.fernet() is not None,
+        'secret_configured': llm.fernet() is not None and not llm.secret_too_short(),
+        'secret_too_short': llm.secret_too_short(),
         'default_prompt': llm.DEFAULT_PROMPT,
         'connections': llm.list_connections(conn, user),
     }
@@ -228,6 +244,7 @@ def create_connection(body: ConnectionCreate, conn=Depends(get_db),
         raise HTTPException(409, 'you already have a connection with that name')
     token = hint = None
     if body.api_key:
+        _check_key_stays_private(base_url)
         try:
             token, hint = llm.encrypt_key(body.api_key), llm.key_hint(body.api_key)
         except llm.SecretUnavailable as exc:
@@ -260,7 +277,11 @@ def patch_connection(connection_id: int, body: ConnectionPatch, conn=Depends(get
         if connection is None or not llm.visible_to(connection, user):
             raise HTTPException(404)
     else:
-        _owned(conn, connection_id, user)
+        connection = _owned(conn, connection_id, user)
+    base_url = _clean_url(body.base_url) if body.base_url is not None else connection['base_url']
+    has_key = bool(body.api_key if 'api_key' in fields else connection['api_key'])
+    if has_key and (body.api_key or base_url != connection['base_url']):
+        _check_key_stays_private(base_url)
     if 'name' in fields and body.name is not None:
         name = _clean_name(body.name)
         if llm.name_taken(conn, user['username'], name, except_id=connection_id):
@@ -269,10 +290,9 @@ def patch_connection(connection_id: int, body: ConnectionPatch, conn=Depends(get
     if 'base_url' in fields and body.base_url is not None:
         if user['role'] != 'admin':
             conn.execute('UPDATE llm_connections SET base_url = ?, self_hosted = 0 WHERE id = ?',
-                         (_clean_url(body.base_url), connection_id))
+                         (base_url, connection_id))
         else:
-            conn.execute('UPDATE llm_connections SET base_url = ? WHERE id = ?',
-                         (_clean_url(body.base_url), connection_id))
+            conn.execute('UPDATE llm_connections SET base_url = ? WHERE id = ?', (base_url, connection_id))
     if 'api_key' in fields:
         if body.api_key:
             try:
@@ -309,6 +329,20 @@ def delete_connection(connection_id: int, conn=Depends(get_db),
     conn.execute('DELETE FROM llm_connections WHERE id = ?', (connection_id,))
     conn.commit()
     return {'ok': True}
+
+
+class Owner(BaseModel):
+    owner: str
+
+
+@router.post('/api/llm/forget-keys')
+def forget_keys(body: Owner, conn=Depends(get_db), _admin: dict = Depends(require_role('admin'))):
+    """Delete the keys of an account that was disabled - the auth service asks for it - and stop
+    offering what the person had published with one. Also with language models switched off."""
+    deleted = conn.execute('UPDATE llm_connections SET api_key = NULL, api_key_hint = NULL, shared = 0 '
+                           'WHERE owner = ? AND api_key IS NOT NULL', (body.owner,)).rowcount
+    conn.commit()
+    return {'deleted': deleted}
 
 
 @router.post('/api/llm/connections/{connection_id}/probe')

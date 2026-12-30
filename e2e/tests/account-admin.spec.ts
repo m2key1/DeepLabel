@@ -1,8 +1,8 @@
 import type { Locator, Page } from '@playwright/test'
 import { test, expect } from '../helpers/test'
 import {
-  backendFetch, createGroup, createJob, getJob, identity, jobPageIds, moveJobToGroup, seedCompletedJob,
-  shareGroup, shareJob, uniqueName, waitForJobStatus,
+  backendFetch, createGroup, createJob, getJob, identity, jobPageIds, llmSettings, moveJobToGroup,
+  seedCompletedJob, seedLlmConnection, shareGroup, shareJob, uniqueName, waitForJobStatus,
 } from '../helpers/api'
 import { asSession, expireToken, seedSession, useSession, userRecord, type UserRecord } from '../helpers/session'
 import { FRONTEND } from '../helpers/frontend'
@@ -30,6 +30,10 @@ test.describe('Scenario: disabling an account', () => {
       })
       expect(minted.status).toBe(200)
       const bearer = (await minted.json()).token as string
+      const owner = identity(username, 'member')
+      await seedLlmConnection(uniqueName('Paid by them'), ['stub-perfect'], owner, 'sk-e2e-leaver-4711')
+      const savedKeys = async () => (await llmSettings(owner)).connections
+        .filter((c) => c.owner === username).map((c) => c.has_key)
       // Both credentials work first, so the 401s below are the disabling and nothing else.
       expect((await asSession(session, '/api/me')).status).toBe(200)
       expect((await asBearer(bearer, '/api/jobs')).status).toBe(200)
@@ -40,8 +44,19 @@ test.describe('Scenario: disabling an account', () => {
       const account = await accountControls(page, username)
       await expect(account).toContainText('Active')
       await expect(row).not.toContainText('Disabled')
+      // It says what is lost, and Cancel changes nothing.
       await account.getByRole('button', { name: 'Disable', exact: true }).click()
+      await expect(page.getByTestId('confirm-text')).toContainText('saved LLM keys are deleted')
+      await page.getByRole('button', { name: 'Cancel' }).click()
+      await expect(account).toContainText('Active')
+      expect(credentialsOf(await userRecord(page, username))).toEqual({ active: 1, sessions: 1, tokens: 1 })
+      expect(await savedKeys()).toEqual([true])
+
+      await account.getByRole('button', { name: 'Disable', exact: true }).click()
+      await page.getByTestId('confirm-action').click()
       await expect(row).toContainText('Disabled')
+      // The auth service has the backend delete the person's keys.
+      await expect.poll(savedKeys).toEqual([false])
       await expect(account.getByRole('button', { name: 'Enable', exact: true })).toBeVisible()
 
       // Auth-service oracle: the account is off and holds no live session or token.

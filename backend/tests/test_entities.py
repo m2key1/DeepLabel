@@ -19,7 +19,7 @@ VIEWER = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'vic', 'X-Auth-Role': 'vie
 def env(tmp_path, monkeypatch):
     monkeypatch.setattr('app.config.FRONTEND_SECRET', SECRET)
     monkeypatch.setattr('app.config.ENABLE_LLM_OCR', True)
-    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'test-key')
+    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'passphrase-for-tests-of-32-characters')
     conn = store.connect(tmp_path / 'app.db')
     conn.executescript("""
         INSERT INTO jobs (id, name, owner, status) VALUES ('j1', 'Letters 1848', 'alice', 'done');

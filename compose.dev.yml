@@ -6,6 +6,10 @@ services:
       AUTH_DATA_DIR: /data
       DEV_AUTH: "true"
       SESSION_COOKIE_SECURE: "false"
+      BACKEND_URL: ${BACKEND_URL:-http://host.docker.internal:8000}
+      FRONTEND_SECRET: ${FRONTEND_SECRET:-dev-secret}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./data/auth:/data
 
