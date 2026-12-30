@@ -1075,6 +1075,9 @@ export interface PageOverlays {
  *  dataset writes that a keyboard cannot type. */
 export type KeyboardSource = 'own' | 'dataset'
 
+/** How Fill colours the lines on a scan: two colours in turn, or one for all of them. */
+export type LineFill = 'alternating' | 'single'
+
 export interface AppSettings {
   hotkeys: Record<string, string>
   keyboard: string[]
@@ -1087,6 +1090,7 @@ export interface AppSettings {
   /** Which overlays the page viewer starts with. Toggling one in the viewer is for that
    *  session only; this is what a freshly opened page shows. */
   page_overlays: PageOverlays
+  line_fill: LineFill
   /** Groups folded shut on the dataset list, by id and 'ungrouped'. Kept with the account
    *  rather than the browser, so a list tidied on one machine opens tidy on the next. */
   /** Folded sections of the dataset list: workspaces by id, folders as `folder:<id>`. */

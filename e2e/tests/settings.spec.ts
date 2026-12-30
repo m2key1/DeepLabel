@@ -1,7 +1,7 @@
 import { test, expect } from '../helpers/test'
 import {
   correctLine, jobPageIds, pageLines, resetPalette, seedCompletedJob, setKeyboardSource,
-  setPageOverlays, uniqueName,
+  setLineFill, setPageOverlays, uniqueName,
 } from '../helpers/api'
 import { LANDSCAPE, openViewer } from '../helpers/viewer'
 
@@ -676,6 +676,46 @@ test.describe('Scenario: what a freshly opened page shows', () => {
     await expect.poll(overlays(page)).toMatchObject({ order: true })
     await page.reload()
     await expect(page.getByTestId('overlay-box').locator('marker#ro-arrow')).toHaveCount(1)
+  })
+})
+
+test.describe('Scenario: how Fill colours the lines', () => {
+  test.afterEach(({ page }) => setLineFill(page, 'alternating'))
+
+  test('one colour for every line, chosen in Settings and kept with the account', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('Line fill'), 1, LANDSCAPE)
+    const [pageId] = await jobPageIds(jobId)
+    const lines = page.getByTestId('view-line')
+    const colours = async () => {
+      await page.mouse.move(0, 0)
+      return lines.evaluateAll((all) => all.map((line) => getComputedStyle(line).fill))
+    }
+    const showFilledLines = async () => {
+      await openViewer(page, jobId, pageId)
+      for (const name of ['Lines', 'Fill']) {
+        const button = page.getByRole('button', { name, exact: true })
+        if (await button.getAttribute('aria-pressed') !== 'true') await button.click()
+      }
+      await expect(lines).toHaveCount(6)
+    }
+
+    await showFilledLines()
+    const [first, second, ...rest] = await colours()
+    expect(second).not.toBe(first)
+    expect(rest).toEqual([first, second, first, second])
+
+    await page.goto('/settings?section=visibility')
+    const choice = (name: string) => page.getByRole('group', { name: 'Fill colours of lines' })
+      .getByRole('button', { name, exact: true })
+    await expect(choice('Two colours in turn')).toHaveAttribute('aria-pressed', 'true')
+    await choice('One colour').click()
+    await expect(choice('One colour')).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(async () => (await (await page.request.get('/api/settings')).json()).line_fill).toBe('single')
+
+    await showFilledLines()
+    const single = await colours()
+    expect(single).toEqual(Array(6).fill(single[0]))
+    expect(single[0]).not.toBe('none')
   })
 })
 

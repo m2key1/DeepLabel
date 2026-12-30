@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   getSettings, patchSettings,
-  type AppSettings, type KeyboardMode, type KeyboardSource, type PageOverlays,
+  type AppSettings, type KeyboardMode, type KeyboardSource, type LineFill, type PageOverlays,
 } from './api'
 import { useAutoClear } from './messages'
 
@@ -201,6 +201,7 @@ interface SettingsCtx {
   shareActivity: boolean
   showActivity: boolean
   pageOverlays: PageOverlays
+  lineFill: LineFill
   collapsedGroups: AppSettings['collapsed_groups']
   transcriptSplit: number
   transcriptFilmstrip: boolean
@@ -223,6 +224,7 @@ const OVERLAY_DEFAULTS: PageOverlays = {
 const DEFAULTS: AppSettings = {
   hotkeys: {}, keyboard: KEYBOARD_DEFAULT, keyboard_mode: 'auto', keyboard_source: 'own',
   share_activity: true, show_activity: true, page_overlays: OVERLAY_DEFAULTS,
+  line_fill: 'alternating',
   collapsed_groups: [], transcript_split: 0.55, transcript_filmstrip: false,
 }
 
@@ -235,6 +237,7 @@ function withDefaults(stored: Partial<AppSettings>): AppSettings {
     share_activity: stored.share_activity ?? DEFAULTS.share_activity,
     show_activity: stored.show_activity ?? DEFAULTS.show_activity,
     page_overlays: { ...OVERLAY_DEFAULTS, ...stored.page_overlays },
+    line_fill: stored.line_fill ?? DEFAULTS.line_fill,
     collapsed_groups: stored.collapsed_groups ?? DEFAULTS.collapsed_groups,
     transcript_split: stored.transcript_split ?? DEFAULTS.transcript_split,
     transcript_filmstrip: stored.transcript_filmstrip ?? DEFAULTS.transcript_filmstrip,
@@ -327,7 +330,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         transcriptFilmstrip: raw.transcript_filmstrip,
         keyboardSource: raw.keyboard_source,
         shareActivity: raw.share_activity, showActivity: raw.show_activity,
-        pageOverlays: raw.page_overlays, save,
+        pageOverlays: raw.page_overlays, lineFill: raw.line_fill, save,
       }}
     >
       {children}

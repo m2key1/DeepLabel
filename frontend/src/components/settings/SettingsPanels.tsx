@@ -11,6 +11,7 @@ import { KeyboardMap } from './KeyboardMap'
 import { LlmConnections } from '../llm/LlmConnections'
 import { CheckField } from '../ui/Field'
 import { Section, SubHeading } from '../ui/Section'
+import { Segmented } from '../ui/Segmented'
 
 export interface SettingsPanel {
   id: string
@@ -21,7 +22,7 @@ export interface SettingsPanel {
 /** Your own settings, one panel each, shown as tabs on your profile. */
 export function useSettingsPanels(): SettingsPanel[] {
   const { can } = useAuth()
-  const { hotkeys, pageOverlays, shareActivity, showActivity, save } = useSettings()
+  const { hotkeys, pageOverlays, lineFill, shareActivity, showActivity, save } = useSettings()
   const [capturing, setCapturing] = useState<string | null>(null)
   // A combo runs one command wherever the two could both be on screen, so binding it
   // here takes it off whatever held it there - otherwise the same key would fire two
@@ -79,6 +80,22 @@ export function useSettingsPanels(): SettingsPanel[] {
               help={overlay.note}
             />
           ))}
+        </div>
+        <div role="group" aria-labelledby="line-fill-label" className="mt-4 border-t border-line pt-3 text-sm">
+          <p id="line-fill-label" className="font-medium">Fill colours of lines</p>
+          <p className="mb-2 text-xs text-ink-muted">
+            What Fill in the viewer does. Two colours show where one line ends and the next begins; with
+            one colour, places where lines overlap stand out darker.
+          </p>
+          <Segmented
+            value={lineFill}
+            onChange={(fill) => save({ line_fill: fill })}
+            options={[
+              { value: 'alternating', label: 'Two colours in turn' },
+              { value: 'single', label: 'One colour' },
+            ]}
+            className="w-fit"
+          />
         </div>
       </Section>
     ) },

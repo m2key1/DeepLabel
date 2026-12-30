@@ -853,6 +853,12 @@ export async function setTranscriptView(
     { data: { transcript_split: split, transcript_filmstrip: filmstrip } })
 }
 
+export async function setLineFill(
+  page: { request: { patch: Function } }, fill: 'alternating' | 'single',
+): Promise<void> {
+  await page.request.patch('/api/settings', { data: { line_fill: fill } })
+}
+
 export async function setPageOverlays(
   // Settings are held by the auth service against the signed-in session, so they are
   // reached through the browser's own context rather than the backend.

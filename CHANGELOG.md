@@ -8,6 +8,11 @@ the version in the app's footer opens.
 
 ## [Unreleased]
 
+### Added
+
+- Settings offers one colour for all lines under Fill, where overlapping lines show as darker
+  places, instead of two colours in turn.
+
 ### Fixed
 
 - **Re-apply LLM agreement** can now mark lines reviewed that language models had already agreed on

@@ -32,7 +32,7 @@ import {
   isUncounted,
 } from '../api'
 import type {
-  Bbox, EditSpan, JobDetail, Line, LineCandidate, LlmReadStatus, PageDetail, PageElement,
+  Bbox, EditSpan, JobDetail, Line, LineCandidate, LineFill, LlmReadStatus, PageDetail, PageElement,
   PagePhase, RegistryModel, ReviewQueue, RevertResult, TextSave,
 } from '../api'
 import { NoteTag } from '../components/NoteTag'
@@ -218,8 +218,12 @@ const BRUSH_KEY = 'deeplabel.viewer.brushRadius'
 const FILL_KEY = 'deeplabel.viewer.fill'
 // Two tints taken in turn, so lines that touch still read as two. Neither is the accent or
 // the warning colour, which mean hovered and gathered.
-const LINE_FILLS = ['var(--ui-series-1)', 'var(--ui-series-5)']
-  .map((colour) => `color-mix(in srgb, ${colour} 25%, transparent)`)
+const lineTint = (colour: string, percent: number) => `color-mix(in srgb, ${colour} ${percent}%, transparent)`
+const LINE_FILLS: Record<LineFill, string[]> = {
+  alternating: [lineTint('var(--ui-series-1)', 25), lineTint('var(--ui-series-5)', 25)],
+  // Stronger than the pair, so the darker overlap of two lines stands out.
+  single: [lineTint('var(--ui-series-1)', 35)],
+}
 // What the brush has reached during one sweep, so the whole sweep persists at once and
 // undoes in one step.
 interface EraseStroke {
@@ -270,7 +274,7 @@ const ELEMENT_PENS: Record<ElementShape, { label: string; hint: string; editHint
 
 export function PageViewerPage() {
   const { canEdit: mayEdit, user } = useAuth()
-  const { hotkeys: hk, keyboard: vkbd, keyboardMode, keyboardSource, pageOverlays,
+  const { hotkeys: hk, keyboard: vkbd, keyboardMode, keyboardSource, pageOverlays, lineFill: lineFillChoice,
           save: saveSettings } = useSettings()
   const { id, pageId } = useParams<{ id: string; pageId: string }>()
   const jobId = id!
@@ -687,10 +691,10 @@ export function PageViewerPage() {
       .flatMap((e) => [...e.lines].sort((a, b) => a.order_idx - b.order_idx))
   }, [page])
   // By place on the whole page, so hiding lines or opening one box recolours nothing.
-  const lineFill = useMemo(
-    () => new Map(pageLines.map((l, i) => [l.id, LINE_FILLS[i % LINE_FILLS.length]])),
-    [pageLines],
-  )
+  const lineFill = useMemo(() => {
+    const tints = LINE_FILLS[lineFillChoice]
+    return new Map(pageLines.map((l, i) => [l.id, tints[i % tints.length]]))
+  }, [pageLines, lineFillChoice])
   // How far the OCR fell from what people settled on, over the lines they have checked
   // off - the same set a training snapshot is cut from, so the page says what it is about
   // to contribute. Recomputed from the lines in hand, so a correction moves it at once.

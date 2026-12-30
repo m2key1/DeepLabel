@@ -463,7 +463,8 @@ Press `e` to edit the page.
   The eyes stay as you left them, and the view keeps its own setting.
 - Fill in the top bar tints every shape shown on the scan, in the view and in edit mode:
   boxes in their class colour, lines in two colours in turn so lines that touch stay
-  apart. Containers keep only their outline, the selected shape stays clear, and
+  apart. Under Settings, **Default visibility**, you can choose one colour for all lines
+  instead, which shows overlapping lines as darker places. Containers keep only their outline, the selected shape stays clear, and
   Confidence shows its own colours instead. Your browser remembers the setting.
 - Labels tags every box with its class name in edit mode too; Confidence is off while
   editing and comes back when you return to viewing. A tag is written in black or white,
