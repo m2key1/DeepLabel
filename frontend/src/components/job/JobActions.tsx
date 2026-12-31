@@ -38,6 +38,8 @@ interface JobActionsProps {
   onSettings: () => void
   onCancel: () => void
   onDelete: () => void
+  /** A narrow row leaves Download to the dataset's own page. */
+  compact?: boolean
 }
 
 export function JobActions(p: JobActionsProps) {
@@ -93,7 +95,7 @@ export function JobActions(p: JobActionsProps) {
           </div>
         )}
       </div>
-      {p.canWork && <div className="relative phone:hidden">
+      {p.canWork && !p.compact && <div className="relative phone:hidden">
         <Button
           size="xs"
           aria-label="Download"

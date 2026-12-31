@@ -125,6 +125,21 @@ test.describe('Scenario: DeepLabel on a phone and a tablet', () => {
     }
   })
 
+  test('a phone starts with cards and can show rows instead (#254)', async ({ page }) => {
+    test.skip(!onPhone(page), 'a tablet shows rows')
+    const name = uniqueName('Phone rows')
+    await seedCompletedJob(name, 1)
+    await settle(page, `/?q=${encodeURIComponent(name)}`)
+    const inTable = page.getByRole('row').filter({ has: page.getByRole('link', { name }) })
+    await expect(page.getByTestId('job-card')).toHaveCount(1)
+    await expect(inTable).toHaveCount(0)
+    await page.getByTestId('list-menu').click()
+    await page.getByRole('menuitemradio', { name: 'Rows' }).click()
+    await expect(inTable).toHaveCount(1)
+    await expect(page).toHaveURL(/[?&]view=table/)
+    expect(await unreachable(page)).toEqual([])
+  })
+
   test('on a tablet an icon sits in the middle of its larger button (#226)', async ({ page }) => {
     test.skip(onPhone(page), 'a tablet size')
     const jobId = await seedCompletedJob(uniqueName('Tablet icons'))

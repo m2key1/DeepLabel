@@ -402,3 +402,46 @@ def test_a_filtered_screen_takes_its_total_from_the_chips(client, conn):
     assert (body['matched'], body['counts']['unreviewed-lines']) == (2, 2)
     assert [sql for sql in seen if sql.startswith('SELECT COUNT(*) c FROM')] == []
     assert any(sql.startswith('SELECT * FROM') for sql in seen), 'the rows are still read'
+
+
+def names(client, **params):
+    body = get(client, **params).json()
+    return [row['filename'] for row in body['rows']], body['matched']
+
+
+@pytest.fixture
+def named(conn):
+    conn.executemany('UPDATE pages SET filename = ? WHERE id = ?', [
+        ('Letter_1901.png', 1), ('letter_1902.png', 2), ('Übersicht 100%.png', 3), ('cover.png', 4), ('back.png', 5),
+        ('letter_gone.png', 6)])
+    conn.commit()
+
+
+def test_a_search_finds_any_part_of_a_name_whatever_its_case(client, named):
+    assert names(client, search='LETTER') == (['Letter_1901.png', 'letter_1902.png'], 2)
+    assert names(client, search='  1902 ') == (['letter_1902.png'], 1)
+    assert names(client, search='übersicht') == (['Übersicht 100%.png'], 1)
+    assert names(client, search='U\u0308BER') == (['Übersicht 100%.png'], 1)
+    assert names(client, search='nowhere') == ([], 0)
+
+
+def test_a_search_takes_wildcard_characters_as_they_are_written(client, named):
+    assert names(client, search='%') == (['Übersicht 100%.png'], 1)
+    assert names(client, search='_') == (['Letter_1901.png', 'letter_1902.png'], 2)
+
+
+def test_a_number_also_finds_the_page_with_that_number(client, named):
+    assert names(client, search='4') == (['cover.png'], 1)
+    assert names(client, search='1') == (['Letter_1901.png', 'letter_1902.png', 'Übersicht 100%.png'], 3)
+    assert names(client, search='6') == ([], 0)
+
+
+def test_a_search_keeps_to_the_filter_and_the_order_and_is_cut_afterwards(client, named):
+    assert names(client, search='letter', filter='lines-reviewed') == (['Letter_1901.png'], 1)
+    assert names(client, search='letter', sort='filename', desc=True) == (['letter_1902.png', 'Letter_1901.png'], 2)
+    assert names(client, search='letter', limit=1, offset=1) == (['letter_1902.png'], 2)
+    assert get(client, search='letter').json()['counts'] == get(client).json()['counts']
+
+
+def test_an_empty_search_lists_every_page(client, named):
+    assert names(client, search='   ')[1] == 5

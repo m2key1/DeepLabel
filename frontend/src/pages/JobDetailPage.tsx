@@ -147,6 +147,15 @@ type Column = { key: SortKey; label: string; title?: string }
 
 type PageFilter = PageFilterKey
 
+const PAGE_SEARCH = 'page-search'
+
+const withParam = (params: URLSearchParams, key: string, value: string) => {
+  const next = new URLSearchParams(params)
+  if (value) next.set(key, value)
+  else next.delete(key)
+  return next
+}
+
 type PageFilterDef = { key: PageFilter; label: string; editorsOnly?: boolean; person?: string }
 
 // Chips that are noise on the datasets that have none of their pages, so they show only once
@@ -651,7 +660,19 @@ function JobDetailView({ jobId }: { jobId: string }) {
     ? { key: searchParams.get('filter') as PageFilter, label: 'Last changed by a run' } : null
   const filter = runFilter ?? filters.find((f) => f.key === searchParams.get('filter')) ?? filters[0]
   const setFilter = (key: PageFilter) =>
-    setSearchParams(key === 'all' ? {} : { filter: key }, { replace: true })
+    setSearchParams((prev) => withParam(prev, 'filter', key === 'all' ? '' : key), { replace: true })
+  // The box keeps its own value, so typing asks once it stops rather than on every key.
+  const search = searchParams.get('q') ?? ''
+  const [typed, setTyped] = useState(search)
+  const searchWrite = useRef<number | undefined>(undefined)
+  useEffect(() => setTyped(search), [search])
+  useEffect(() => () => window.clearTimeout(searchWrite.current), [])
+  const setSearch = (value: string, wait = 250) => {
+    setTyped(value)
+    window.clearTimeout(searchWrite.current)
+    searchWrite.current = window.setTimeout(
+      () => setSearchParams((prev) => withParam(prev, 'q', value.trim()), { replace: true }), wait)
+  }
 
   const fetchRows = useCallback((offset: number, limit: number) => listPageRows(jobId, {
     filter: filter.key as PageFilterKey,
@@ -661,7 +682,8 @@ function JobDetailView({ jobId }: { jobId: string }) {
     desc: sort.dir === -1,
     offset,
     limit,
-  }), [jobId, filter.key, sort.key, sort.dir])
+    search: search || undefined,
+  }), [jobId, filter.key, sort.key, sort.dir, search])
 
   /** Runs one request for the table's rows, and applies its answer only if no newer one
    *  has started since. A read that is lost or fails is asked again, ever more slowly,
@@ -915,7 +937,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
       const target = e.target as HTMLElement | null
-      if (target && /input|textarea|select/i.test(target.tagName)) return
+      if (target && target.id !== PAGE_SEARCH && /input|textarea|select/i.test(target.tagName)) return
       const shown = pages.filter(previewable)
       if (!shown.length) return
       const at = shown.findIndex((p) => p.id === hoverId)
@@ -1691,7 +1713,18 @@ function JobDetailView({ jobId }: { jobId: string }) {
       <div className="flex gap-4">
       <div className="min-w-0 flex-1">
       {(job.pages_live ?? 0) > 0 && (
-        <div className="mb-2 flex items-start gap-1.5">
+        <div className="mb-2 flex items-start gap-1.5 max-md:flex-wrap">
+          <span className="flex shrink-0 items-center gap-1.5 max-md:basis-full">
+            <input id={PAGE_SEARCH} type="search" value={typed} maxLength={200} onChange={(e) => setSearch(e.target.value)}
+                   onKeyDown={(e) => { if (e.key === 'Escape') setSearch('', 0) }}
+                   placeholder="Search page names" aria-label="Search page names"
+                   className="h-6 w-44 rounded border border-line bg-ground px-2 text-xs focus:border-accent focus:outline-none max-md:flex-1 pointer-coarse:h-9" />
+            {search && (
+              <span data-testid="page-search-count" aria-live="polite" className="whitespace-nowrap text-xs text-ink-subtle">
+                {plural(matched, 'page')} found
+              </span>
+            )}
+          </span>
           <div data-testid="page-filters"
                className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 phone:flex-nowrap phone:overflow-x-auto phone:no-scrollbar">
           {[...filters, ...(runFilter ? [runFilter] : [])].map((f) => {
@@ -1762,7 +1795,14 @@ function JobDetailView({ jobId }: { jobId: string }) {
         </div>
       )}
       {pages.length === 0 ? (
-        <p className="text-sm text-ink-subtle">No pages yet.</p>
+        <p data-testid="no-pages" className="text-sm text-ink-subtle">
+          {!search ? 'No pages yet.' : rowsLoading ? 'Searching…' : (
+            <>
+              No page {filter.key === 'all' ? '' : `under ${filter.label} `}has “{search}” in its name.{' '}
+              <Button variant="ghost" size="xs" onClick={() => setSearch('', 0)}>Clear search</Button>
+            </>
+          )}
+        </p>
       ) : (
         // A phone scrolls the table inside its card, keeping the selection, the scan and the
         // page number pinned at its left edge so a row stays recognisable.

@@ -10,7 +10,7 @@ import { useAuth } from '../auth'
 import { useSettings } from '../settings'
 import { JobActions, menuItem } from '../components/job/JobActions'
 import { DatasetSidebar } from '../components/job/DatasetSidebar'
-import { useIsCoarse, useIsNarrow } from '../hooks/useMediaQuery'
+import { useIsCoarse, useIsNarrow, useIsPhone } from '../hooks/useMediaQuery'
 import { DROP_LIT, useDatasetDrag } from '../components/job/datasetDrag'
 import type { DropTarget } from '../components/job/datasetDrag'
 import { FolderDialog } from '../components/job/FolderDialogs'
@@ -18,7 +18,8 @@ import type { FolderAction } from '../components/job/FolderDialogs'
 import { ancestry, filedIn, flatten, folderTree, itselfAndBelow } from '../components/job/folders'
 import type { FolderNode } from '../components/job/folders'
 import { AccessStack, reachOf } from '../components/job/AccessStack'
-import { COLUMNS, DEFAULT_COLUMNS, MOUSE_ENDS, NAME_MIN, TOUCH_ENDS, columnWidths, columnsForWidth, loadColumns,
+import { COLUMNS, DEFAULT_COLUMNS, LABELS_FIT, MOUSE_ENDS, NARROW_MOUSE_ENDS, NARROW_TOUCH_ENDS, TOUCH_ENDS,
+  columnWidths, columnsForWidth, loadColumns,
   phasesOf, saveColumns }
   from '../components/job/columns'
 import { MembersDialog } from '../components/job/MembersDialog'
@@ -40,7 +41,7 @@ import { Button, GroupButton, buttonClass } from '../components/ui/Button'
 import { Check } from '../components/ui/Field'
 import { NoteTag } from '../components/NoteTag'
 import { TestDataChip } from '../components/TestPage'
-import { CaretIcon, CheckIcon, FilterIcon, FolderIcon, FolderPlusIcon, KebabIcon, LockIcon, PlusIcon, SidebarIcon }
+import { CaretIcon, CheckIcon, FilterIcon, FlaskIcon, FolderIcon, FolderPlusIcon, KebabIcon, LockIcon, PlusIcon, SidebarIcon }
   from '../components/icons'
 import { ActionMenu } from '../components/job/ActionMenu'
 import { useDropPlacement } from '../components/ui/dropPlacement'
@@ -92,6 +93,16 @@ const STATUS_ACCENT: Record<Tone, string> = {
 // per line. A map job runs neither line detection nor OCR, so its ocr bar was a
 // permanently empty 0/0 pointing at a filter that matches no tile - it gets the review
 // bar alone until these tasks grow an OCR phase of their own.
+function IconLabel({ label, testId, className, children }: {
+  label: string; testId: string; className: string; children: React.ReactNode
+}) {
+  return (
+    <span role="img" aria-label={label} title={label} data-testid={testId} className={`flex shrink-0 ${className}`}>
+      {children}
+    </span>
+  )
+}
+
 function AnnotationProgress({ job }: { job: Job }) {
   // Two bars, told apart by weight rather than by a word: layout is the preliminary pass
   // and reads muted, the text review is the one that matters and takes the accent. The
@@ -327,9 +338,10 @@ export function JobsPage() {
   }
   const narrow = useIsNarrow()
   const coarse = useIsCoarse()
-  // The table's columns do not fit a narrow list, so there every dataset is a card.
-  const view = narrow || params.get('view') === 'cards' ? 'cards' : 'table'
-  const setView = (value: 'table' | 'cards') => param('view', value, 'table')
+  const usualView = useIsPhone() ? 'cards' : 'table'
+  const asked = params.get('view')
+  const view = asked === 'cards' || asked === 'table' ? asked : usualView
+  const setView = (value: 'table' | 'cards') => param('view', value, usualView)
   const [columns, setColumns] = useState<string[]>(loadColumns)
   // Per browser, like the column picker: how much room one person gives the rail is not
   // everyone's business, and /api/settings is shared - see the note on collapsed groups.
@@ -548,10 +560,13 @@ export function JobsPage() {
   // The picked columns, minus the ones this window cannot hold. `listWidth` is the
   // table's own room, which is what decides whether a column fits - the rail folding is
   // as much a change to that as the window resizing.
-  const ends = coarse ? TOUCH_ENDS : MOUSE_ENDS
+  const ends = narrow ? (coarse ? NARROW_TOUCH_ENDS : NARROW_MOUSE_ENDS) : coarse ? TOUCH_ENDS : MOUSE_ENDS
   const shown = columnsForWidth(COLUMNS.filter((c) => columns.includes(c.key)), listWidth, ends)
   const { widths, overflows: tableOverflows } = columnWidths(shown, listWidth, ends)
   const overflows = view === 'table' ? tableOverflows : null
+  const nameRoom = overflows ? ends.name
+    : listWidth - ends.pick - ends.actions - widths.reduce((sum, width) => sum + width, 0)
+  const iconLabels = view === 'table' && nameRoom < LABELS_FIT
 
   // Folding is a casual click and saving rewrites the whole settings document, so a burst
   // of folding is written once when it stops rather than once per section.
@@ -803,7 +818,9 @@ export function JobsPage() {
 
   const nameCell = (job: Job, prefix = '') => (
       <Link to={`/jobs/${job.id}`} title={job.name}
-            className="min-w-0 truncate font-medium hover:text-accent-ink">
+            style={view === 'table' ? { minWidth: `min(${narrow || job.status !== 'done' ? '4rem' : '7rem'}, ${job.name.length}ch)` } : undefined}
+            className={`min-w-0 font-medium hover:text-accent-ink ${
+              view === 'table' && narrow ? 'line-clamp-2 text-sm leading-[1.15] wrap-anywhere' : 'truncate'}`}>
         {prefix && job.name.startsWith(prefix)
           ? <><span className="font-mono text-xs font-normal text-ink-subtle">{prefix}</span>
               {job.name.slice(prefix.length)}</>
@@ -817,13 +834,17 @@ export function JobsPage() {
       // who it is shared with is one line down in the Info panel.
       <span title={`Shared with: ${job.shared_with.join(', ')}`}
             className="shrink-0 text-[11px] text-ink-subtle">
-        shared with {job.shared_with.length}
+        {iconLabels ? `+${job.shared_with.length}` : `shared with ${job.shared_with.length}`}
       </span>
     )
 
   const testLabel = (job: Job) => {
     const test = job.test_pages ?? 0
     if (!test) return null
+    if (iconLabels) {
+      const label = test === job.pages_total ? 'Test set' : `Test pages ${test}/${job.pages_total ?? 0}`
+      return <IconLabel testId="test-pages-label" label={label} className="text-test"><FlaskIcon /></IconLabel>
+    }
     return (
       test === job.pages_total
         ? <TestDataChip data-testid="test-pages-label">Test set</TestDataChip>
@@ -833,11 +854,13 @@ export function JobsPage() {
     )
   }
 
-  const completeLabel = (job: Job) => job.checked && (
+  const completeLabel = (job: Job) => job.checked && (iconLabels ? (
+    <IconLabel testId="complete-label" label="Complete" className="text-ok"><CheckIcon /></IconLabel>
+  ) : (
     <Badge data-testid="complete-label" title="Marked complete: nothing more to do" tone="ok" icon={<CheckIcon />}>
       Complete
     </Badge>
-  )
+  ))
 
   const noteTag = (job: Job) => (
     <NoteTag note={job.note} title={job.name} canEdit={reaches(job.my_role, 'editor')} compact onSave={async (text) => {
@@ -906,11 +929,16 @@ export function JobsPage() {
         <div className="flex min-w-0 items-center gap-2">
           {nameCell(job, prefix)}
           {completeLabel(job)}
-          {testLabel(job)}
-          {noteTag(job)}
-          {sharedLabel(job)}
-          <PresenceAvatars entries={onJob(job.id)} />
-          {job.status !== 'done' && <StatusBadge status={job.status} />}
+          {!narrow && (
+            <>
+              {testLabel(job)}
+              {noteTag(job)}
+              {sharedLabel(job)}
+              <PresenceAvatars entries={onJob(job.id)} />
+            </>
+          )}
+          {/* A narrow row keeps the stripe's colour and says the state in words to a screen reader. */}
+          {job.status !== 'done' && (narrow ? <span className="sr-only">{job.status}</span> : <StatusBadge status={job.status} />)}
         </div>
       </td>
       {/* overflow-hidden as the header has: the table is fixed-layout, so a cell whose
@@ -924,7 +952,7 @@ export function JobsPage() {
         </td>
       ))}
       <td className="px-2">
-        <JobActions {...actionsFor(job)} />
+        <JobActions {...actionsFor(job)} compact={narrow} />
       </td>
     </tr>
   )
@@ -963,7 +991,7 @@ export function JobsPage() {
           <th style={{ width: ends.pick }} />
           <th className={`px-2 py-1.5 text-left font-semibold ${
                 overflows ? 'sticky left-0 z-10 bg-surface' : ''}`}
-              style={overflows ? { width: NAME_MIN } : undefined}>Dataset</th>
+              style={overflows ? { width: ends.name } : undefined}>Dataset</th>
           {shown.map((c, i) => (
             <th key={c.key} data-col={c.key} style={{ width: widths[i] }}
                 className={`overflow-hidden px-2 py-1.5 font-semibold ${
@@ -996,7 +1024,7 @@ export function JobsPage() {
            style={overflows ? { width: overflows } : undefined}>
       <colgroup>
         <col style={{ width: ends.pick }} />
-        <col style={overflows ? { width: NAME_MIN } : undefined} />
+        <col style={overflows ? { width: ends.name } : undefined} />
         {shown.map((c, i) => <col key={c.key} style={{ width: widths[i] }} />)}
         <col style={{ width: ends.actions }} />
       </colgroup>
@@ -1240,6 +1268,9 @@ export function JobsPage() {
           {GROUP_BYS.map((g) => choice(g.key, g.label, groupBy === g.key, () => setGroupBy(g.key)))}
           <div className={filterHeading}>Sort</div>
           {SORTS.map((o) => choice(o.key, o.label, sort === o.key, () => setSort(o.key)))}
+          <div className={filterHeading}>Layout</div>
+          {choice('table', 'Rows', view === 'table', () => setView('table'))}
+          {choice('cards', 'Cards', view === 'cards', () => setView('cards'))}
           {canEdit && (
             <button role="menuitem" className={`${menuItem} mt-1 border-t border-line`}
                     onClick={() => { setToolbarMenu(null); startWorkspace() }}>

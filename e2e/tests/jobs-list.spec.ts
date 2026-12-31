@@ -4,6 +4,7 @@ import { openSettings, saveSettings } from '../helpers/dataset-settings'
 import { wizardStep } from '../helpers/new-dataset'
 import {
   createGroup,
+  backendFetch,
   createJob,
   datasetInfo,
   getJob,
@@ -14,10 +15,14 @@ import {
   listJobs,
   listRegistryModels,
   markLinesChecked,
+  markTestPages,
   moveJobToGroup,
+  patchJob,
   seedCompletedJob,
   setOcrConvention,
+  seedDistinctPagesJob,
   shareJob,
+  TEST_SCAN_WIDTH,
   uniqueName,
   waitForJobStatus,
 } from '../helpers/api'
@@ -397,6 +402,94 @@ test.describe('Scenario: the row fits the column it is in', () => {
 })
 
 test.describe('Scenario: a narrow window', () => {
+  async function seedLabelled(name: string) {
+    const jobId = await seedDistinctPagesJob(name, 3, 40, TEST_SCAN_WIDTH)
+    await markTestPages(jobId, [(await jobPageIds(jobId))[0]])
+    await patchJob(jobId, { checked: true })
+    return jobId
+  }
+
+  test('a dataset keeps its name beside its labels, which shorten to icons first (#253)', async ({ page }) => {
+    const name = uniqueName('Account books of the abbey')
+    await seedLabelled(name)
+    const row = page.getByTestId('job-card').filter({ has: page.getByRole('link', { name }) })
+    const title = row.getByRole('link', { name })
+
+    await page.setViewportSize({ width: 1900, height: 800 })
+    await page.goto(`/?q=${encodeURIComponent(name)}`)
+    await expect(row.getByTestId('complete-label')).toHaveText('Complete')
+    await expect(row.getByTestId('test-pages-label')).toHaveText('Test pages 1/3')
+
+    for (const width of [1100, 900, 800]) {
+      await page.setViewportSize({ width, height: 800 })
+      await expect.poll(async () => (await title.boundingBox())!.width, `name at ${width} px`).toBeGreaterThanOrEqual(100)
+      await expect(row.getByRole('img', { name: 'Complete' })).toBeVisible()
+      await expect(row.getByRole('img', { name: 'Test pages 1/3' })).toBeVisible()
+      await expect(row.getByText('Complete', { exact: true })).toHaveCount(0)
+    }
+  })
+
+  test('a cancelled dataset shows its whole status beside its name (#253)', async ({ page }) => {
+    const name = uniqueName('[slow] Letters of the abbey')
+    const jobId = await createJob(name, 1)
+    await waitForJobStatus(jobId, 'running')
+    await backendFetch(`/api/jobs/${jobId}/cancel`, { method: 'POST' })
+    await waitForJobStatus(jobId, 'cancelled')
+    const row = page.getByTestId('job-card').filter({ has: page.getByRole('link', { name }) })
+    const badge = row.getByTestId('status-badge')
+    await page.goto(`/?q=${encodeURIComponent(name)}`)
+
+    for (const width of [1100, 900, 800]) {
+      await page.setViewportSize({ width, height: 800 })
+      await expect(badge).toHaveText('Cancelled')
+      await expect.poll(async () => {
+        const [label, cell] = [(await badge.boundingBox())!, (await row.locator('td').nth(1).boundingBox())!]
+        return label.x + label.width <= cell.x + cell.width
+      }, `status inside the name's cell at ${width} px`).toBe(true)
+      expect((await row.getByRole('link', { name }).boundingBox())!.width).toBeGreaterThanOrEqual(60)
+    }
+  })
+
+  test('the table stays a table in a narrow window, with the essentials in each row (#254)', async ({ page }) => {
+    const name = uniqueName('Narrow row')
+    await seedLabelled(name)
+    await page.setViewportSize({ width: 390, height: 800 })
+    await page.goto(`/?q=${encodeURIComponent(name)}`)
+    const list = page.getByTestId('jobs-scroller')
+    const row = page.getByTestId('job-card').filter({ has: page.getByRole('link', { name }) })
+    const inTable = page.getByRole('row').filter({ has: page.getByRole('link', { name }) })
+
+    await expect(inTable).toHaveCount(1)
+    await expect(row.getByRole('checkbox')).toBeVisible()
+    await expect(row.getByTestId('ocr-progress-link')).toBeVisible()
+    await expect(row.getByTestId('job-menu')).toBeVisible()
+    await expect(row.getByRole('img', { name: 'Complete' })).toBeVisible()
+    await expect(row.getByTestId('test-pages-label')).toHaveCount(0)
+    await expect(row.getByRole('button', { name: 'Download' })).toHaveCount(0)
+    expect(await row.locator('td[data-col]').evaluateAll((cells) => cells.map((c) => c.getAttribute('data-col')))).toEqual(['progress'])
+    expect((await row.getByRole('link', { name }).boundingBox())!.width).toBeGreaterThanOrEqual(60)
+    expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+
+    // With more room the name comes first: a column shows only beside a name of a good width.
+    await page.setViewportSize({ width: 700, height: 800 })
+    await expect.poll(async () => (await row.locator('td').nth(1).boundingBox())!.width).toBeGreaterThanOrEqual(200)
+    await expect(row.locator('td[data-col="progress"]')).toHaveCount(1)
+    await page.setViewportSize({ width: 390, height: 800 })
+
+    // Cards are a choice here as they are in a wide window, and the way back is beside it.
+    const pick = async (layout: string) => {
+      await page.getByTestId('list-menu').click()
+      await page.getByRole('menuitemradio', { name: layout }).click()
+    }
+    await pick('Cards')
+    await expect(page).toHaveURL(/[?&]view=cards/)
+    await expect(inTable).toHaveCount(0)
+    await expect(row).toHaveCount(1)
+    await pick('Rows')
+    await expect(page).not.toHaveURL(/view=/)
+    await expect(inTable).toHaveCount(1)
+  })
+
   test("below a tablet's width the groups are folded away and open over the list", async ({ page }) => {
     const name = uniqueName('Narrow')
     const groupName = uniqueName('Narrow group')

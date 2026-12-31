@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from PIL import Image
 from pydantic import BaseModel
@@ -24,8 +24,8 @@ router = APIRouter(tags=['pages'])
 
 @router.get('/api/jobs/{job_id}/page-rows')
 def job_page_rows(job_id: str, filter: str = 'all', sort: str = 'idx', desc: bool = False,
-                  offset: int = 0, limit: int = 100, conn=Depends(get_db),
-                  user: dict = Depends(current_user)):
+                  offset: int = 0, limit: int = 100, search: str = Query('', max_length=200),
+                  conn=Depends(get_db), user: dict = Depends(current_user)):
     """A screenful of the dataset's page table, filtered and ordered in the database.
 
     The dataset endpoint returns every page at once, which is 10 MB of JSON on the largest
@@ -42,7 +42,7 @@ def job_page_rows(job_id: str, filter: str = 'all', sort: str = 'idx', desc: boo
     seen_by = {'me': user['username'], 'own_pages_only': False}
     try:
         answer = page_rows.fetch(conn, job_id, task=job['task'], page_filter=filter, sort=sort,
-                                 descending=desc, offset=offset, limit=limit, **seen_by)
+                                 descending=desc, offset=offset, limit=limit, search=search, **seen_by)
     except page_rows.BadQuery as e:
         raise HTTPException(400, str(e)) from None
     answer['counts'] = page_rows.counts(conn, job_id, task=job['task'], **seen_by)

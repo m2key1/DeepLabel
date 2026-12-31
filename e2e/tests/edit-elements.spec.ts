@@ -772,3 +772,31 @@ test.describe('Scenario: boxing the lines of a page that skipped layout', () => 
     expect((await elements(jobId, pageId)).map((e) => e.id).sort()).toEqual(before.map((e) => e.id).sort())
   })
 })
+
+test.describe('Scenario: letting go of a selection with the select tool', () => {
+  const EMPTY: [number, number] = [0.02, 0.98]
+
+  test('a click on an empty spot clears a selected box and a selected line, and changes nothing (#256)', async ({ page }) => {
+    const { jobId, pageId } = await seedEditor(page)
+    const before = await elements(jobId, pageId)
+    const boxHandles = page.getByTestId('element-handle')
+    const lineHandles = page.getByTestId('line-vertex-handle')
+
+    await clickAt(page, PARAGRAPH_GAP)
+    await expect(boxHandles).toHaveCount(8)
+    await clickAt(page, EMPTY)
+    await expect(boxHandles).toHaveCount(0)
+
+    const [line] = await pageLines(jobId, pageId)
+    await clickAt(page, center(line.polygon as [number, number][]))
+    await expect(lineHandles).toHaveCount(4)
+    // Shift adds to what is picked, so a miss with it held keeps the line.
+    await clickAt(page, EMPTY, { shift: true })
+    await expect(lineHandles).toHaveCount(4)
+    await clickAt(page, EMPTY)
+    await expect(lineHandles).toHaveCount(0)
+
+    await expect(page.getByText('Layout complete')).toBeVisible()
+    expect(await elements(jobId, pageId)).toEqual(before)
+  })
+})

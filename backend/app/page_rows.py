@@ -1,7 +1,9 @@
 import re
 import sqlite3
+import sys
 import threading
 import time
+import unicodedata
 
 from app import caches, ingest, page_types, store
 
@@ -204,20 +206,27 @@ _CHANGED_BY_RUN = (
     f"UNION SELECT page_id FROM elements WHERE id IN ({last_changed_by('element', ':run')}) AND deleted = 0)")
 
 
+def folded(text: str) -> str:
+    """A name as a search compares it: a Mac uploads its umlauts as two code points."""
+    return unicodedata.normalize('NFC', text).casefold()
+
+
 class BadQuery(Exception):
     """A filter or sort the table does not offer, named so the route can refuse it."""
 
 
 def fetch(conn: sqlite3.Connection, job_id: str, *, task: str, page_filter: str = 'all',
           sort: str = 'idx', descending: bool = False,
-          offset: int = 0, limit: int = 100, me: str = '', own_pages_only: bool = False) -> dict:
+          offset: int = 0, limit: int = 100, me: str = '', own_pages_only: bool = False,
+          search: str = '') -> dict:
     """One screenful of a dataset's page table, and how many the filter matched in total,
     so the table can say where it is - the detail endpoint's every-page answer is 10 MB of
     JSON on the largest volume here. Filtered and ordered in SQL before the slice: applied
     after it, asking for the first fifty unreviewed pages of a volume whose first fifty are
     reviewed would answer with nothing. `task` is the dataset's, which decides what
     reviewed means on it; `me` is who asks, and `own_pages_only` keeps an annotator to
-    their pages and the unassigned."""
+    their pages and the unassigned. `search` keeps the pages whose name holds it, and the one
+    with that number."""
     filters = _filters(conn, job_id, task, own_pages_only)
     by_run = RUN_FILTER.fullmatch(page_filter)
     if page_filter not in filters and by_run is None:
@@ -240,10 +249,16 @@ def fetch(conn: sqlite3.Connection, job_id: str, *, task: str, page_filter: str 
         where = f'({where}) AND {_THEIRS_OR_NOBODYS}'
     args = {'job_id': job_id, 'me': me, 'limit': limit, 'offset': offset,
             **({'run': int(by_run[1])} if by_run else {})}
+    wanted = folded(search.strip())
+    if wanted:
+        conn.create_function('folded', 1, folded, deterministic=True)
+        by_number = ' OR idx + 1 = :number' if wanted.isdecimal() else ''
+        where = f'({where}) AND (instr(folded(filename), :wanted) > 0{by_number})'
+        args |= {'wanted': wanted, **({'number': min(int(wanted), sys.maxsize)} if by_number else {})}
 
     # The chips count every filter already, and hold the answer; only 'all' counts fewer
-    # pages than it lists, and a run's pages are no chip.
-    if page_filter in COUNTED or by_run:
+    # pages than it lists, and neither a run's pages nor a search are a chip.
+    if page_filter in COUNTED or by_run or wanted:
         matched = conn.execute(
             f'SELECT COUNT(*) c FROM ({_ROWS}) WHERE {where}', args).fetchone()['c']
     else:

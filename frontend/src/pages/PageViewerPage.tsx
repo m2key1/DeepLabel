@@ -167,7 +167,8 @@ type Drag =
   | { mode: 'cut'; from: Pt; to: Pt }
   // Shift-drag over the page. A press that never moved is a shift-click on whatever is
   // under it, so both gestures start the same way and part at the end.
-  | { mode: 'lasso'; from: Pt; to: Pt }
+  // adds: begun with Shift or Multi, so it never lets go of what is already picked.
+  | { mode: 'lasso'; from: Pt; to: Pt; adds: boolean }
   // A gathered set worked on as one, by its frame: moved, scaled by a handle, or turned.
   | { mode: 'gmove'; from: Pt; origin: GroupShape[]; shapes: GroupShape[] }
   | { mode: 'gscale'; handle: string; frame: Bbox; origin: GroupShape[]; shapes: GroupShape[] }
@@ -1728,6 +1729,7 @@ export function PageViewerPage() {
         if (screenDistance(d.from, d.to) < CLICK_SLOP_PX) {
           const hit = combinedStack(d.from)[0]
           if (hit) toggleMerge(hit.kind, hit.id, hit.kind === selKind ? curSelId() : null)
+          else if (!d.adds) letGo()
         } else {
           selectWithin(orderBbox(d.from[0], d.from[1], d.to[0], d.to[1]))
         }
@@ -1898,6 +1900,12 @@ export function PageViewerPage() {
       : (els.length ? ['element', els] as const : ['line', lns] as const)
     mergeKind.current = kind
     setMergeSet(new Set(ids))
+  }
+
+  const letGo = () => {
+    setSelectedId(null)
+    setActiveLine(null)
+    setStage((s) => (s === 'element' ? 'page' : s))
   }
 
   const dropDraft = () => {
@@ -2254,7 +2262,7 @@ export function PageViewerPage() {
       : target.kind === 'group' ? target.handle !== undefined || target.rotate === true
       : target.vi !== undefined || target.ei !== undefined || target.rotate === true)
     if ((e.shiftKey || multiToggle) && !onHandle) {
-      beginDrag(e, { mode: 'lasso', from: pt, to: pt })
+      beginDrag(e, { mode: 'lasso', from: pt, to: pt, adds: true })
       return
     }
     // The pen draws wherever it is put down, a click as much as a drag: a column inside
@@ -2290,7 +2298,7 @@ export function PageViewerPage() {
     }
     if (mergeSet.size) setMergeSet(new Set())
     if (tool !== 'draw') {
-      if (!selectAt(pt)) beginDrag(e, { mode: 'lasso', from: pt, to: pt })
+      if (!selectAt(pt)) beginDrag(e, { mode: 'lasso', from: pt, to: pt, adds: false })
       return
     }
     if ((drawingLines && linePenShape === 'polygon') || drawingOutlines) beginPolyStroke(e, pt)
@@ -2646,9 +2654,7 @@ export function PageViewerPage() {
         // thing at a time, and the selection is the innermost thing there is. An element
         // nobody has selected has nothing to list, so letting go of it is the way out.
         else if (curSelId() !== null) {
-          setSelectedId(null)
-          setActiveLine(null)
-          setStage((s) => (s === 'element' ? 'page' : s))
+          letGo()
         } else if (editing) setEditing(false)
         else if (stage === 'element') backToPage()
         else navigate(`/jobs/${jobId}`)

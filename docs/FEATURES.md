@@ -171,6 +171,9 @@ A dataset opens on a table of its pages with a preview of the selected scan besi
   facts (owner, pages, the IIIF manifest it came from, its note); its state as chips
   (pipeline steps, pages checked, test pages, data-use limits, Complete); and the two views
   **Pages** and **Transcript** as tabs, which the transcript shows too.
+- The search beside the filter chips finds pages by any part of their name, or by their number,
+  across the whole dataset. It works together with the chips and the sorting, and the address
+  holds it, so it can be sent to someone.
 - Filter chips narrow the table to pages that still need work, are reviewed, have no
   layout, and so on. The arrow keys move the preview through the list.
 - Long datasets load a screenful at a time; **Show more** loads the next.
@@ -1037,9 +1040,11 @@ in Authentik, which nobody has to see or visit.
   fitting below, but keeps the scan beside the text. In the editors, the header takes two
   rows in a window narrower than 1024 px, 1280 px on a tablet, with the buttons under the page's name; what still
   does not fit a row scrolls along it, and the editor itself stays in place.
-- Below a tablet's width, on a phone or in a narrow window, the dataset list shows cards and
-  keeps its controls in one row: the button that slides the workspaces in from the left, the
-  search, the filters, and a menu with grouping, sorting and New workspace. A workspace's
+- Below a tablet's width, on a phone or in a narrow window, the dataset list keeps its
+  controls in one row: the button that slides the workspaces in from the left, the search, the
+  filters, and a menu with grouping, sorting, rows or cards, and New workspace. A phone starts
+  with cards. The rows of a narrow window hold the name, the review progress and the actions;
+  Download is on the dataset's own page. A workspace's
   actions are in the menu on its heading, those for selected datasets under Actions.
 - On a phone the logo gives way to a link back to the page above.
 - Below a tablet's width your profile's sections are picked from one menu on top, with Log

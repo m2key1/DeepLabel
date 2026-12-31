@@ -14,17 +14,23 @@ the version in the app's footer opens.
   places, instead of two colours in turn.
 - The owner of a published LLM connection sees who read how many pages with it each month, and can
   set a monthly page limit (#252).
+- A dataset's pages can be searched by name or number (#255).
 
 ### Changed
 
 - The LLM connections page starts with the connections, tests them when they are saved, offers the
   image size as a choice, and says when a key is sent unencrypted and who pays for reading (#251).
+- The dataset table stays a table in a narrow window, with compact rows, instead of switching to
+  cards; a phone still starts with cards and can show rows (#254).
 
 ### Fixed
 
 - **Re-apply LLM agreement** can now mark lines reviewed that language models had already agreed on
   before that setting was switched on, and the agreement settings can be changed there (#246).
 - Uploads over 8 MB work again; since 0.2.0 they failed with a 500 (#250).
+- A dataset's name no longer disappears from the table when its labels need the room; the labels
+  shorten to icons first (#253).
+- In the page editor, a click on an empty spot with the select tool clears the selection (#256).
 
 ## [0.2.1] - 2026-12-29
 

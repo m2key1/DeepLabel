@@ -30,8 +30,9 @@ export const COLUMNS: ColumnDef[] = [
  *  is never overwritten; widen the window, or fold the rail, and the rest come back. */
 export function columnsForWidth(chosen: ColumnDef[], available: number, ends: RowEnds = MOUSE_ENDS): ColumnDef[] {
   if (!available) return chosen
+  const wanted = { ...ends, name: ends.nameWanted ?? ends.name, nameWanted: undefined }
   let kept = [...chosen]
-  while (kept.length > 1 && columnWidths(kept, available, ends).overflows !== null) {
+  while (kept.length > 1 && columnWidths(kept, available, wanted).overflows !== null) {
     const droppable = kept.filter((c) => c.drop !== undefined)
     if (droppable.length === 0) break
     const goes = droppable.reduce((worst, c) => (c.drop! < worst.drop! ? c : worst))
@@ -72,15 +73,25 @@ export function saveColumnsFor(store: string, keys: string[]): void {
 export const loadColumns = () => loadColumnsFor(STORE, COLUMNS, DEFAULT_COLUMNS)
 export const saveColumns = (keys: string[]) => saveColumnsFor(STORE, keys)
 
-/** The checkbox and the actions cell, which never shrink. */
-export interface RowEnds { pick: number; actions: number }
-export const MOUSE_ENDS: RowEnds = { pick: 32, actions: 116 }
+/** The checkbox and the actions cell, which never shrink, and the narrowest a dataset name
+ *  may be squeezed to before the table scrolls instead. */
+export interface RowEnds {
+  pick: number
+  actions: number
+  name: number
+  /** What the name should have before a column is worth showing beside it. */
+  nameWanted?: number
+}
+export const MOUSE_ENDS: RowEnds = { pick: 32, actions: 116, name: 190 }
 /** A finger's: an 18px checkbox in its 9px margins, and three 36px buttons. */
-export const TOUCH_ENDS: RowEnds = { pick: 36, actions: 136 }
+export const TOUCH_ENDS: RowEnds = { pick: 36, actions: 136, name: 190 }
+/** A narrow window's rows have no Download button and a shorter name. */
+export const NARROW_MOUSE_ENDS: RowEnds = { pick: 32, actions: 78, name: 120, nameWanted: 220 }
+export const NARROW_TOUCH_ENDS: RowEnds = { pick: 36, actions: 94, name: 116, nameWanted: 220 }
+/** Below this a name's cell shows its labels as icons, so the name keeps the room. */
+export const LABELS_FIT = 420
 /** What the borders and rounded widths may take beside them. */
 const SLACK = 14
-/** The narrowest a dataset name may be squeezed to before the table scrolls instead. */
-export const NAME_MIN = 190
 
 /** Widths that add up to the space available, so the table divides its container rather
  *  than growing past it. Columns give width back in proportion until they reach their own
@@ -89,15 +100,19 @@ export const NAME_MIN = 190
 export function columnWidths(
   columns: ColumnDef[], available: number, ends: RowEnds = MOUSE_ENDS,
 ): { widths: number[]; overflows: number | null } {
+  if (ends.nameWanted) {
+    const roomy = columnWidths(columns, available, { ...ends, name: ends.nameWanted, nameWanted: undefined })
+    if (roomy.overflows === null) return roomy
+  }
   const chrome = ends.pick + ends.actions + SLACK
   const natural = columns.reduce((sum, c) => sum + c.width, 0)
-  if (!available || natural + chrome + NAME_MIN <= available) {
+  if (!available || natural + chrome + ends.name <= available) {
     return { widths: columns.map((c) => c.width), overflows: null }
   }
-  const room = available - chrome - NAME_MIN
+  const room = available - chrome - ends.name
   const floor = columns.reduce((sum, c) => sum + c.min, 0)
   if (room <= floor) {
-    return { widths: columns.map((c) => c.min), overflows: chrome + NAME_MIN + floor }
+    return { widths: columns.map((c) => c.min), overflows: chrome + ends.name + floor }
   }
   const t = (room - floor) / (natural - floor)
   return { widths: columns.map((c) => Math.round(c.min + (c.width - c.min) * t)), overflows: null }

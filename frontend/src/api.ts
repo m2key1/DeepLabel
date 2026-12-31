@@ -1946,6 +1946,8 @@ export type PageSort =
   | 'assignee' | 'review'
 
 export interface PageRowsQuery {
+  /** Part of a page's name, or its number. */
+  search?: string
   filter?: PageFilter
   sort?: PageSort
   desc?: boolean
