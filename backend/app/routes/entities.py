@@ -5,7 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from app import config, data_use, entities, entity_matches, entity_pretag, keying, llm, llm_client, store
+from app import (
+    config, data_use, entities, entity_matches, entity_pretag, keying, llm, llm_client, llm_usage, store,
+)
 from app.deps import current_user, get_db, require_job_access, require_job_role, require_page_access, require_role_on
 
 router = APIRouter(tags=['entities'])
@@ -370,6 +372,8 @@ def pretag_page_entities(page_id: int, body: PretagBody, conn=Depends(get_db),
         raise HTTPException(404, str(exc))
     except llm.SecretUnavailable as exc:
         raise HTTPException(503, str(exc))
+    except llm_usage.LimitReached as exc:
+        raise HTTPException(429, str(exc))
     except llm_client.LlmError as exc:
         raise HTTPException(502, str(exc))
     return {'entities': created}

@@ -5,7 +5,7 @@ import re
 import unicodedata
 from collections import Counter
 
-from app import entities, llm, llm_client
+from app import entities, llm, llm_client, llm_usage
 
 
 def _parse_json_array(raw: str) -> list[dict]:
@@ -67,9 +67,14 @@ def pretag_page(conn, page_id: int, model_id: int, user: dict) -> list[dict]:
         'Use exact character substrings from the lines. Do not invent text or add commentary.\n\n'
         f'Lines:\n{numbered}'
     )
-    answer = llm_client.complete_text(
-        connection['base_url'], api_key, model['model'], prompt,
-        temperature=model['temperature'], max_tokens=model['max_tokens'], extra=llm.extra_body(model))
+    sent = llm_usage.count_sent(conn, model_id, user['username'])
+    try:
+        answer = llm_client.complete_text(
+            connection['base_url'], api_key, model['model'], prompt,
+            temperature=model['temperature'], max_tokens=model['max_tokens'], extra=llm.extra_body(model))
+    except llm_client.LlmError:
+        llm_usage.take_back(conn, sent)
+        raise
 
     by_name = {c['name'].lower(): c for c in classes}
     by_bio = {c['bio_label'].lower(): c for c in classes}

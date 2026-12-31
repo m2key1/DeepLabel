@@ -165,11 +165,12 @@ def enqueue(conn, job_id: str, model_ids: list[int], user: dict, refresh: bool =
                 'INSERT OR IGNORE INTO llm_read_jobs (read_id, job_id) '
                 'SELECT id, ? FROM llm_reads WHERE content_hash = ? AND llm_model_id = ?',
                 (job_id, page['content_hash'], model['id']))
-            # A failed reading is worth another try; a finished one is not.
+            # A failed reading is worth another try, as this person's; a finished one is not.
             conn.execute(
-                "UPDATE llm_reads SET status = 'pending', error = NULL, prompt_choice = ? "
+                "UPDATE llm_reads SET status = 'pending', error = NULL, job_id = ?, "
+                'requested_by = ?, prompt_choice = ? '
                 "WHERE content_hash = ? AND llm_model_id = ? AND status = 'error'",
-                (choice, page['content_hash'], model['id']))
+                (job_id, user['username'], choice, page['content_hash'], model['id']))
         hashes_json = json.dumps([p['content_hash'] for p in pages]) if pages else None
         rows = conn.execute(
             'SELECT status, COUNT(*) c FROM llm_reads WHERE llm_model_id = ? '

@@ -1,12 +1,14 @@
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app import config, consensus, data_use, keying, llm, llm_client, llm_ocr, store
+from app import config, consensus, data_use, keying, llm, llm_client, llm_ocr, llm_usage, store
 from app.deps import current_user, get_db, require_job_access, require_job_role, require_page_access, require_role_on
 from app.routes.selection import selected_pages
 
 router = APIRouter(tags=['llm'])
+
+MAX_PAGE_LIMIT = 1_000_000
 
 
 def require_enabled() -> None:
@@ -247,6 +249,8 @@ class ConnectionPatch(BaseModel):
     api_key: str | None = None
     shared: bool | None = None
     self_hosted: bool | None = None
+    # Null lifts the limit.
+    monthly_page_limit: int | None = Field(default=None, ge=1, le=MAX_PAGE_LIMIT)
 
 
 @router.patch('/api/llm/connections/{connection_id}')
@@ -296,9 +300,18 @@ def patch_connection(connection_id: int, body: ConnectionPatch, conn=Depends(get
             raise HTTPException(403, 'only an admin can publish a connection')
         conn.execute('UPDATE llm_connections SET shared = ? WHERE id = ?',
                      (int(body.shared), connection_id))
+    if 'monthly_page_limit' in fields:
+        conn.execute('UPDATE llm_connections SET monthly_page_limit = ? WHERE id = ?',
+                     (body.monthly_page_limit, connection_id))
     conn.commit()
     row = conn.execute('SELECT * FROM llm_connections WHERE id = ?', (connection_id,)).fetchone()
     return llm.connection_payload(conn, row, user)
+
+
+@router.get('/api/llm/connections/{connection_id}/usage')
+def connection_usage(connection_id: int, conn=Depends(get_db), user: dict = Depends(current_user)):
+    """Who read how many pages with it, for the one who pays."""
+    return llm_usage.report(conn, _owned(conn, connection_id, user))
 
 
 @router.delete('/api/llm/connections/{connection_id}')

@@ -1,8 +1,9 @@
 import { test, expect } from '../helpers/test'
 import {
-  BACKEND, LLM_BASE_URL, backendFetch, identity, llmSettings, llmStubModels, seedLlmConnection,
-  uniqueName,
+  BACKEND, LLM_BASE_URL, backendFetch, identity, llmSettings, llmStubModels, seedDistinctPagesJob,
+  seedLlmConnection, shareJob, uniqueName,
 } from '../helpers/api'
+import { llmReadStatus } from '../helpers/llm'
 import { seedSession, useSession } from '../helpers/session'
 
 // Connections are personal, and the dev bypass logs the browser in as this account -
@@ -195,7 +196,7 @@ test.describe('Scenario: registering language models for pre-annotation', () => 
     const publish = connectionCard(page, publishedName).getByTestId('llm-publish')
     await expect(publish).toHaveAccessibleName('Publish to everyone')
     await expect(publish).toHaveAccessibleDescription(
-      'Admins only. Everyone can read with it, and every call is billed to your key.')
+      'Admins only. Everyone can read with it, billed to your key. You see who reads how much and can set a limit.')
     await publish.click()
     await expect(connectionCard(page, publishedName)).toHaveAttribute('data-shared', 'true')
     await expect(visibility(connectionCard(page, publishedName))).toHaveText('Public')
@@ -250,6 +251,65 @@ test.describe('Scenario: registering language models for pre-annotation', () => 
       body: JSON.stringify({ name: 'Hijacked' }),
     })
     expect(refused.status).toBe(403)
+  })
+
+  test('the owner of a published connection sees who read with it and stops it at a limit', async ({ page }) => {
+    const name = uniqueName('Shared reader')
+    const connection = await seedLlmConnection(name, ['stub-perfect'], DEV)
+    await backendFetch(`/api/llm/connections/${connection.id}`, {
+      method: 'PATCH', headers: { ...DEV, 'Content-Type': 'application/json' }, body: JSON.stringify({ shared: true }),
+    })
+    const colleague = uniqueName('reader').replace(/\s+/g, '-')
+    const saved = async () => {
+      const own = (await llmSettings(DEV)).connections.find((c) => c.id === connection.id)!
+      return { read: own.pages_this_month, limit: own.monthly_page_limit }
+    }
+
+    await page.goto('/settings?section=llm')
+    const card = connectionCard(page, name)
+    await expect(card.getByTestId('llm-usage')).toHaveText('0 pages this month')
+    await card.getByTestId('llm-usage').click()
+    await expect(card.getByTestId('llm-usage-none')).toBeVisible()
+    await expect(card.getByTestId('llm-usage-person')).toHaveCount(0)
+    await card.getByTestId('llm-usage-limit').fill('2')
+    await card.getByTestId('llm-save').click()
+    await expect(card.getByTestId('llm-usage')).toHaveText('0 of 2 pages this month')
+    await expect.poll(saved).toEqual({ read: 0, limit: 2 })
+
+    // A colleague reads three pages with it: two are sent, and the third says why it was not.
+    const session = seedSession('member', colleague)
+    const jobId = await seedDistinctPagesJob(uniqueName('Limited'), 3)
+    await shareJob(jobId, [colleague])
+    await backendFetch(`/api/jobs/${jobId}/llm/read`, {
+      method: 'POST', headers: { ...identity(colleague, 'member'), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model_ids: [connection.models[0].id] }),
+    })
+    await expect.poll(async () => {
+      const { done, error, active } = await llmReadStatus(jobId)
+      return { done, error, active }
+    }, { timeout: 30_000 }).toEqual({ done: 2, error: 1, active: false })
+    await expect.poll(saved).toEqual({ read: 2, limit: 2 })
+
+    await page.reload()
+    await expect(card.getByTestId('llm-usage')).toHaveText('2 of 2 pages this month - limit reached')
+    await card.getByTestId('llm-usage').click()
+    await expect(card.getByTestId('llm-usage-person')).toHaveCount(1)
+    await expect(card.getByTestId('llm-usage-person').getByRole('cell')).toHaveText([colleague, '2', '0'])
+    await expect(card.getByTestId('llm-usage-limit')).toHaveValue('2')
+    await card.getByTestId('llm-usage-limit').fill('')
+    await card.getByTestId('llm-save').click()
+    await expect(card.getByTestId('llm-usage')).toHaveText('2 pages this month')
+    await expect.poll(saved).toEqual({ read: 2, limit: null })
+
+    // The colleague is told on the dataset, and is not shown the owner's numbers.
+    await useSession(page.context(), session)
+    await page.goto(`/jobs/${jobId}`)
+    await page.getByTestId('llm-progress-failed').click()
+    await expect(page.getByTestId('llm-progress-error')).toContainText(
+      `${name} has reached its limit of 2 pages for this month, so this page was not sent. dev can raise the limit`)
+    await page.goto('/settings?section=llm')
+    await expect(card.getByTestId('llm-owner')).toHaveText('published by dev')
+    await expect(card.getByTestId('llm-usage')).toHaveCount(0)
   })
 
   test('an endpoint that cannot be reached says so instead of failing silently', async ({ page }) => {

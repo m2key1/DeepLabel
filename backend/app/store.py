@@ -543,7 +543,17 @@ CREATE TABLE IF NOT EXISTS llm_connections (
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     -- Set by an admin: the endpoint runs in-house, so datasets that keep their pages from
     -- external providers may still be read by it.
-    self_hosted INTEGER NOT NULL DEFAULT 0
+    self_hosted INTEGER NOT NULL DEFAULT 0,
+    -- How many pages everyone together may read with it a month while it is published; NULL, no limit.
+    monthly_page_limit INTEGER
+);
+-- Pages sent to each connection, by the person who asked and the month (UTC).
+CREATE TABLE IF NOT EXISTS llm_usage (
+    connection_id INTEGER NOT NULL REFERENCES llm_connections(id) ON DELETE CASCADE,
+    username TEXT NOT NULL,
+    month TEXT NOT NULL,
+    pages INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (connection_id, username, month)
 );
 -- Each person's own default transcription prompt: what a model with no wording of its own
 -- is asked with, for runs that person starts. Empty or absent means the shipped default.
@@ -1226,8 +1236,11 @@ def _prepare_connection(conn: sqlite3.Connection, db_path: Path) -> sqlite3.Conn
     for column in ('example_on', 'example_off'):
         if column not in flag_cols:
             conn.execute(f"ALTER TABLE convention_flags ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
-    if 'self_hosted' not in {row[1] for row in conn.execute('PRAGMA table_info(llm_connections)')}:
+    connection_cols = {row[1] for row in conn.execute('PRAGMA table_info(llm_connections)')}
+    if 'self_hosted' not in connection_cols:
         conn.execute('ALTER TABLE llm_connections ADD COLUMN self_hosted INTEGER NOT NULL DEFAULT 0')
+    if 'monthly_page_limit' not in connection_cols:
+        conn.execute('ALTER TABLE llm_connections ADD COLUMN monthly_page_limit INTEGER')
     model_cols = {row[1] for row in conn.execute('PRAGMA table_info(llm_models)')}
     if 'max_tokens' not in model_cols:
         conn.execute('ALTER TABLE llm_models ADD COLUMN max_tokens INTEGER')

@@ -623,6 +623,11 @@ reader.
   reading is then billed to the owner's key, and mark it as **Self-hosted** for datasets that keep
   their pages in the house ([Data use](#data-use)). API keys are stored encrypted and never shown
   again in full.
+- On a published connection its owner sees how many pages were read with it this month. Clicking
+  the number shows who read how many, this month and last, and sets a **monthly page limit** for
+  everyone together. Without one, reading is not limited. Once it is reached, no further page is
+  sent until the next month (UTC), and the run says why. A page counts once per model, also when
+  its entities are tagged; a page the provider failed to answer does not count.
 - Each model has a switch to take it out of use and its own **Settings**: the image size (1600, 3000,
   4000 pixels or any from 256 to 6000 for the longer side), and under Advanced the longest answer, the
   pages at once and extra request fields. Prompts live in two places: your default prompt

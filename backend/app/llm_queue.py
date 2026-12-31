@@ -16,7 +16,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-from app import config, llm_client, store
+from app import config, llm_client, llm_usage, store
 
 POLL_SECONDS = 1.0
 # How long past the client's own timeout a reading may stay silent before the worker gives
@@ -77,7 +77,7 @@ def fetch(prepared: dict) -> dict:
                                        prepared['temperature'], prepared['max_tokens'],
                                        prepared['extra'])
     except llm_client.LlmError as exc:
-        return {'error': str(exc)}
+        return {'error': str(exc), 'unanswered': prepared.get('sent')}
     return {**answer, 'prompt_hash': prepared['prompt_hash'],
             'prompt_text': prepared.get('prompt_text'),
             'prompt_source': prepared.get('prompt_source'),
@@ -102,6 +102,10 @@ class _Slots:
     def start(self, conn, queue: Queue, read) -> None:
         try:
             prepared = queue.prepare(conn, read)
+            if 'error' not in prepared:
+                prepared['sent'] = llm_usage.count_sent(conn, read['llm_model_id'], read['requested_by'])
+        except llm_usage.LimitReached as exc:
+            prepared = {'error': str(exc)}
         except Exception as exc:  # one row that cannot be gathered fails alone
             conn.rollback()
             prepared = {'error': f'{type(exc).__name__}: {exc}'}
@@ -142,6 +146,8 @@ def record(conn, queue: Queue, read, future, started: float) -> None:
     print(f"{queue.table} {read['id']} ({read['label']}): "
           f"{result.get('error') or 'answered'} after {elapsed:.1f}s", flush=True)
     try:
+        if result.get('unanswered'):
+            llm_usage.take_back(conn, result['unanswered'])
         queue.finish(conn, read, result)
     except Exception as exc:  # escaping, it would strand every other reading still out
         conn.rollback()

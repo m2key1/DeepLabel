@@ -4124,6 +4124,21 @@ export interface LlmConnection {
   key_hint: string
   created_at: string
   models: LlmModel[]
+  /** What everyone together may read with it a month; null, no limit. The owner's to see, as is the count. */
+  monthly_page_limit?: number | null
+  pages_this_month?: number
+}
+
+export interface LlmConnectionUsage {
+  /** Calendar months in UTC, as 2026-12. */
+  month: string
+  last_month: string
+  monthly_page_limit: number | null
+  people: { username: string; this_month: number; last_month: number }[]
+}
+
+export function getLlmConnectionUsage(id: number): Promise<LlmConnectionUsage> {
+  return request(`/api/llm/connections/${id}/usage`)
 }
 
 export interface LlmSettings {
@@ -4154,6 +4169,7 @@ export function patchLlmConnection(id: number, body: {
   api_key?: string | null
   shared?: boolean
   self_hosted?: boolean
+  monthly_page_limit?: number | null
 }): Promise<LlmConnection> {
   return request(`/api/llm/connections/${id}`, json('PATCH', body))
 }

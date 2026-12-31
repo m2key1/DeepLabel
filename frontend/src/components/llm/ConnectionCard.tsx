@@ -15,6 +15,7 @@ import { SwitchKnob } from '../ui/SwitchKnob'
 import { sendsKeyInTheOpen } from './connectionSafety'
 import { imageSizeName } from './imageSizes'
 import { AddModelDialog, ModelSettingsDialog } from './ModelDialogs'
+import { PagesThisMonth, UsageDialog } from './UsageDialog'
 import { VisibilityBadge } from './VisibilityBadge'
 
 export type TestResult = 'testing' | { offered: number } | { refusal: string }
@@ -97,6 +98,7 @@ export function ConnectionCard({ connection, enabled, test, onTest, onEdit, chan
 }) {
   const { isAdmin } = useAuth()
   const [adding, setAdding] = useState(false)
+  const [openUsage, setOpenUsage] = useState(false)
   const [question, setQuestion] = useState<Question | null>(null)
   const editable = connection.editable && enabled
 
@@ -109,7 +111,7 @@ export function ConnectionCard({ connection, enabled, test, onTest, onEdit, chan
       label: connection.shared ? 'Make private' : 'Publish to everyone',
       hint: connection.shared
         ? 'Only you can then see it and read with it.'
-        : 'Admins only. Everyone can read with it, and every call is billed to your key.',
+        : 'Admins only. Everyone can read with it, billed to your key. You see who reads how much and can set a limit.',
       testId: 'llm-publish',
       onSelect: () => change(() => patchLlmConnection(connection.id, { shared: !connection.shared })),
     })
@@ -166,6 +168,9 @@ export function ConnectionCard({ connection, enabled, test, onTest, onEdit, chan
               <span className="text-warn" data-testid="llm-key-in-the-open">Key is sent unencrypted</span>
             )}
             {connection.shared && <span data-testid="llm-owner">published by {connection.owner}</span>}
+            {connection.shared && connection.editable && (
+              <PagesThisMonth connection={connection} onOpen={() => setOpenUsage(true)} />
+            )}
             {test && <TestOutcome result={test} />}
           </div>
         </div>
@@ -196,6 +201,9 @@ export function ConnectionCard({ connection, enabled, test, onTest, onEdit, chan
         </div>
       )}
       {adding && <AddModelDialog connection={connection} onSaved={refresh} onClose={() => setAdding(false)} />}
+      {openUsage && (
+        <UsageDialog connection={connection} canEdit={enabled} onSaved={refresh} onClose={() => setOpenUsage(false)} />
+      )}
       {question && <ConfirmDialog question={question} onClose={() => setQuestion(null)} />}
     </div>
   )

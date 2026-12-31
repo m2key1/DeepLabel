@@ -549,6 +549,9 @@ export interface LlmConnectionRow {
   has_key: boolean
   key_hint: string
   models: LlmModelRow[]
+  /** The owner's to see only. */
+  monthly_page_limit?: number | null
+  pages_this_month?: number
 }
 
 export async function llmSettings(headers?: Record<string, string>): Promise<{

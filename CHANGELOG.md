@@ -12,6 +12,8 @@ the version in the app's footer opens.
 
 - Settings offers one colour for all lines under Fill, where overlapping lines show as darker
   places, instead of two colours in turn.
+- The owner of a published LLM connection sees who read how many pages with it each month, and can
+  set a monthly page limit (#252).
 
 ### Changed
 

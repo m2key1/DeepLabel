@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from app import config
+from app import config, llm_usage
 
 MAX_NAME_LENGTH = 80
 MAX_PROMPT_LENGTH = 8000
@@ -232,6 +232,10 @@ def connection_payload(conn, row, user: dict) -> dict:
     connection['shared'] = bool(row['shared'])
     connection['self_hosted'] = bool(row['self_hosted'])
     connection['editable'] = editable_by(dict(row), user)
+    limit = connection.pop('monthly_page_limit')
+    if connection['editable']:
+        connection['monthly_page_limit'] = limit
+        connection['pages_this_month'] = llm_usage.pages_this_month(conn, row['id'])
     models = conn.execute('SELECT * FROM llm_models WHERE connection_id = ? ORDER BY lower(label)',
                           (row['id'],)).fetchall()
     connection['models'] = [model_payload(m) for m in models]

@@ -254,6 +254,7 @@ class TestMigrations:
         'llm_read_jobs': ['job_id', 'read_id'],
         'llm_reads': ['completion_tokens', 'content_hash', 'created_at', 'error', 'finished_at', 'id', 'label', 'llm_model_id', 'model', 'prompt_tokens', 'raw_text', 'requested_by', 'status'],
         'llm_references': ['bytes', 'created_at', 'digest', 'filename', 'id', 'job_id', 'mime', 'order_idx', 'owner'],
+        'llm_usage': ['connection_id', 'month', 'pages', 'username'],
         'model_files': ['filename', 'model_id', 'role', 'sha256', 'size'],
         'model_datasets': ['job_id', 'model_id', 'role'],
         'models': ['archived', 'checkpoint', 'created_at', 'id', 'is_default', 'metrics', 'name', 'notes', 'source', 'task', 'trained_from'],
@@ -841,11 +842,28 @@ class TestLlmTables:
     def test_fresh_database_has_the_connection_and_model_tables(self, tmp_path):
         conn = store.connect(tmp_path / 'app.db')
         assert cols(conn, 'llm_connections') == {'id', 'owner', 'name', 'base_url', 'api_key',
-                                                 'api_key_hint', 'shared', 'created_at', 'self_hosted'}
+                                                 'api_key_hint', 'shared', 'created_at', 'self_hosted',
+                                                 'monthly_page_limit'}
+        assert cols(conn, 'llm_usage') == {'connection_id', 'username', 'month', 'pages'}
         assert cols(conn, 'llm_models') == {'id', 'connection_id', 'model', 'label', 'prompt',
                                             'temperature', 'max_image_edge', 'max_tokens',
                                             'extra_body', 'max_concurrency', 'enabled',
                                             'created_at'}
+        conn.close()
+
+    def test_a_connection_from_before_the_page_limit_has_none(self, tmp_path):
+        db = tmp_path / 'app.db'
+        conn = store.connect(db)
+        conn.execute("INSERT INTO llm_connections (id, owner, name, base_url, shared) "
+                     "VALUES (1, 'alice', 'Local', 'http://vllm:8000/v1', 1)")
+        conn.commit()
+        conn.close()
+        strip_column(db, 'llm_connections', ['id', 'owner', 'name', 'base_url', 'api_key', 'api_key_hint',
+                                             'shared', 'created_at', 'self_hosted'])
+
+        conn = store.connect(db)
+        row = conn.execute('SELECT name, shared, monthly_page_limit FROM llm_connections').fetchone()
+        assert tuple(row) == ('Local', 1, None)
         conn.close()
 
     def test_a_model_table_from_before_gains_its_own_concurrency(self, tmp_path):
