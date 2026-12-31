@@ -292,9 +292,10 @@ export async function getTrainingProgress(trainingId: number): Promise<{
 
 /** A model whose weights file holds only `behaviour`, imported into the weight store the way
  *  an admin imports one, on its task's stub backend: 'stub-slow' waits 15 s before every
- *  prediction, 'stub-misread' reads OCR with a fixed cycle of four errors. */
+ *  prediction, 'stub-misread' reads OCR with a fixed cycle of four errors, 'stub-curved'
+ *  finds bent lines when asked for noodles. */
 export function importStubModel(task: 'layout' | 'lines' | 'ocr', name: string,
-                                behaviour: 'stub-slow' | 'stub-misread'): number {
+                                behaviour: 'stub-slow' | 'stub-misread' | 'stub-curved'): number {
   const script = `printf %s ${behaviour} > /tmp/stub-weights && ` +
     `python -m app.weights import /tmp/stub-weights --task ${task} --name '${name}'`
   const out = execSync(`docker compose -f ../compose.e2e.yml exec -T backend sh -c "${script}"`)

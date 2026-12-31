@@ -103,6 +103,8 @@ async def recognize_pages(request: Request, conn=Depends(get_db), user: dict = D
     regions first and its lines inside each; the answer then carries the regions, and
     each line the region it was found in. Also `lines_model`, `ocr_model`, `decode`,
     `convention` (comma-separated) and `format` (json, page, alto, hocr, txt).
+    `line_shape=noodle` outlines the lines along their centre, where the line model can,
+    and straightens bent ones before they are read; `box`, the default, does neither.
     `characters=true` gives each line the confidence bands it was read with.
     Nothing of the request is stored, unless `keep` names a dataset of the caller's to
     file the pages and their lines in, which is created if no dataset has that name.

@@ -14,7 +14,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from app import (blobs, caches, config, consensus, conventions, corpus, data_use, decode, deps, evaluator, geometry,
-                 iiif, iiif_transcripts, imports, ingest, ingest_queue, jobs, keying, layout_shapes, layout_templates,
+                 iiif, iiif_transcripts, imports, ingest, ingest_queue, jobs, keying, layout_shapes, layout_templates, noodles,
                  llm, map_classes, metadata, model_registry,
                  page_errors, page_rows, queue_eta, reading_order, recognize, registry, rights, rights_import, schemas, store,
                  trainer)
@@ -166,7 +166,7 @@ def create_job(name: str = Form(...), line_mode: str = Form('per_crop'), task: s
                gt_from_pdf: bool = Form(False), layout_template_id: int | None = Form(None),
                hold: bool = Form(False), as_test: bool = Form(False),
                ocr_convention: str = Form('{}'), data_use: str = Form('{}'),
-               layout_shape: str = Form('box'), group_id: int | None = Form(None),
+               layout_shape: str = Form('box'), line_shape: str = Form(noodles.NOODLE), group_id: int | None = Form(None),
                pdf_pages: str = Form('{}'), transcription_licence: str = Form(''),
                files: list[UploadFile] = None, conn=Depends(get_db),
                user: str = Depends(get_user), _editor=Depends(require_role(*WRITERS))):
@@ -176,6 +176,7 @@ def create_job(name: str = Form(...), line_mode: str = Form('per_crop'), task: s
     maps a PDF's filename to the pages picked from it, counted from 1; a PDF it does not name is
     taken whole."""
     _valid_layout_shape(layout_shape)
+    _valid_line_shape(line_shape)
     if not files:
         raise HTTPException(400, 'no files uploaded')
     picked_pages = _picked_pdf_pages(pdf_pages, {Path(f.filename or '').name for f in files})
@@ -242,13 +243,13 @@ def create_job(name: str = Form(...), line_mode: str = Form('per_crop'), task: s
         'INSERT INTO jobs (id, name, owner, line_mode, task, run_layout, run_lines, run_ocr, '
         'run_predict, model_id, run_tile, tile_size, tile_skip_blank, line_width, '
         'model_layout_id, model_lines_id, model_ocr_id, ocr_decode, gt_autocheck, gt_ordered, '
-        'gt_from_pdf, reading_order, new_pages_test, status, layout_shape) '
-        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'gt_from_pdf, reading_order, new_pages_test, status, layout_shape, line_shape) '
+        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         (job_id, name, user, line_mode, task, int(run_layout), int(run_lines), int(run_ocr),
          int(run_predict), model_id, int(run_tile), tile_size, int(tile_skip_blank), line_width,
          models['layout'], models['lines'], models['ocr'], ocr_decode, int(gt_autocheck),
          int(gt_ordered), int(gt_from_pdf), page_reading_order, int(as_test),
-         UPLOADING if hold else 'queued', layout_shape))
+         UPLOADING if hold else 'queued', layout_shape, line_shape))
     conn.execute('UPDATE jobs SET group_id = ? WHERE id = ?', (workspace, job_id))
     if licence:
         rights.write(conn, job_id, {'transcription_licence': licence}, user)
@@ -349,8 +350,9 @@ def import_job(name: str = Form(...), reviewed: bool = Form(True), data_use: str
         shutil.rmtree(config.job_dir(job_id), ignore_errors=True)
         raise HTTPException(e.status_code, e.detail)
     try:
-        conn.execute('INSERT INTO jobs (id, name, owner, line_mode, run_layout, run_lines, run_ocr, ocr_decode) '
-                     "VALUES (?,?,?,'per_page',0,0,0,?)", (job_id, name, user, decode.DATASET_DEFAULT))
+        conn.execute('INSERT INTO jobs (id, name, owner, line_mode, run_layout, run_lines, run_ocr, ocr_decode, '
+                     "line_shape) VALUES (?,?,?,'per_page',0,0,0,?,?)",
+                     (job_id, name, user, decode.DATASET_DEFAULT, noodles.NOODLE))
         conn.execute('UPDATE jobs SET group_id = ? WHERE id = ?', (workspace, job_id))
         if licence:
             rights.write(conn, job_id, {'transcription_licence': licence}, user)
@@ -422,6 +424,7 @@ class JobOptions(BaseModel):
     ocr_convention: dict[str, bool] = {}
     data_use: dict[str, bool] = {}
     layout_shape: str = 'box'
+    line_shape: str = noodles.NOODLE
 
 
 class PathJob(JobOptions):
@@ -469,18 +472,19 @@ def _checked_options(conn, body: JobOptions) -> dict:
 def _insert_job(conn, job_id: str, user: str, body: JobOptions, o: dict, workspace: int,
                 source_path: str | None = None, iiif_source: dict | None = None) -> None:
     _valid_layout_shape(body.layout_shape)
+    _valid_line_shape(body.line_shape)
     conn.execute(
         'INSERT INTO jobs (id, name, owner, source_path, iiif_source, line_mode, task, run_layout, run_lines, '
         'run_ocr, run_predict, model_id, run_tile, tile_size, tile_skip_blank, line_width, '
         'model_layout_id, model_lines_id, model_ocr_id, ocr_decode, gt_autocheck, gt_ordered, '
-        'gt_from_pdf, reading_order, layout_shape) '
-        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'gt_from_pdf, reading_order, layout_shape, line_shape) '
+        'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         (job_id, o['name'], user, source_path, json.dumps(iiif_source) if iiif_source else None,
          o['line_mode'], body.task, int(o['run_layout']), int(o['run_lines']), int(o['run_ocr']),
          int(o['run_predict']), o['model_id'], int(o['run_tile']), o['tile_size'], int(body.tile_skip_blank),
          o['line_width'], o['models']['layout'], o['models']['lines'], o['models']['ocr'], body.ocr_decode,
          int(body.gt_autocheck), int(body.gt_ordered), int(o['gt_from_pdf']), body.page_reading_order,
-         body.layout_shape))
+         body.layout_shape, body.line_shape))
     conn.execute('UPDATE jobs SET group_id = ? WHERE id = ?', (workspace, job_id))
     if o['licence']:
         rights.write(conn, job_id, {'transcription_licence': o['licence']}, user)
@@ -1121,6 +1125,8 @@ class JobPatch(BaseModel):
     reading_order: str | None = None
     # 'box' or 'polygon': how the dataset's layout elements are drawn and edited.
     layout_shape: str | None = None
+    # 'box' or 'noodle': how its lines are outlined and cut for OCR, from the next detection on.
+    line_shape: str | None = None
     run_layout: bool | None = None
     run_lines: bool | None = None
     run_ocr: bool | None = None
@@ -1193,6 +1199,11 @@ def _valid_layout_shape(shape: str) -> None:
         raise HTTPException(400, f'layout_shape must be one of {list(layout_shapes.LEVELS)}')
 
 
+def _valid_line_shape(shape: str) -> None:
+    if shape not in noodles.SHAPES:
+        raise HTTPException(400, f'line_shape must be one of {list(noodles.SHAPES)}')
+
+
 def set_layout_shape(conn, job_id: str, shape: str, author: str) -> None:
     _valid_layout_shape(shape)
     layout_shapes.apply(conn, job_id, shape, author)
@@ -1244,6 +1255,11 @@ def apply_patch(conn, job_id: str, job, body: JobPatch, fields: set, user: dict)
         resequence_job(conn, job_id)
     if 'layout_shape' in fields and body.layout_shape is not None:
         set_layout_shape(conn, job_id, body.layout_shape, user['username'])
+    if 'line_shape' in fields and body.line_shape is not None:
+        _valid_line_shape(body.line_shape)
+        if job['status'] in store.JOB_BUSY:
+            raise HTTPException(409, 'the dataset is already queued or running')
+        conn.execute('UPDATE jobs SET line_shape = ? WHERE id = ?', (body.line_shape, job_id))
     if 'tile_size' in fields and body.tile_size is not None:
         if not job['run_tile']:
             raise HTTPException(400, 'only a dataset that cuts its maps into tiles has a tile size')
@@ -1370,7 +1386,7 @@ def patch_job(job_id: str, body: JobPatch, conn=Depends(get_db), user: dict = De
     row = conn.execute('SELECT name, checked, auto_redetect, group_id, line_width, model_layout_id, '
                        'model_lines_id, model_ocr_id, ocr_decode, llm_consensus_min, llm_autocheck, '
                        'llm_prompt, llm_prompt_version, llm_prompt_source, gt_prompt, reference_overlap, gt_autocheck, gt_ordered, line_mode, '
-                       'run_layout, run_lines, run_ocr, reading_order, tile_size, '
+                       'run_layout, run_lines, run_ocr, reading_order, tile_size, line_shape, '
                        'llm_consensus_with_ocr, ocr_convention, new_pages_test FROM jobs WHERE id = ?',
                        (job_id,)).fetchone()
     return {'id': job_id, 'name': row['name'], 'checked': bool(row['checked']),
@@ -1389,7 +1405,7 @@ def patch_job(job_id: str, body: JobPatch, conn=Depends(get_db), user: dict = De
             'llm_consensus_with_ocr': bool(row['llm_consensus_with_ocr']),
             'line_mode': row['line_mode'], 'run_layout': bool(row['run_layout']),
             'run_lines': bool(row['run_lines']), 'run_ocr': bool(row['run_ocr']),
-            'reading_order': row['reading_order'], 'tile_size': row['tile_size'],
+            'reading_order': row['reading_order'], 'tile_size': row['tile_size'], 'line_shape': row['line_shape'],
             'new_pages_test': bool(row['new_pages_test'])}
 
 

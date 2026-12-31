@@ -123,6 +123,8 @@ export interface Job {
   data_use: DataUse
   /** Whether layout elements are boxes or outlines. */
   layout_shape?: LayoutShape
+  /** How its lines are outlined and cut for OCR. */
+  line_shape?: LineOutline
   /** Language models this dataset is read with, and how its agreement is settled. */
   llm_model_ids?: number[]
   llm_consensus_min?: number
@@ -373,9 +375,14 @@ export interface Line {
   /** How the server cuts this line's crop. Part of the crop URL, so a change to the way
    *  crops are cut cannot go on being served from a browser cache. */
   crop_recipe: string
+  /** Where a bent line's crop runs on the page, its centre there and the crop's size in
+   *  pixels, in a dataset on Noodles; null for a line cut from a rectangle. */
+  cut?: LineCut | null
   /** Newest revision logged for this row (0 if none); sent back with an edit to detect a clash. */
   revision: number
 }
+
+export interface LineCut { outline: [number, number][]; centre: [number, number][]; size: [number, number] }
 
 export type Bbox = [number, number, number, number]
 
@@ -1475,6 +1482,7 @@ export function uploadJob(
   ocrConvention: OcrConvention = {},
   dataUse: DataUse = ALL_USES,
   layoutShape: LayoutShape = 'box',
+  lineOutline: LineOutline = 'noodle',
   groupId: number | null = null,
   /** The pages picked from a PDF, counted from 1, by its file name; one not named goes whole. */
   pdfPages: Record<string, number[]> = {},
@@ -1483,6 +1491,7 @@ export function uploadJob(
   const form = new FormData()
   if (transcriptionLicence) form.append('transcription_licence', transcriptionLicence)
   form.append('layout_shape', layoutShape)
+  form.append('line_shape', lineOutline)
   if (groupId !== null) form.append('group_id', String(groupId))
   if (Object.keys(pdfPages).length) form.append('pdf_pages', JSON.stringify(pdfPages))
   if (asTest) form.append('as_test', 'true')
@@ -1558,6 +1567,7 @@ export interface JobOptions {
   ocr_convention: OcrConvention
   data_use: DataUse
   layout_shape: LayoutShape
+  line_shape: LineOutline
   /** The workspace it is made in; none for the creator's Sandbox. */
   group_id: number | null
   /** The licence of what is transcribed in it, a rights statement's URI. */
@@ -1788,7 +1798,13 @@ export interface Processing {
   /** Whether layout elements are boxes or outlines. Into outlines, every box takes its
    *  four corners; back to boxes, the outlines are kept for switching back. */
   layout_shape: LayoutShape
+  /** How its lines are outlined, from the next detection on, and cut for OCR. */
+  line_shape: LineOutline
 }
+
+/** 'noodle' follows a line's centre at an even height and straightens a bent one for OCR;
+ *  'box' is a rectangle at the line's slant. */
+export type LineOutline = 'box' | 'noodle'
 
 /** How free a dataset's layout elements may be - a ceiling: Aligned boxes only, also
  *  rotated boxes, or also polygons. */
@@ -1906,6 +1922,7 @@ export interface GroupJobsPatch {
   run_lines?: boolean
   run_ocr?: boolean
   layout_shape?: LayoutShape
+  line_shape?: LineOutline
 }
 
 export interface GroupJobsOutcome {
@@ -2955,10 +2972,11 @@ export interface Tunable {
   defaults_by_decoder: Record<string, TunableValue>
 }
 
-export type LineShape = 'polygon' | 'rotated' | 'box'
+export type LineShape = 'polygon' | 'noodle' | 'rotated' | 'box'
 
 export const LINE_SHAPES: { id: LineShape; label: string; hint: string }[] = [
   { id: 'polygon', label: 'Polygon', hint: 'each line exactly as it is outlined' },
+  { id: 'noodle', label: 'Noodle', hint: 'at one height along the centre of the line, however it bends' },
   { id: 'rotated', label: 'Rotated rectangle', hint: 'the smallest rectangle round the line, at its slant' },
   { id: 'box', label: 'Box', hint: 'the upright rectangle round the line' },
 ]

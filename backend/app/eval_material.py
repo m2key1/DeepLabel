@@ -10,7 +10,7 @@ from typing import NamedTuple
 
 from PIL import Image
 
-from app import config, linecrop
+from app import config, linecrop, noodles
 from app.caches import counted_page
 from app.text_job import FULL_BBOX_CLASSES
 from app.train_snapshot import checked_by
@@ -77,6 +77,7 @@ def job_batches(conn, job_ids: list[str], held: int = HELD_AT_ONCE,
     pages."""
     batch = []
     for job_id in job_ids:
+        noodle = noodles.of_job(conn, job_id)
         pages = conn.execute(
             'SELECT id, source_file FROM pages '
             f'WHERE job_id = ? AND {counted_page()} {"AND is_test = 1 " if test_pages_only else ""}'
@@ -99,7 +100,7 @@ def job_batches(conn, job_ids: list[str], held: int = HELD_AT_ONCE,
                     continue
                 polygon = [[x * image.width, y * image.height]
                            for x, y in json.loads(line['polygon'])]
-                crop = linecrop.crop_line(image, polygon, line['orientation'])
+                crop = linecrop.crop_line(image, polygon, line['orientation'], noodle)
                 if crop is None:
                     continue
                 batch.append(Crop(crop, text, job_id, line['id'], page['id'],

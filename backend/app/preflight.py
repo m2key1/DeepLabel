@@ -9,7 +9,7 @@ from collections import defaultdict
 from functools import partial
 from itertools import combinations
 
-from app import (augmentations, characters, config, conventions, layout_templates, linecrop, registry,
+from app import (augmentations, characters, config, conventions, layout_templates, linecrop, noodles, registry,
                  remote_training, store, train_snapshot, trainer)
 from app.backend_client import BackendError
 from app.training import MIN_SIDE
@@ -274,6 +274,7 @@ def _ocr_sections(conn, request: dict, tally: Tally) -> tuple[dict, dict, dict, 
 
     for job_id, page, part, lines in _material(conn, request, reader):
         included = 0
+        noodle = noodles.of_job(conn, job_id)
         for line in lines:
             where = {'job_id': job_id, 'page_id': page['id'], 'line_id': line['id'],
                      'text': line['stored'][:80]}
@@ -284,7 +285,7 @@ def _ocr_sections(conn, request: dict, tally: Tally) -> tuple[dict, dict, dict, 
             size = None
             if page['width'] and page['height']:
                 polygon = [[x * page['width'], y * page['height']] for x, y in json.loads(line['polygon'])]
-                size = linecrop.crop_size(polygon, line['orientation'])
+                size = linecrop.crop_size(polygon, line['orientation'], noodle)
                 if size is None:
                     degenerate.add(where)
                     continue

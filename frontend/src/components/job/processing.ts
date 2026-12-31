@@ -1,4 +1,4 @@
-import type { DatasetDecode, LayoutShape, LayoutShapeChanges, LineMode, OcrDecode } from '../../api'
+import type { DatasetDecode, LayoutShape, LayoutShapeChanges, LineMode, LineOutline, OcrDecode } from '../../api'
 
 /** The text pipeline's phases as a person picks them, in the order they run. One list so
  *  creating a dataset and changing one afterwards describe the same thing. */
@@ -11,6 +11,11 @@ export const PHASE_CHOICES = [
 export const LINE_MODE_CHOICES: readonly (readonly [LineMode, string, string])[] = [
   ['per_crop', 'Per crop', 'Detect lines inside each layout element - cleaner separation'],
   ['per_page', 'Per page', 'Detect lines on the whole page once, then assign - faster'],
+]
+
+export const LINE_OUTLINE_CHOICES: readonly (readonly [LineOutline, string, string])[] = [
+  ['noodle', 'Noodles', 'Follow the centre of each line. Bent lines are straightened before OCR reads them.'],
+  ['box', 'Boxes', 'A rectangle around each line. Bent lines take in parts of their neighbours.'],
 ]
 
 export const LAYOUT_SHAPE_CHOICES: readonly (readonly [LayoutShape, string, string])[] = [

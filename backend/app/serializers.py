@@ -1,13 +1,32 @@
 import json
 
-from app import caches, registry, store
+from app import caches, linecrop, noodles, registry, store
 
 
 # Every editable row carries `revision`, the newest revision id logged for it (0 when
 # none): the client hands it back with an edit so a concurrent save can be refused.
 
 
-def line_dict(row, revision: int, text_author: str = '') -> dict:
+def _cutter(conn, page_id: int):
+    """How the lines of a page are cut for OCR: a function giving a line row its crop
+    recipe and, for one straightened along its centre, where the cut runs on the page."""
+    page = conn.execute('SELECT job_id, width, height FROM pages WHERE id = ?', (page_id,)).fetchone()
+    noodle = noodles.of_job(conn, page['job_id'])
+    recipe = caches.line_crop_recipe(noodle)
+    width, height = page['width'], page['height']
+
+    def cut(row) -> dict:
+        if not noodle or not width or not height:
+            return {'crop_recipe': recipe, 'cut': None}
+        found = linecrop.cut([[x * width, y * height] for x, y in json.loads(row['polygon'])], row['orientation'])
+        if found is not None:
+            for ring in ('outline', 'centre'):
+                found[ring] = [[round(x / width, 5), round(y / height, 5)] for x, y in found[ring]]
+        return {'crop_recipe': recipe, 'cut': found}
+    return cut
+
+
+def line_dict(row, revision: int, text_author: str, cut: dict) -> dict:
     return {'id': row['id'], 'element_id': row['element_id'], 'order_idx': row['order_idx'],
             'polygon': json.loads(row['polygon']),
             'text': row['text'], 'corrected_text': row['corrected_text'],
@@ -22,15 +41,17 @@ def line_dict(row, revision: int, text_author: str = '') -> dict:
             'check_source': row['check_source'], 'llm_agree_count': row['llm_agree_count'],
             # How the crop is cut. The browser keeps a crop for a year, so its URL has to
             # carry this: a client cannot know when the server starts cutting them another way.
-            'crop_recipe': caches.line_crop_recipe(),
+            # `cut` is where a straightened line's crop runs on the page.
+            **cut,
             'text_author': text_author,
             'revision': revision}
 
 
 def get_line(conn, line_id: int) -> dict:
     row = conn.execute('SELECT * FROM lines WHERE id = ?', (line_id,)).fetchone()
+    page = conn.execute('SELECT page_id FROM elements WHERE id = ?', (row['element_id'],)).fetchone()
     return line_dict(row, store.latest_revision(conn, 'line', line_id),
-                     registry.line_readers(conn, [line_id])[line_id])
+                     registry.line_readers(conn, [line_id])[line_id], _cutter(conn, page['page_id'])(row))
 
 
 def region_dict(row, names: dict, revision: int) -> dict:
@@ -67,9 +88,10 @@ def lines_by_element(conn, page_id: int, seen=None) -> dict[int, list[dict]]:
     ids = [r['id'] for r in rows]
     revisions = store.latest_revisions(conn, 'line', ids)
     authors = registry.line_readers(conn, ids)
+    cut = _cutter(conn, page_id)
     grouped: dict[int, list[dict]] = {}
     for row in rows:
-        line = line_dict(row, revisions[row['id']], authors[row['id']])
+        line = line_dict(row, revisions[row['id']], authors[row['id']], cut(row))
         grouped.setdefault(row['element_id'], []).append(seen(line) if seen else line)
     return grouped
 
@@ -81,7 +103,9 @@ def lines_of_element(conn, element_id: int, seen=None) -> list[dict]:
     ids = [r['id'] for r in rows]
     revisions = store.latest_revisions(conn, 'line', ids)
     authors = registry.line_readers(conn, ids)
-    lines = [line_dict(r, revisions[r['id']], authors[r['id']]) for r in rows]
+    page = conn.execute('SELECT page_id FROM elements WHERE id = ?', (element_id,)).fetchone()
+    cut = _cutter(conn, page['page_id']) if page else None
+    lines = [line_dict(r, revisions[r['id']], authors[r['id']], cut(r)) for r in rows]
     return [seen(line) for line in lines] if seen else lines
 
 

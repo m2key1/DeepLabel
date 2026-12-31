@@ -33,7 +33,7 @@ class Detector:
         self.lines = lines
         self.sent = []
 
-    def detect(self, images, scope):
+    def detect(self, images, scope, _shape):
         self.sent.append((scope, len(images)))
         return [self.lines for _ in images]
 

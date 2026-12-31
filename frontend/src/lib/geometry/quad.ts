@@ -1,7 +1,7 @@
 // The page viewer's geometry: layout boxes and text-line quads on a scan. Normalized page
 // coordinates are stretched by the page's aspect ratio, so every rigid edit maps into
 // image pixels, works there, and maps back.
-import type { Bbox, Line, PageElement } from '../../api'
+import type { Bbox, Line, LineCut, PageElement } from '../../api'
 import { clamp01, pointInRing, polyCenter, polyMaxX, polyMinX, ringAreaPx, segDist } from './core'
 import type { Pt, Ring } from './core'
 
@@ -311,7 +311,16 @@ export interface CropPlan {
  *  elongation and tilt it insists on before rotating anything, and the padding. */
 /** `pageHeight` is the scan's height in pixels: the geometry is worked in page heights, and
  *  only the crop's size is said in pixels, which is what a model's input size is compared to. */
-export function cropPlan(poly: Ring, aspect: number, orientation = 0, pageHeight = 1): CropPlan {
+export function cropPlan(poly: Ring, aspect: number, orientation = 0, pageHeight = 1, cut?: LineCut | null): CropPlan {
+  // A bent line is cut along its centre, which the server has worked out already.
+  if (cut) {
+    const ends: [Pt, Pt] = [cut.centre[0], cut.centre[cut.centre.length - 1]]
+    const turns = ((Math.round(orientation / 90) % 4) + 4) % 4
+    return {
+      quad: cut.outline, deskewed: true, tilt: 0, size: cut.size,
+      axis: turns % 2 ? null : turns === 2 ? [ends[1], ends[0]] : ends,
+    }
+  }
   const { px, norm } = isotropic(aspect)
   const pts = poly.map(px)
   const quadPx = minAreaQuad(poly, aspect).map(px)
@@ -375,8 +384,8 @@ export function cropPlan(poly: Ring, aspect: number, orientation = 0, pageHeight
  *  ratios along a segment, so only the direction has to be carried over.
  *
  *  Null where the page's x-axis is already right, or where this cannot say. */
-export function cropAxis(poly: Ring, aspect: number, orientation = 0): [Pt, Pt] | null {
-  return cropPlan(poly, aspect, orientation).axis
+export function cropAxis(poly: Ring, aspect: number, orientation = 0, cut?: LineCut | null): [Pt, Pt] | null {
+  return cropPlan(poly, aspect, orientation, 1, cut).axis
 }
 
 export function splitLongSides(poly: Ring, aspect: number): Ring {

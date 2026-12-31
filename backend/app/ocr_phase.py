@@ -3,7 +3,7 @@ from collections.abc import Callable
 
 from PIL import Image
 
-from app import config, linecrop, page_types, store
+from app import config, linecrop, noodles, page_types, store
 
 # Reads line crops: the images, and what DeepLabel knows about each beside its pixels, in;
 # texts, confidences and per-character profiles out, in the same order.
@@ -79,6 +79,7 @@ def run(conn, job_id: str, read: Read, author: str, model_id: int | None, chunk_
         "AND (l.text IS NULL OR l.needs_ocr = 1) "
         f"AND {page_types.runs('ocr', 'p')} ORDER BY p.idx", (job_id,)).fetchall()
 
+    noodle = noodles.of_job(conn, job_id)
     pending = []
     empty_lines = []
     for page in pages:
@@ -96,7 +97,7 @@ def run(conn, job_id: str, read: Read, author: str, model_id: int | None, chunk_
             for line in lines:
                 poly = [[pt[0] * width, pt[1] * height] for pt in json.loads(line['polygon'])]
                 context = {'element_class': element['class_name'], 'line_index': line['order_idx']}
-                crops = [(orientation, linecrop.crop_line(img, poly, orientation))
+                crops = [(orientation, linecrop.crop_line(img, poly, orientation, noodle))
                          for orientation in _orientations(line, width, height)]
                 if crops[0][1] is None:
                     empty_lines.append(line['id'])

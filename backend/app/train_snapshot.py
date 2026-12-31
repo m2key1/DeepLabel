@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from app import characters, coco, config, layout_templates, line_shapes, linecrop
+from app import characters, coco, config, layout_templates, line_shapes, linecrop, noodles
 from app.caches import counted_page
 
 
@@ -216,13 +216,14 @@ def _ocr_work(conn, job_ids: list[str], dirs: dict, split,
     worker needs. Every database read happens here, in this process."""
     work = []
     manifest = {}
+    shaped = {job_id: noodles.of_job(conn, job_id) for job_id in job_ids}
     for job_id, page, part, lines in ocr_pages(conn, job_ids, split, human_checked_only, signed_off_only):
         items = []
         for line in lines:
             if not line['target']:
                 continue
             items.append((f'line_{line["id"]}', str(dirs[part]), json.loads(line['polygon']),
-                          line['orientation'], line['target']))
+                          line['orientation'], line['target'], shaped[job_id]))
             manifest[f'line_{line["id"]}'] = job_id
         if items:
             work.append((page['source_file'], items))
@@ -235,9 +236,9 @@ def _cut_page(entry: tuple) -> list[str]:
     source_file, items = entry
     img = Image.open(source_file).convert('RGB')
     written = []
-    for stem, out_dir, polygon, orientation, text in items:
+    for stem, out_dir, polygon, orientation, text, noodle in items:
         poly = [[x * img.width, y * img.height] for x, y in polygon]
-        crop = linecrop.crop_line(img, poly, orientation)
+        crop = linecrop.crop_line(img, poly, orientation, noodle)
         if crop is None:
             continue
         crop.save(Path(out_dir) / f'{stem}.png', compress_level=PNG_COMPRESS)

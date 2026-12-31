@@ -320,6 +320,15 @@ source and pages. Changes apply to the next run; nothing already recognised is t
   turned to follow a slanted block) or **Polygons** (also free outlines). Lowering it says
   first how many elements go beyond the new level and asks before saving; each becomes the
   tightest allowed shape around it, and the revision history keeps the old shape.
+- **Line shape** says how lines are outlined and cut for OCR, set when the dataset is created,
+  in its Settings or for a whole workspace. **Noodles** follow the centre of each line at an even
+  height, and a line that bends is straightened along its centre before OCR reads it, a
+  hand-drawn outline too. **Boxes** are cut from a rectangle, so a bent line takes in parts of
+  its neighbours. New datasets start on Noodles; those from before stay on Boxes. A line model
+  that cannot draw noodles keeps its own outlines, and their bent lines are straightened all the
+  same. Changing it leaves the outlines and text on the pages as they are: new outlines come with
+  the next line detection, but the image cut from a bent line changes at once, for OCR, training
+  and evaluation.
 - When the OCR settings change, Review offers to re-read the unchecked lines at once.
 - A map dataset keeps a smaller **Settings**: its name, and its tile size if it cut its own tiles.
 - **Re-run** a phase over the dataset (from the **Run** menu on its page), a selection of
@@ -758,7 +767,8 @@ local GPU or on a Slurm cluster (marked *highly experimental*).
   keeps nothing.
 - For OCR, optionally fit a language model to the training text. A model that reads with its
   own decoder never consults one, so for such a base the form says it only changes the beam
-  and rescored readings. For line models, choose the line shape to train on.
+  and rescored readings. For line models, choose the line shape to train on: polygons
+  as drawn, noodles, rotated rectangles or boxes.
 - An OCR run trains each line under its dataset's convention flags. It keeps every flag its
   base model knew and can teach it new ones; the pre-flight names what the run teaches, how
   many training lines carry each flag, and warns when a new one has too few to be learned.
@@ -1172,7 +1182,7 @@ new model reaches it only once ticked; a token left on **All models** reaches ev
 
 **Try** in the top bar (or **Try this model** on an OCR model's page) does the same in the
 browser: drop up to 10 scans, pick the layout (none by default), line and OCR models, the
-OCR decoding and the reading order (the choices a dataset has), and each scan comes back
+OCR decoding, the line shape (Noodles at first) and the reading order (the choices a dataset has), and each scan comes back
 with its lines outlined and numbered in reading order beside their text - with a layout
 model, its regions drawn behind them with their class, and the text grouped under each
 region. While a scan is read, a band sweeps over it and a small note says what the read is

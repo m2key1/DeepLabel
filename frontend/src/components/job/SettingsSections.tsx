@@ -1,6 +1,6 @@
-import type { LayoutShape, LayoutShapeChanges, LlmModel } from '../../api'
+import type { LayoutShape, LayoutShapeChanges, LineOutline, LlmModel } from '../../api'
 import { KeptOutModels, keptOut } from './DataUseSwitches'
-import { LAYOUT_SHAPE_CHOICES, lowersShape, shapeChangesText } from './processing'
+import { LAYOUT_SHAPE_CHOICES, LINE_OUTLINE_CHOICES, lowersShape, shapeChangesText } from './processing'
 
 const choiceCard = (chosen: boolean) =>
   `flex flex-1 flex-col justify-start rounded border px-3 py-2 text-left text-sm ${chosen ? 'border-accent bg-accent-wash' : 'border-line-strong'}`
@@ -39,6 +39,35 @@ export function LayoutShapeChoice({ value, saved, changes, onChange }: {
         <p className={`mt-1.5 text-xs ${lowering && changes && shapeChangesText(changes, value) ? 'text-warn' : 'text-ink-muted'}`}
            data-testid="processing-layout-shape-note">
           {note}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** How a dataset's lines are outlined and cut for OCR. Saving finds and reads nothing
+ *  again, so the note says what a change does and does not touch. */
+export function LineOutlineChoice({ value, saved, onChange }: {
+  value: LineOutline
+  saved: LineOutline
+  onChange: (shape: LineOutline) => void
+}) {
+  return (
+    <div data-testid="processing-line-shape">
+      <span className="mb-1 block text-sm font-medium text-ink">Line shape</span>
+      <div className="flex gap-2 phone:flex-col">
+        {LINE_OUTLINE_CHOICES.map(([shape, label, hint]) => (
+          <button key={shape} type="button" data-testid="processing-line-shape-option" data-shape={shape}
+                  aria-pressed={value === shape} onClick={() => onChange(shape)} className={choiceCard(value === shape)}>
+            <span className="block font-medium text-ink">{label}</span>
+            <span className="block text-xs text-ink-muted">{hint}</span>
+          </button>
+        ))}
+      </div>
+      {value !== saved && (
+        <p className="mt-1.5 text-xs text-ink-muted" data-testid="processing-line-shape-note">
+          Outlines and text already on the pages stay as they are. New outlines come with the next line detection;
+          the image cut from a bent line changes right away.
         </p>
       )}
     </div>

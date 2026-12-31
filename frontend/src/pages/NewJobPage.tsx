@@ -7,7 +7,7 @@ import {
   setJobModels, setJobProcessing, setNewPagesTest, uploadJob,
 } from '../api'
 import type {
-  ConventionFlag, DataUse, Group, JobOptions, JobWithoutPages, LayoutShape, LayoutShapeChanges, LlmModel, ReocrPreview, LayoutTemplate, LineMode, MapModel, MapRunner, ModelPicks, ModelTask, OcrConvention, DatasetDecode,
+  ConventionFlag, DataUse, Group, JobOptions, JobWithoutPages, LayoutShape, LayoutShapeChanges, LlmModel, ReocrPreview, LayoutTemplate, LineMode, LineOutline, MapModel, MapRunner, ModelPicks, ModelTask, OcrConvention, DatasetDecode,
   Phases, RegistryModel, RightsStatement, Task,
 } from '../api'
 import { useAuth } from '../auth'
@@ -18,13 +18,13 @@ import { DataUseSwitches, USES, dataUseSummary, keptOut } from '../components/jo
 import { DataUseEditor } from '../components/job/DataUseEditor'
 import { LabelMapping } from '../components/job/LabelMapping'
 import { SANDBOX, startingWorkspace, takesNewDatasets } from '../components/job/groups'
-import { AlignmentChoice, LayoutShapeChoice, LlmReaders } from '../components/job/SettingsSections'
+import { AlignmentChoice, LayoutShapeChoice, LineOutlineChoice, LlmReaders } from '../components/job/SettingsSections'
 import { IiifSource, NO_IIIF } from '../components/job/IiifSource'
 import type { IiifChoice } from '../components/job/IiifSource'
 import { PagePicker, useFileItems, type PickItem } from '../components/job/PagePicker'
 import { PdfThumb } from '../components/job/PdfThumb'
 import {
-  DECODE_NAMES, LAYOUT_SHAPE_CHOICES, LINE_MODE_CHOICES, NEEDS_LAYOUT, PHASE_CHOICES, lowersShape, shapeChangesText,
+  DECODE_NAMES, LAYOUT_SHAPE_CHOICES, LINE_OUTLINE_CHOICES, LINE_MODE_CHOICES, NEEDS_LAYOUT, PHASE_CHOICES, lowersShape, shapeChangesText,
 } from '../components/job/processing'
 import { Stepper } from '../components/ui/Stepper'
 import { SkippedSymlinks } from '../components/job/SkippedSymlinks'
@@ -181,6 +181,8 @@ export function NewJobPage({ edit }: { edit?: JobWithoutPages } = {}) {
   // What a lower shape would turn into boxes, counted before it is saved.
   const [shapeChanges, setShapeChanges] = useState<LayoutShapeChanges | null>(null)
   const savedShape = edit?.layout_shape ?? 'box'
+  const savedOutline: LineOutline = edit ? edit.line_shape ?? 'box' : 'noodle'
+  const [lineOutline, setLineOutline] = useState<LineOutline>(savedOutline)
   useEffect(() => {
     setShapeChanges(null)
     if (!edit || !lowersShape(shape, savedShape)) return
@@ -510,6 +512,8 @@ export function NewJobPage({ edit }: { edit?: JobWithoutPages } = {}) {
       ...(template && !edit ? [{ label: 'Layout', value: `${template.name} template`, step: 'run' as Step }] : []),
       ...(!isMap && !archive ? [{ label: 'Shapes', step: 'run' as Step,
                                   value: LAYOUT_SHAPE_CHOICES.find(([key]) => key === shape)![1] }] : []),
+      ...(!isMap && !archive && phases.lines ? [{ label: 'Line shape', step: 'run' as Step,
+                                  value: LINE_OUTLINE_CHOICES.find(([key]) => key === lineOutline)![1] }] : []),
       ...(asTest ? [{ label: 'Test pages', value: edit ? 'pages added from now on' : 'yes, kept out of training',
                       step: 'run' as Step }] : []),
     ] : []),
@@ -554,6 +558,7 @@ export function NewJobPage({ edit }: { edit?: JobWithoutPages } = {}) {
     ocr_convention: ran('ocr') && !isMap ? convention : {},
     data_use: dataUse,
     layout_shape: isMap ? 'box' : shape,
+    line_shape: isMap ? 'box' : lineOutline,
     group_id: workspaceId,
     transcription_licence: licence,
   })
@@ -577,6 +582,7 @@ export function NewJobPage({ edit }: { edit?: JobWithoutPages } = {}) {
       ...(effectiveLineMode !== job.line_mode && { line_mode: effectiveLineMode }),
       ...(structure !== (job.reading_order || 'auto') && { reading_order: structure }),
       ...(shape !== (job.layout_shape ?? 'box') && { layout_shape: shape }),
+      ...(lineOutline !== savedOutline && { line_shape: lineOutline }),
       ...((job.counters.gt_total ?? 0) > 0 && (gtAutocheck !== job.gt_autocheck || gtOrdered !== job.gt_ordered)
         && { gt_autocheck: gtAutocheck, gt_ordered: gtOrdered }),
     }
@@ -646,6 +652,7 @@ export function NewJobPage({ edit }: { edit?: JobWithoutPages } = {}) {
           ran('ocr') && !isMap ? convention : {},
           dataUse,
           isMap ? 'box' : shape,
+          isMap ? 'box' : lineOutline,
           workspaceId,
           picked,
           licence,
@@ -1305,6 +1312,9 @@ export function NewJobPage({ edit }: { edit?: JobWithoutPages } = {}) {
                   })}
                 </div>
               </div>
+            )}
+            {!isMap && !archive && phases.lines && (
+              <LineOutlineChoice value={lineOutline} saved={savedOutline} onChange={setLineOutline} />
             )}
             {edit && !isMap && (<>
               <LayoutShapeChoice value={shape} saved={savedShape} changes={shapeChanges} onChange={setShape} />

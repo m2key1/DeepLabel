@@ -20,7 +20,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from app import backend_client, config, linecrop, registry, weights
+from app import backend_client, config, linecrop, noodles, registry, weights
 from app.backend_client import BackendClient, BackendError
 from app.caches import counted_page
 
@@ -268,7 +268,7 @@ def sample_lines(conn, job_ids: list[str], seed: int, count: int = SAMPLE_COUNT)
     chosen = (shuffled[start:] + shuffled[:start])[:count]
     marks = ','.join('?' * len(chosen))
     rows = conn.execute(
-        f'SELECT l.id, l.polygon, l.orientation, l.text, l.corrected_text, p.source_file, j.name AS dataset '
+        f'SELECT l.id, l.polygon, l.orientation, l.text, l.corrected_text, p.source_file, j.name AS dataset, j.line_shape '
         f'FROM lines l JOIN elements e ON l.element_id = e.id JOIN pages p ON e.page_id = p.id '
         f'JOIN jobs j ON p.job_id = j.id WHERE l.id IN ({marks})', chosen).fetchall()
     by_id = {row['id']: dict(row) for row in rows}
@@ -395,7 +395,8 @@ def crop_samples(samples: list[dict], out_dir: Path) -> tuple[list[tuple[dict, P
             problems.append(f'the scan {source} could not be read ({exc})')
             continue
         polygon = [[x * page.width, y * page.height] for x, y in json.loads(sample['polygon'])]
-        crop = linecrop.crop_line(page, polygon, sample['orientation'] or 0)
+        crop = linecrop.crop_line(page, polygon, sample['orientation'] or 0,
+                                  sample['line_shape'] == noodles.NOODLE)
         if crop is None:
             problems.append(f'line {sample["id"]} has no area to cut')
             continue

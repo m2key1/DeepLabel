@@ -75,6 +75,7 @@ test.describe('Scenario: tuning a line-segmentation training', () => {
     await expect(shape).toHaveValue('box')
     await expect(shape.locator('option')).toHaveText([
       'Polygon - each line exactly as it is outlined',
+      'Noodle - at one height along the centre of the line, however it bends',
       'Rotated rectangle - the smallest rectangle round the line, at its slant',
       "Box - the upright rectangle round the line (this model's default)",
     ])

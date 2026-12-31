@@ -609,7 +609,7 @@ class TestTheShapeItsLinesTrainAs:
         response = start(client, task='lines', dataset_job_ids=['j-lines'], line_shape='circle')
 
         assert response.status_code == 400
-        assert detail(response) == 'line_shape must be one of polygon, rotated, box'
+        assert detail(response) == 'line_shape must be one of polygon, noodle, rotated, box'
 
     def test_the_shape_asked_for_is_the_one_kept(self, client, lines, conn):
         response = start(client, task='lines', dataset_job_ids=['j-lines'], line_shape='polygon')

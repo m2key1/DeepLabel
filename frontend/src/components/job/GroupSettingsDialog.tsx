@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { getGroupLayoutShapeChanges, listModels, listUsableLlmModels, setGroupJobs } from '../../api'
 import type {
-  DatasetDecode, Group, GroupJobsOutcome, LayoutShape, LayoutShapeChanges, LineMode, LlmModel,
+  DatasetDecode, Group, GroupJobsOutcome, LayoutShape, LayoutShapeChanges, LineMode, LineOutline, LlmModel,
   ModelTask, RegistryModel,
 } from '../../api'
 import { Modal, modalBtn, modalPrimaryBtn } from '../Modal'
 import {
-  DATASET_DECODE_CHOICES, LAYOUT_SHAPE_CHOICES, LINE_MODE_CHOICES, NEEDS_LAYOUT, PHASE_CHOICES, shapeChangesText,
+  DATASET_DECODE_CHOICES, LAYOUT_SHAPE_CHOICES, LINE_OUTLINE_CHOICES, LINE_MODE_CHOICES, NEEDS_LAYOUT, PHASE_CHOICES, shapeChangesText,
 } from './processing'
 import { buildGroupJobsPatch, GROUP_SETTING_TASKS as TASKS, KEEP, TASK_DEFAULT } from './groupSettingsPatch'
 import { controlClass } from '../ui/Field'
@@ -39,6 +39,7 @@ export function GroupSettingsDialog({ group, count, onClose, onDone, onError }:
   const [ocr, setOcr] = useState(true)
   const [lineMode, setLineMode] = useState<LineMode>('per_crop')
   const [shape, setShape] = useState<LayoutShape | typeof KEEP>(KEEP)
+  const [lineOutline, setLineOutline] = useState<LineOutline | typeof KEEP>(KEEP)
   // What the picked shape would turn into boxes across the group, counted before applying.
   const [shapeChanges, setShapeChanges] = useState<LayoutShapeChanges | null>(null)
   const [busy, setBusy] = useState(false)
@@ -64,7 +65,7 @@ export function GroupSettingsDialog({ group, count, onClose, onDone, onError }:
   const effectiveMode: LineMode = layout ? lineMode : 'per_page'
 
   const body = buildGroupJobsPatch({
-    picks, decode, shape, pinReaders, readWith, pinPhases, layout, lines, ocr, lineMode,
+    picks, decode, shape, lineOutline, pinReaders, readWith, pinPhases, layout, lines, ocr, lineMode,
   })
   const nothingPicked = Object.keys(body).length === 0
 
@@ -179,6 +180,24 @@ export function GroupSettingsDialog({ group, count, onClose, onDone, onError }:
               : converting ? `${converting}. The revision history keeps the old shapes.`
                 : 'Nothing on these datasets\' pages goes beyond this level, so no shape changes.'}
           </p>
+        )}
+      </div>
+      <div className={section}>
+        <label className="mb-1 block text-sm font-medium text-ink" htmlFor="group-pick-line-shape">
+          Line shape
+        </label>
+        <select
+          id="group-pick-line-shape"
+          data-testid="group-pick-line-shape"
+          value={lineOutline}
+          onChange={(e) => setLineOutline(e.target.value as LineOutline | typeof KEEP)}
+          className={inputClass}
+        >
+          <option value={KEEP}>Leave as it is</option>
+          {LINE_OUTLINE_CHOICES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+        {lineOutline !== KEEP && (
+          <p className="mt-1.5 text-xs text-ink-muted">{LINE_OUTLINE_CHOICES.find(([value]) => value === lineOutline)?.[2]}</p>
         )}
       </div>
       {readers !== null && readers.length > 0 && (

@@ -20,7 +20,7 @@ class LinesAt:
     def __init__(self, rows: list, boxes: list = ()):
         self.rows, self.boxes = rows, boxes
 
-    def detect(self, images, mode):
+    def detect(self, images, mode, _shape):
         if mode == 'page':
             return [self.rows]
         return [[[[(x - x0) / (x1 - x0), (y - y0) / (y1 - y0)] for x, y in line]

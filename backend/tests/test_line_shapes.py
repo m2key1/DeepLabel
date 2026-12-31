@@ -54,5 +54,5 @@ def test_an_upright_lines_rotated_rectangle_is_its_box():
 
 
 def test_a_shape_nobody_offers_is_refused():
-    with pytest.raises(ValueError, match='polygon, rotated, box'):
+    with pytest.raises(ValueError, match='polygon, noodle, rotated, box'):
         line_shapes.shaped(STAIRCASE, 'circle')

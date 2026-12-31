@@ -19,6 +19,9 @@ the version in the app's footer opens.
 - Shapes close to the one being drawn or reshaped fade to an outline; a setting switches it off
   (#258).
 - A class key boxes a single selected line, as it does several (#261).
+- Lines can be outlined as noodles, at an even height along their centre, and bent lines are
+  straightened before OCR reads them: a line shape setting per dataset and workspace, on the Try
+  page, in the recognition API and for training line models. New datasets start on Noodles (#259).
 - Auto-fit boxes, a switch saved with each page, keeps layout boxes exactly around their lines (#265).
 - The dataset page shows the CER and WER over its checked lines, and its page table a sortable CER
   column (#264).

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from app import conventions, layout_scores, layout_templates, registry
+from app import conventions, layout_scores, layout_templates, noodles, registry
 from app.backend_client import BackendClient, Encoded, Item
 
 # At or above this overlap two text boxes hold the same region.
@@ -113,8 +113,14 @@ class RemoteLines:
         self.weights, self.facts = client.load(conn, model_id)
         self.author = f'model:lines@{_model_name(conn, model_id)}'
 
-    def detect(self, images: list[Image.Image | Encoded], scope: str) -> list[list[list[list[float]]]]:
-        response = self.client.predict_all('lines', self.weights, {'scope': scope},
+    def detect(self, images: list[Image.Image | Encoded], scope: str,
+               shape: str = noodles.BOX) -> list[list[list[list[float]]]]:
+        """`shape` asks a model that says it can draw noodles for them; any other answers
+        with its own outlines."""
+        params = {'scope': scope}
+        if shape == noodles.NOODLE and shape in self._shapes():
+            params['shape'] = shape
+        response = self.client.predict_all('lines', self.weights, params,
                                            [Item(str(i), image) for i, image in enumerate(images)])
         found = []
         for result in response['results']:
@@ -123,6 +129,10 @@ class RemoteLines:
                 continue
             found.append([[[float(x), float(y)] for x, y in line['polygon']] for line in result.get('lines', [])])
         return found
+
+    def _shapes(self) -> list[str]:
+        declared = self.client.info().get('tasks_detail', {}).get('lines', {}).get('params', {})
+        return declared.get('shape', {}).get('enum') or []
 
     def close(self):
         pass

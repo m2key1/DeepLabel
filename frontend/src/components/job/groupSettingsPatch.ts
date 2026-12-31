@@ -1,4 +1,4 @@
-import type { DatasetDecode, GroupJobsPatch, LayoutShape, LineMode, ModelTask } from '../../api'
+import type { DatasetDecode, GroupJobsPatch, LayoutShape, LineMode, LineOutline, ModelTask } from '../../api'
 
 export const KEEP = 'keep'
 export const TASK_DEFAULT = 'default'
@@ -13,6 +13,7 @@ export interface GroupSettingsInput {
   picks: Record<ModelTask, string>
   decode: DatasetDecode | typeof KEEP
   shape: LayoutShape | typeof KEEP
+  lineOutline: LineOutline | typeof KEEP
   pinReaders: boolean
   readWith: number[]
   pinPhases: boolean
@@ -32,6 +33,7 @@ export function buildGroupJobsPatch(input: GroupSettingsInput): GroupJobsPatch {
   }
   if (input.decode !== KEEP) body.ocr_decode = input.decode
   if (input.shape !== KEEP) body.layout_shape = input.shape
+  if (input.lineOutline !== KEEP) body.line_shape = input.lineOutline
   if (input.pinReaders) body.llm_model_ids = input.readWith
   if (input.pinPhases) {
     body.run_layout = input.layout

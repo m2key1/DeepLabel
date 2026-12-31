@@ -2,17 +2,22 @@ import math
 
 from PIL import Image
 
+from app import noodles
+
 # One line-crop, shared by the OCR runner and the /api/lines/{id}/crop endpoint so the
 # loupe shows exactly what the model reads. Pure PIL (the app venv has no cv2/numpy).
 
 # Bump whenever the pixels below change. Everything that keeps a crop is keyed on it
 # through `caches.line_crop_recipe`, so crops cut by the old rule are never served again.
 RECIPE = 'v2'
+NOODLE_RECIPE = 'n1'
 
 PAD_FRAC = 0.12
 ELONG_MIN = 1.5    # below this the polygon isn't clearly a line, so don't rotate it
 SLIGHT_MAX = 30.0  # deg: a near-horizontal line just gets its tilt corrected
 VERT_MIN = 60.0    # deg: only a confidently steep/vertical line is rotated to horizontal
+# Turning a cut line by an orientation, the way _frame cycles its corners.
+TURNS = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
 
 
 def _min_area_rect(poly):
@@ -95,19 +100,60 @@ def _frame(poly: list[list[float]], orientation: int = 0):
     return corners, (max(1, round(w)), max(1, round(h)))
 
 
-def crop_size(poly: list[list[float]], orientation: int = 0) -> tuple[int, int] | None:
+def _straightened_size(line: noodles.Centre) -> tuple[int, int]:
+    length = sum(math.dist(a, b) for a, b in zip(line.points, line.points[1:]))
+    return max(1, round(length)), max(1, round(line.height * (1 + 2 * PAD_FRAC)))
+
+
+def _straightened(img: Image.Image, line: noodles.Centre) -> Image.Image:
+    """The line cut across its centre from end to end, the cuts laid side by side."""
+    width, height = _straightened_size(line)
+    edges = noodles.edges(line, 0.5 + PAD_FRAC)
+    lengths = [math.dist(a, b) for a, b in zip(line.points, line.points[1:])]
+    total, run, places = sum(lengths), 0.0, [0]
+    for length in lengths:
+        run += length
+        places.append(round(width * run / total))
+    mesh = [((left, 0, right, height), (*edges[i][0], *edges[i][1], *edges[i + 1][1], *edges[i + 1][0]))
+            for i, (left, right) in enumerate(zip(places, places[1:])) if right > left]
+    return img.transform((width, height), Image.MESH, mesh, resample=Image.BICUBIC)
+
+
+def cut(poly: list[list[float]], orientation: int = 0) -> dict | None:
+    """Where a bent line is cut on the page, its centre there and the crop's size. None for
+    a line cut from a rectangle."""
+    line = noodles.centre(poly)
+    if line is None:
+        return None
+    size = _straightened_size(line)
+    edges = noodles.edges(line, 0.5 + PAD_FRAC)
+    return {'outline': [above for above, _ in edges] + [below for _, below in reversed(edges)],
+            'centre': line.points, 'size': size[::-1] if orientation % 180 else size}
+
+
+def crop_size(poly: list[list[float]], orientation: int = 0, noodle: bool = False) -> tuple[int, int] | None:
     """The (width, height) crop_line cuts this polygon to, without touching an image."""
+    line = noodles.centre(poly) if noodle else None
+    if line is not None:
+        size = _straightened_size(line)
+        return size[::-1] if orientation % 180 else size
     frame = _frame(poly, orientation)
     return frame[1] if frame else None
 
 
-def crop_line(img: Image.Image, poly: list[list[float]], orientation: int = 0) -> Image.Image | None:
+def crop_line(img: Image.Image, poly: list[list[float]], orientation: int = 0,
+              noodle: bool = False) -> Image.Image | None:
     """Crop a line, then apply the persisted 0/90/180/270 orientation and warp it out.
     A near-horizontal line only has its slight tilt corrected. The heavy rotation that
     lays a line flat is applied *only* when the line is confidently vertical (clearly
     elongated and steeply tilted) - otherwise the crop stays axis-aligned and upright, so
     normal lines are never spun sideways. `poly` is in `img` pixel coordinates. Returns
-    None for a degenerate polygon. (The up/down 180° is left to the manual rotate button.)"""
+    None for a degenerate polygon. (The up/down 180° is left to the manual rotate button.)
+    With `noodle`, a bent line is straightened along its centre instead."""
+    line = noodles.centre(poly) if noodle else None
+    if line is not None:
+        crop = _straightened(img, line)
+        return crop.transpose(TURNS[orientation % 360]) if orientation % 360 else crop
     frame = _frame(poly, orientation)
     if frame is None:
         return None

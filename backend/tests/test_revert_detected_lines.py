@@ -19,7 +19,7 @@ def quad(y):
 class FakeLines:
     author = 'model:lines@fake'
 
-    def detect(self, images, _mode):
+    def detect(self, images, _mode, _shape):
         return [[quad(0.1), quad(0.3), quad(0.5)] for _ in images]
 
 

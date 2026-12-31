@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom'
 import { READING_ORDERS, READING_ORDER_LABEL, getRecognitionOffer, getRecognitionReading, recognizePage, saveBlob } from '../api'
 import type { OfferedModel, RecognitionOffer, RecognitionRequest, Recognized } from '../api'
 import { useAuth } from '../auth'
-import { DECODE_NAMES } from '../components/job/processing'
+import { DECODE_NAMES, LINE_OUTLINE_CHOICES } from '../components/job/processing'
 import { useCrumb } from '../components/NavBar'
 import { Button, Toggle } from '../components/ui/Button'
 import { EmptyState } from '../components/ui/EmptyState'
@@ -27,6 +27,8 @@ interface Picks {
   decode: string
   /** How the page is laid out, as a dataset says it; 'auto' works it out per page. */
   order: string
+  /** How the lines are outlined and cut for OCR. */
+  shape: string
 }
 
 interface Scan {
@@ -78,6 +80,7 @@ function fieldsOf(picks: Picks): Record<string, string> {
     ...(picks.ocr ? { ocr_model: picks.ocr } : {}),
     ...(picks.decode !== 'auto' ? { decode: picks.decode } : {}),
     ...(picks.order !== 'auto' ? { reading_order: picks.order } : {}),
+    ...(picks.shape !== 'box' ? { line_shape: picks.shape } : {}),
   }
 }
 
@@ -120,7 +123,7 @@ export function TryPage() {
   const { can } = useAuth()
   const [params] = useSearchParams()
   const [offer, setOffer] = useState<RecognitionOffer | null>(null)
-  const [picks, setPicks] = useState<Picks>({ layout: '', lines: '', ocr: params.get('ocr') ?? '', decode: 'auto', order: 'auto' })
+  const [picks, setPicks] = useState<Picks>({ layout: '', lines: '', ocr: params.get('ocr') ?? '', decode: 'auto', order: 'auto', shape: 'noodle' })
   const [scans, setScans] = useState<Scan[]>([])
   const [shown, setShown] = useState(0)
   const [hover, setHover] = useState<number | null>(null)
@@ -287,6 +290,7 @@ export function TryPage() {
               (offer?.models.ocr ?? []).map((m) => [String(m.id), m.default ? `${m.name} (default)` : m.name]))}
         {pick('OCR decoding', 'decode', 'try-decode',
               [['auto', DECODE_NAMES.auto], ...(ocrModel?.decodes ?? []).map((d): [string, string] => [d, DECODE_NAMES[d]])])}
+        {pick('Line shape', 'shape', 'try-line-shape', LINE_OUTLINE_CHOICES.map(([value, label]) => [value, label]))}
         {pick('Reading order', 'order', 'try-reading-order',
               READING_ORDERS.map((value) => [value, READING_ORDER_LABEL[value]]))}
         <span className="pb-2 text-xs text-ink-subtle">The scans are read again when a choice changes.</span>

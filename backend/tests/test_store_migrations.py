@@ -2133,3 +2133,21 @@ def test_a_database_from_before_page_errors_gains_the_table_and_its_triggers(tmp
         'page_errors_new_line', 'page_errors_changed_line', 'page_errors_removed_line',
         'page_errors_changed_box', 'page_errors_removed_box'}
     conn.close()
+
+
+def test_a_dataset_from_before_line_shapes_stays_on_boxes_and_a_chosen_shape_survives(tmp_path):
+    db = tmp_path / 'app.db'
+    conn = store.connect(db)
+    conn.execute("INSERT INTO jobs (id, name) VALUES ('j1', 'Volume')")
+    conn.commit()
+    conn.close()
+    strip_column(db, 'jobs', ['id', 'name'])
+
+    conn = store.connect(db)
+    assert conn.execute("SELECT line_shape FROM jobs WHERE id = 'j1'").fetchone()[0] == 'box'
+    conn.execute("UPDATE jobs SET line_shape = 'noodle' WHERE id = 'j1'")
+    conn.commit()
+    conn.close()
+
+    conn = store.connect(db)
+    assert conn.execute("SELECT line_shape FROM jobs WHERE id = 'j1'").fetchone()[0] == 'noodle'

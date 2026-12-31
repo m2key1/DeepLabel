@@ -55,7 +55,7 @@ const blankLine = (id: number, polygon: Ring): Line => ({
 } as unknown as Line)
 
 const cleared = (line: Line, polygon: Ring): Line => ({
-  ...line, polygon, text: null, corrected_text: null, corrected_by: null, confidence: null, conf_profile: null,
+  ...line, polygon, cut: null, text: null, corrected_text: null, corrected_by: null, confidence: null, conf_profile: null,
   checked: false, check_source: null,
 })
 
@@ -202,7 +202,7 @@ export function reshapeSetEdit(d: PageEditDeps, page: PageDetail, shapes: SetSha
         const reboxed = !box ? el
           : box.polygon ? { ...el, polygon: box.polygon, bbox: ringBounds(box.polygon) } : { ...el, bbox: box.bbox! }
         return reboxed.lines.some((l) => outlines.has(l.id))
-          ? { ...reboxed, lines: reboxed.lines.map((l) => ({ ...l, polygon: outlines.get(l.id) ?? l.polygon })) }
+          ? { ...reboxed, lines: reboxed.lines.map((l) => (outlines.has(l.id) ? { ...l, polygon: outlines.get(l.id)!, cut: null } : l)) }
           : reboxed
       }))
       return refile(shaped, -1_000_000 - d.pageId, shapes.elements.length ? undefined : new Set(outlines.keys()))
@@ -228,7 +228,7 @@ export function moveLine(d: PageEditDeps, line: Line, polygon: Ring): PageEdit {
     apply: (state, ctx) => {
       const id = ctx.id(line.id)
       const moved = withElements(state, (els) => els.map((el) => (el.lines.some((l) => l.id === id)
-        ? { ...el, lines: el.lines.map((l) => (l.id === id ? { ...l, polygon } : l)) } : el)))
+        ? { ...el, lines: el.lines.map((l) => (l.id === id ? { ...l, polygon, cut: null } : l)) } : el)))
       return refile(moved, -1_000_000 - d.pageId, new Set([id]))
     },
     send: async (ctx) => {

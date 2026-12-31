@@ -167,7 +167,9 @@ Both take `ocr_model`, `decode` and `convention` (comma-separated); pages also t
 its lines. Without them the deployment's default models read, the way a new dataset would.
 Pages also take `reading_order`, the layout a dataset can be given: `auto` (the default)
 works it out per page, `1x1` to `1x3` is a single page of one to three columns, and `2x1` to
-`2x3` a double page with that many columns on each side.
+`2x3` a double page with that many columns on each side. `line_shape` is `box` (the default) or
+`noodle`, which outlines bent lines along their centre, where the line model can, and straightens
+them before they are read.
 
 ```bash
 curl -H "Authorization: Bearer $DEEPLABEL_TOKEN" \

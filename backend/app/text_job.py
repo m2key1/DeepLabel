@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageStat
 
 from app import (align, auto_decode, backend_client, box_fit, candidates, config, conventions, corpus, geometry, iiif,
-                 iiif_transcripts, layout_classes, layout_shapes, layout_templates, ocr_phase, page_types, pdf, registry,
+                 iiif_transcripts, layout_classes, layout_shapes, layout_templates, noodles, ocr_phase, page_types, pdf, registry,
                  scans, store)
 from app.caches import counted_page
 from app.ocr_phase import is_cancelled
@@ -317,13 +317,13 @@ def _found_once(el_boxes, per_element, orphans):
     return once, geometry.distinct(orphans, found)
 
 
-def _lines_per_crop(stage, img, el_boxes, skip=frozenset(), rings=None):
+def _lines_per_crop(stage, img, el_boxes, skip=frozenset(), rings=None, shape=noodles.BOX):
     """Detect lines inside each element crop. Returns (per_element_polys, orphans);
     with no elements the whole page is detected and returned as orphans. An element with
     an outline is detected on its crop painted out beyond it, and keeps only the lines
     whose centre falls inside it."""
     if not el_boxes:
-        return [], geometry.distinct(stage.detect([img], 'page')[0])
+        return [], geometry.distinct(stage.detect([img], 'page', shape)[0])
 
     width, height = img.size
     rings = rings or [None] * len(el_boxes)
@@ -337,19 +337,20 @@ def _lines_per_crop(stage, img, el_boxes, skip=frozenset(), rings=None):
         crops.append(crop)
 
     valid = [i for i, c in enumerate(crops) if c.width > 0 and c.height > 0 and i not in skip]
-    detected = stage.detect([crops[i] for i in valid], 'crop') if valid else []
+    detected = stage.detect([crops[i] for i in valid], 'crop', shape) if valid else []
 
     per_el = [[] for _ in el_boxes]
     for i, polys in zip(valid, detected):
         ex0, ey0 = origins[i]
         cw, ch = crops[i].size
-        merged = _merge_row_fragments([[[x * cw, y * ch] for x, y in poly] for poly in polys])
+        together = noodles.joined if shape == noodles.NOODLE else _merge_row_fragments
+        merged = together([[[x * cw, y * ch] for x, y in poly] for poly in polys])
         on_page = [[[(pt[0] + ex0) / width, (pt[1] + ey0) / height] for pt in poly] for poly in merged]
         per_el[i] = [poly for poly in on_page if _inside(rings[i], poly)]
     return _found_once(el_boxes, per_el, [])
 
 
-def _lines_per_page(stage, img, el_boxes, skip=frozenset(), rings=None):
+def _lines_per_page(stage, img, el_boxes, skip=frozenset(), rings=None, shape=noodles.BOX):
     """Detect lines on the whole page once, route each to the tightest containing
     element - by its outline, where it has one. Returns (per_element_polys, orphans) -
     lines whose center is outside every element (or all lines when there are no
@@ -357,7 +358,7 @@ def _lines_per_page(stage, img, el_boxes, skip=frozenset(), rings=None):
     per_el = [[] for _ in el_boxes]
     orphans = []
     rings = rings or [None] * len(el_boxes)
-    for norm in stage.detect([img], 'page')[0]:
+    for norm in stage.detect([img], 'page', shape)[0]:
         cx = sum(p[0] for p in norm) / len(norm)
         cy = sum(p[1] for p in norm) / len(norm)
         holding = [box if ring is None or geometry.point_in_ring(cx, cy, ring) else [2, 2, 2, 2]
@@ -412,7 +413,8 @@ def detect_lines(conn, job_id: str, stage, line_mode: str, img, elements):
     el_boxes = [json.loads(e['bbox']) for e in elements]
     detect = _lines_per_page if line_mode == 'per_page' else _lines_per_crop
     full_bbox = {i for i, e in enumerate(elements) if e['class_name'] in FULL_BBOX_CLASSES}
-    per_element, orphans = detect(stage, img, el_boxes, skip=full_bbox, rings=_rings(conn, job_id, elements))
+    per_element, orphans = detect(stage, img, el_boxes, skip=full_bbox, rings=_rings(conn, job_id, elements),
+                                  shape=noodles.NOODLE if noodles.of_job(conn, job_id) else noodles.BOX)
     return el_boxes, per_element, orphans
 
 
@@ -423,12 +425,13 @@ def _full_bbox_lines(elements, el_boxes, polygons_per_element):
         polygons_per_element[i] = [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]
 
 
-def lines_in_elements(stage, img, elements, el_boxes, rings=None):
+def lines_in_elements(stage, img, elements, el_boxes, rings=None, shape=noodles.BOX):
     """Lines found inside each element's crop, each element's top to bottom; an element of
     a class read whole is one line of its box. Returns (per_element_polys, orphans) as
     _lines_per_crop does: with no element, the page's own lines, unassigned."""
     full_bbox = {i for i, e in enumerate(elements) if e['class_name'] in FULL_BBOX_CLASSES}
-    polygons_per_element, orphans = _lines_per_crop(stage, img, el_boxes, skip=full_bbox, rings=rings)
+    polygons_per_element, orphans = _lines_per_crop(stage, img, el_boxes, skip=full_bbox, rings=rings,
+                                                    shape=shape)
     _full_bbox_lines(elements, el_boxes, polygons_per_element)
     return [sorted(polygons, key=_reading_key) for polygons in polygons_per_element], orphans
 

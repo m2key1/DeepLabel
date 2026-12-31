@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from app import characters, config, linecrop, store
+from app import characters, config, linecrop, noodles, store
 
 # DeepOCR drops crops under 8px a side at prep time, so writing them is wasted work.
 MIN_SIDE = 8
@@ -23,7 +23,8 @@ def _stem(job_id: str, line_id: int) -> str:
     return f'appcorr_{job_id[:8]}_{line_id:08d}'
 
 
-def _crop_line(source: Path, polygon: list[list[float]], orientation: int = 0) -> Image.Image | None:
+def _crop_line(source: Path, polygon: list[list[float]], orientation: int = 0,
+               noodle: bool = False) -> Image.Image | None:
     """The deskewed, oriented crop OCR reads, so the saved ground truth matches inference.
     Raises if the scan is gone; returns None only for the expected too-small case."""
     if not source.exists():
@@ -32,7 +33,7 @@ def _crop_line(source: Path, polygon: list[list[float]], orientation: int = 0) -
         im = im.convert('RGB')
         w, h = im.size
         poly = [[x * w, y * h] for x, y in polygon]
-        crop = linecrop.crop_line(im, poly, orientation)
+        crop = linecrop.crop_line(im, poly, orientation, noodle)
     if crop is None or crop.width < MIN_SIDE or crop.height < MIN_SIDE:
         return None
     return crop
@@ -56,7 +57,8 @@ def write_pair(conn, line_id: int) -> None:
         text_path.unlink(missing_ok=True)
         return
     try:
-        crop = _crop_line(Path(row['source_file']), json.loads(row['polygon']), row['orientation'])
+        crop = _crop_line(Path(row['source_file']), json.loads(row['polygon']), row['orientation'],
+                          noodles.of_job(conn, row['job_id']))
     except FileNotFoundError:
         # Otherwise this fails silently on every boot, forever, while backfill keeps
         # reporting it as pending.

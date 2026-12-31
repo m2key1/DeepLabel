@@ -243,15 +243,15 @@ def drop_element_crop(conn, element_id: int):
             path.unlink(missing_ok=True)
 
 
-def line_crop_recipe() -> str:
+def line_crop_recipe(noodle: bool = False) -> str:
     """How a line crop is cut. A crop is only valid for the recipe that produced it, so
     everything that keeps one keys on this: the file on disk, and the URL the browser
     caches it under."""
-    return linecrop.RECIPE
+    return linecrop.NOODLE_RECIPE if noodle else linecrop.RECIPE
 
 
-def line_crop_path(job_id: str, line_id: int, polygon: str) -> Path:
-    return config.job_dir(job_id) / 'crops' / f'line_{line_id}_{line_crop_recipe()}_{shape_tag(polygon)}.jpg'
+def line_crop_path(job_id: str, line_id: int, polygon: str, noodle: bool = False) -> Path:
+    return config.job_dir(job_id) / 'crops' / f'line_{line_id}_{line_crop_recipe(noodle)}_{shape_tag(polygon)}.jpg'
 
 
 def line_crop_files(job_id: str, line_id: int) -> list[Path]:

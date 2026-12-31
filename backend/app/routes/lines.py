@@ -7,7 +7,7 @@ from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel, field_validator
 
-from app import (box_fit, caches, candidates, config, dataset_sync, entities, geometry, keying, linecrop, serializers,
+from app import (box_fit, caches, candidates, config, dataset_sync, entities, geometry, keying, linecrop, noodles, serializers,
                  store, training)
 from app.deps import (IMMUTABLE_CACHE, current_user, get_db, get_user, job_of, require_job_role,
                       require_line_access, require_page_access, require_role_on, require_unchanged, role_on_job,
@@ -393,12 +393,20 @@ def merge_lines(body: LineMerge, conn=Depends(get_db), user: str = Depends(get_u
         candidates.capture_line(conn, row['id'])
     polys = [json.loads(r['polygon']) for r in rows]
     # Keep the topmost line's id, and read the direction the text runs off it so the
-    # merged outline starts at its top left. The outline is the hull of every corner.
+    # merged outline starts at its top left. The outline is the hull of every corner, or in
+    # a dataset on Noodles the pieces of one row joined along their bend.
     order = sorted(range(len(rows)), key=lambda i: geometry.poly_key(polys[i]))
     keep = rows[order[0]]
     lead = polys[order[0]]
     merged = geometry.line_hull([p for poly in polys for p in poly],
                                 reading=(lead[1][0] - lead[0][0], lead[1][1] - lead[0][1]))
+    page = conn.execute('SELECT p.job_id, p.width, p.height FROM pages p JOIN elements e ON e.page_id = p.id '
+                        'WHERE e.id = ?', (keep['element_id'],)).fetchone()
+    if noodles.of_job(conn, page['job_id']) and page['width'] and page['height']:
+        size = page['width'], page['height']
+        row = noodles.joined([[[x * size[0], y * size[1]] for x, y in poly] for poly in polys])
+        if len(row) == 1:
+            merged = [[x / size[0], y / size[1]] for x, y in row[0]]
     conn.execute('UPDATE lines SET polygon = ?, text = NULL, corrected_text = NULL, corrected_by = NULL, '
                  'confidence = NULL, conf_profile = NULL, checked = 0, check_source = NULL, '
                  'ocr_model_id = NULL, ocr_run_at = NULL, by_hand = 1 WHERE id = ?',
@@ -513,7 +521,8 @@ def line_crop(line_id: int, conn=Depends(get_db), auth: dict = Depends(current_u
         'WHERE l.id = ?', (line_id,)).fetchone()
     if row is None:
         raise HTTPException(404)
-    cache = caches.line_crop_path(row['job_id'], line_id, row['polygon'])
+    noodle = noodles.of_job(conn, row['job_id'])
+    cache = caches.line_crop_path(row['job_id'], line_id, row['polygon'], noodle)
     if not cache.exists():
         if not Path(row['source_file']).exists():
             raise HTTPException(404, 'source image missing')
@@ -523,7 +532,7 @@ def line_crop(line_id: int, conn=Depends(get_db), auth: dict = Depends(current_u
             poly = [[x * img.width, y * img.height] for x, y in json.loads(row['polygon'])]
             # The deskewed base at orientation 0; the loupe spins the manual orientation
             # on top with CSS, so a rotate needs no refetch. OCR/training bake orientation in.
-            out = linecrop.crop_line(img, poly)
+            out = linecrop.crop_line(img, poly, noodle=noodle)
         if out is None:
             raise HTTPException(422, 'degenerate line polygon')
         out.save(cache, quality=90)

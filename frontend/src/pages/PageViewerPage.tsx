@@ -3495,7 +3495,7 @@ export function PageViewerPage() {
    *  upright box swallowing the neighbours, and that is worth being able to see. */
   const cropRegion = () => {
     if (!selectedLine || !page) return null
-    const plan = cropPlan(selectedLine.polygon, aspect, selectedLine.orientation)
+    const plan = cropPlan(selectedLine.polygon, aspect, selectedLine.orientation, 1, selectedLine.cut)
     return (
       <svg viewBox={PAGE_VIEW} preserveAspectRatio="none"
            data-testid="crop-region"
@@ -3527,7 +3527,7 @@ export function PageViewerPage() {
             // character as a fraction of that crop's width, so a gradient left to right across
             // the bounding box - which is what objectBoundingBox units give - slides the
             // colours off the characters on anything tilted.
-            const axis = cropAxis(line.polygon, aspect, line.orientation)
+            const axis = cropAxis(line.polygon, aspect, line.orientation, line.cut)
             const along = axis
               ? { gradientUnits: 'userSpaceOnUse' as const,
                   ...segmentAttrs(axis) }
@@ -4662,7 +4662,7 @@ export function PageViewerPage() {
       {(canLineNav || editing) && !textOnly && (
         <LineLoupe
           line={loupeLine}
-          plan={loupeLine && page?.height ? cropPlan(loupeLine.polygon, aspect, loupeLine.orientation, page.height) : null}
+          plan={loupeLine && page?.height ? cropPlan(loupeLine.polygon, aspect, loupeLine.orientation, page.height, loupeLine.cut) : null}
           targetHeight={ocrModel?.target_height ?? null}
           maxWidth={ocrModel?.max_width ?? null}
           editing={editing}

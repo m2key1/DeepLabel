@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     line_mode TEXT NOT NULL DEFAULT 'per_crop',
     -- 'box' or 'polygon': whether layout elements are drawn and edited as boxes or outlines.
     layout_shape TEXT NOT NULL DEFAULT 'box',
+    -- How its lines are outlined and cut for OCR: box or noodle (noodles).
+    line_shape TEXT NOT NULL DEFAULT 'box',
     -- How the pages are laid out, for ordering the lines of a page with no layout boxes:
     -- 'auto' works it out per page, otherwise '<leaves>x<columns>'. See reading_order.
     reading_order TEXT NOT NULL DEFAULT 'auto',
@@ -1186,6 +1188,8 @@ def _prepare_connection(conn: sqlite3.Connection, db_path: Path) -> sqlite3.Conn
         # When 0, phase_relines only re-detects elements a human explicitly asked for
         # (lines_bbox IS NULL), so hand-edited lines survive a re-queue.
         conn.execute('ALTER TABLE jobs ADD COLUMN auto_redetect INTEGER NOT NULL DEFAULT 1')
+    if 'line_shape' not in job_cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN line_shape TEXT NOT NULL DEFAULT 'box'")
     if 'layout_shape' not in job_cols:
         conn.execute("ALTER TABLE jobs ADD COLUMN layout_shape TEXT NOT NULL DEFAULT 'box'")
     # The template a dataset's layout classes were copied from, and its reading rules.

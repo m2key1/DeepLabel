@@ -1,7 +1,7 @@
 import unicodedata
 from collections import defaultdict
 
-from app import caches, keying, rights, store
+from app import caches, keying, noodles, rights, store
 from app.caches import counted_page
 from app.folding import search_form
 from app.text_search import matcher
@@ -95,13 +95,13 @@ def search(conn, user: dict, visible_jobs: str, query: str, mode: str, checked_o
     rank = {job: i for i, job in enumerate(datasets)}
     hits.sort(key=lambda h: (rank[h[1]['job_id']], -h[0], h[1]['page_idx'], h[1]['element_order'], h[1]['line_order']))
 
-    recipe = caches.line_crop_recipe()
     window = hits[offset:offset + limit]
+    recipe = {job: caches.line_crop_recipe(noodles.of_job(conn, job)) for job in {row['job_id'] for _, row, _ in window}}
     revisions = store.latest_revisions(conn, 'line', [row['line_id'] for _, row, _ in window])
     shown = [{'job_id': row['job_id'], 'job_name': row['job_name'], 'page_id': row['page_id'],
               'page_idx': row['page_idx'], 'line_id': row['line_id'], 'text': row['text'], 'words': words,
               'score': round(score, 3),
-              'crop': f"/api/lines/{row['line_id']}/crop?b={recipe}_{revisions[row['line_id']]}"}
+              'crop': f"/api/lines/{row['line_id']}/crop?b={recipe[row['job_id']]}_{revisions[row['line_id']]}"}
              for score, row, words in window]
     return {'usable': True, 'too_short': False, 'total': len(hits),
             'datasets': [{'id': job, 'name': names[job], 'hits': count[job]} for job in datasets],

@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image, UnidentifiedImageError
 
 from app import auto_decode, backend_client, config, conventions, decode, evaluator, formats, geometry, ingest, \
-    layout_shapes, layout_templates, linecrop, ocr_phase, reading_order, registry, scans, store, text_job
+    layout_shapes, layout_templates, linecrop, noodles, ocr_phase, reading_order, registry, scans, store, text_job
 from app.backend_client import Encoded
 from app.remote_models import Detection, PageLayout, PageRefused, RemoteLayout, RemoteLines, RemoteOcrEngine
 
@@ -325,7 +325,7 @@ def _page_order(found: PageLayout, rules: reading_order.Rules, loose: list, sett
 
 
 def _lay_out(found: PageLayout, found_lines: RemoteLines, rules: reading_order.Rules, setting: str,
-             image: Image.Image, sent: Image.Image | Encoded) -> LaidOut:
+             image: Image.Image, sent: Image.Image | Encoded, shape: str) -> LaidOut:
     """Lines inside each content region of a page whose regions were found. A region's role
     is the template's: the reading order may read a container that holds nothing, like a
     divider, among the content, but no line is looked for in it."""
@@ -335,9 +335,9 @@ def _lay_out(found: PageLayout, found_lines: RemoteLines, rules: reading_order.R
     loose = []
     if content:
         lines, _ = text_job.lines_in_elements(found_lines, image, [{'class_name': d.class_name} for d in content],
-                                              [d.bbox for d in content])
+                                              [d.bbox for d in content], shape=shape)
     else:
-        lines, page_lines = [], geometry.distinct(found_lines.detect([sent], 'page')[0])
+        lines, page_lines = [], geometry.distinct(found_lines.detect([sent], 'page', shape)[0])
         order = _page_order(found, rules, page_lines, setting)
         loose = [page_lines[j] for run in order.runs for j in run]
     containers = [boxes[i] for i in order.containers + order.content if i >= len(found.content)]
@@ -520,13 +520,14 @@ def _new_dataset(conn, account: str, name: str, fields: dict, finder, reading: R
     template - then read, with the models, decode and convention it named."""
     job_id = uuid.uuid4().hex[:12]
     conn.execute('INSERT INTO jobs (id, name, owner, task, line_mode, run_layout, run_lines, run_ocr, model_layout_id, '
-                 "model_lines_id, model_ocr_id, ocr_decode, reading_order, status) "
-                 "VALUES (?,?,?,'text',?,?,1,1,?,?,?,?,?,'done')",
+                 "model_lines_id, model_ocr_id, ocr_decode, reading_order, line_shape, status) "
+                 "VALUES (?,?,?,'text',?,?,1,1,?,?,?,?,?,?,'done')",
                  (job_id, name, account, 'per_crop' if layout else 'per_page', int(layout is not None),
                   layout.model['id'] if layout else None,
                   finder[0]['id'] if finder and (fields.get('lines_model') or ALLOWED in fields) else None,
                   reading.model['id'] if fields.get('ocr_model') or ALLOWED in fields else None,
-                  fields.get('decode') or decode.DATASET_DEFAULT, fields.get('reading_order') or reading_order.AUTO))
+                  fields.get('decode') or decode.DATASET_DEFAULT, fields.get('reading_order') or reading_order.AUTO,
+                  fields.get('line_shape') or noodles.BOX))
     # Made where a new dataset of theirs is made by default: their Sandbox.
     conn.execute('UPDATE jobs SET group_id = ? WHERE id = ?', (store.sandbox_id(conn, account), job_id))
     if reading.convention:
@@ -689,6 +690,8 @@ class PagesPlan:
     reading: Reading
     # How the pages are laid out: reading_order.AUTO or '<leaves>x<columns>'.
     order: str
+    # How the lines are outlined and cut: noodles.BOX or noodles.NOODLE.
+    shape: str
 
 
 def plan_pages(conn, account: str, names: list[str], fields: dict, queued: bool = False) -> PagesPlan:
@@ -698,6 +701,9 @@ def plan_pages(conn, account: str, names: list[str], fields: dict, queued: bool 
     order = fields.get('reading_order') or reading_order.AUTO
     if order not in reading_order.CHOICES:
         raise Refused(400, f'reading_order must be one of {", ".join(reading_order.CHOICES)}')
+    shape = fields.get('line_shape') or noodles.BOX
+    if shape not in noodles.SHAPES:
+        raise Refused(400, f'line_shape must be one of {", ".join(noodles.SHAPES)}')
     keep_name = (fields.get('keep') or '').strip()
     target = keeping(conn, account, keep_name, names) if keep_name else None
     own = _own_lines(fields.get('lines'), names, queued)
@@ -706,7 +712,7 @@ def plan_pages(conn, account: str, names: list[str], fields: dict, queued: bool 
     layout = _layout(conn, fields['layout_model'], fields.get(ALLOWED)) if fields.get('layout_model') else None
     finder = (_model(conn, 'lines', fields.get('lines_model'), fields.get(ALLOWED))
               if any(name not in own for name in names) else None)
-    return PagesPlan(fields, fmt, target, own, layout, finder, _reading(conn, fields), order)
+    return PagesPlan(fields, fmt, target, own, layout, finder, _reading(conn, fields), order, shape)
 
 
 def pages(conn, account: str, uploads: list[Upload], fields: dict) -> dict:
@@ -754,9 +760,10 @@ def read_pages(conn, account: str, plan: PagesPlan, uploads: list[Upload], reque
                 models['lines'] = {'id': row['id'], 'name': row['name']}
             if layout is None:
                 outlines = [_in_pixels(o, image.width, image.height)
-                            for o in _swept(geometry.distinct(found_lines.detect([sent], 'page')[0]), plan.order)]
+                            for o in _swept(geometry.distinct(found_lines.detect([sent], 'page', plan.shape)[0]), plan.order)]
             else:
-                laid = laid_out[i] = _lay_out(regions_of[i], found_lines, layout.rules, plan.order, image, sent)
+                laid = laid_out[i] = _lay_out(regions_of[i], found_lines, layout.rules, plan.order, image, sent,
+                                              plan.shape)
                 page['regions'] = [{'class': found.class_name, 'role': role,
                                     'polygon': _in_pixels(geometry.bbox_ring(found.bbox), image.width, image.height),
                                     'confidence': found.confidence} for found, role in laid.regions]
@@ -768,7 +775,7 @@ def read_pages(conn, account: str, plan: PagesPlan, uploads: list[Upload], reque
                             {'element_class': laid.regions[r][0].class_name, 'line_index': k}
                             for r, k, _ in placed]
         for n, outline in enumerate(outlines):
-            crops = [(o, linecrop.crop_line(image, outline, o))
+            crops = [(o, linecrop.crop_line(image, outline, o, plan.shape == noodles.NOODLE))
                      for o in ocr_phase.orientations(outline)]
             lines.append(((i, n), [(o, crop) for o, crop in crops if crop is not None],
                           contexts[n] if contexts else {'line_index': n}))

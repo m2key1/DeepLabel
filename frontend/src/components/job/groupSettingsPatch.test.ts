@@ -38,6 +38,7 @@ describe('buildGroupJobsPatch derived phase values (#185)', () => {
       picks: { layout: 'keep', lines: 'keep', ocr: 'keep' },
       decode: 'keep',
       shape: 'keep',
+      lineOutline: 'keep',
       pinReaders: false,
       readWith: [],
       pinPhases: true,
