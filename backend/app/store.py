@@ -1954,8 +1954,9 @@ def snapshot_region(row: sqlite3.Row) -> dict:
 TABLES = {'line': 'lines', 'element': 'elements', 'region': 'regions', 'page': 'pages'}
 SNAPSHOTS = {'line': snapshot_line, 'element': snapshot_element, 'region': snapshot_region}
 # A line's place in its element follows from the geometry of its neighbours, and is
-# never restored: a sibling's edit moving it is no edit of this line.
-DERIVED_FIELDS = {'line': {'id', 'order_idx'}, 'element': {'id'}, 'region': {'id'}}
+# never restored: a sibling's edit moving it is no edit of this line. So does a box's place
+# on its page, which every edit and every revert works out again (geometry.resequence_page).
+DERIVED_FIELDS = {'line': {'id', 'order_idx'}, 'element': {'id', 'order_idx'}, 'region': {'id'}}
 
 
 # The tab whose request is being served, set once per request by the web layer so that

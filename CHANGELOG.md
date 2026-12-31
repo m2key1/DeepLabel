@@ -35,6 +35,7 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- Redo works after Undo on pages where the layout model numbered the boxes out of reading order (#267).
 - An Editor can undo drawing a box around existing lines (#266).
 - The page's CER and WER no longer count imported text as OCR without errors (#264).
 - A click in the page editor picks the line whose outline the pointer is inside, not the neighbour of

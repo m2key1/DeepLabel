@@ -659,3 +659,30 @@ class TestABoxWhoseClassWasRemoved:
         assert response.status_code == 409
         assert 'Seal' in response.json()['detail']['message']
         assert element(conn, 11)['deleted'] == 1
+
+
+@pytest.fixture
+def numbered_by_model(stack):
+    """Page 1 as a layout model left it: the lower box numbered before the upper one."""
+    client, conn = stack
+    conn.execute("UPDATE jobs SET task = 'text'")
+    conn.execute('UPDATE elements SET order_idx = 1 WHERE id = 1')
+    conn.execute('UPDATE elements SET order_idx = 0 WHERE id = 3')
+    conn.commit()
+    return client, conn
+
+
+def test_redo_after_undo_where_a_model_numbered_the_boxes(numbered_by_model):
+    client, conn = numbered_by_model
+    moved = [0, 0, 0.9, 0.5]
+    span = client.patch('/api/elements/1', headers=ALICE, json={'bbox': moved}).json()['span']
+
+    def state():
+        return [(json.loads(element(conn, i)['bbox']), element(conn, i)['order_idx']) for i in (1, 3)]
+
+    for _ in range(2):
+        assert undo(client, 1, span).status_code == 200
+        assert state() == [([0, 0, 1, 0.5], 0), ([0, 0.5, 1, 1], 1)]
+        response = redo(client, 1, span)
+        assert response.status_code == 200, response.text
+        assert state() == [(moved, 0), ([0, 0.5, 1, 1], 1)]
