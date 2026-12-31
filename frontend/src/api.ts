@@ -245,6 +245,10 @@ export interface PageSummary {
    *  above exclude, so these are what its review progress is read from. */
   lines_total: number
   lines_reviewed: number
+  /** What the OCR got wrong on its checked lines, and how many those are; null before one is. */
+  cer?: number | null
+  wer?: number | null
+  scored_lines?: number
   /** Language models holding a reading of this page - what the LLM chip counts. */
   llm_models?: number
   regions_total?: number
@@ -308,6 +312,8 @@ export interface JobDetail extends Job {
   /** Pages that are not deleted, always present so a caller without the list can count. */
   pages_live?: number
   pages_checked: number
+  /** What the OCR got wrong over every checked line it read; null before there is one. */
+  accuracy?: { cer: number; wer: number; lines: number } | null
   /** Pages whose scan ingest could not read, each with the reason - counted nowhere. */
   unreadable?: UnreadablePage[]
   /** A map job's live tiles, leaving out duplicates - nothing can be done to those. */
@@ -1944,7 +1950,7 @@ export type PageFilter =
   | 'handed-in' | 'partly-handed-in' | 'sent-back' | 'signed-off'
 
 export type PageSort =
-  'idx' | 'filename' | 'dimensions' | 'status' | 'type' | 'layout' | 'lines' | 'checked' | 'confidence' | 'llm' | 'test'
+  'idx' | 'filename' | 'dimensions' | 'status' | 'type' | 'layout' | 'lines' | 'checked' | 'cer' | 'confidence' | 'llm' | 'test'
   | 'assignee' | 'review'
 
 export interface PageRowsQuery {

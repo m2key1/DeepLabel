@@ -5,7 +5,7 @@ import threading
 import time
 import unicodedata
 
-from app import caches, ingest, page_types, store
+from app import caches, ingest, page_errors, page_types, store
 
 # One row per live page with everything the table shows, pre-aggregated by page_id in CTEs
 # so each child table is scanned at most once per dataset instead of via correlated subqueries.
@@ -106,7 +106,10 @@ SELECT p.id, p.idx, p.filename, p.width, p.height, p.status,
            WHEN COALESCE(rv.sent_back, 0) = 1 THEN 'sent_back'
            WHEN COALESCE(asn.handed_in_count, 0) > 0 THEN 'partly_handed_in'
        END review,
-       rv.review_note review_note
+       rv.review_note review_note,
+       CAST(pe.char_errors AS REAL) / NULLIF(pe.chars, 0) cer,
+       CAST(pe.word_errors AS REAL) / NULLIF(pe.words, 0) wer,
+       COALESCE(pe.lines, 0) scored_lines
   FROM pages p
   JOIN jobs j ON j.id = p.job_id
   LEFT JOIN el_stats es ON es.page_id = p.id
@@ -115,6 +118,7 @@ SELECT p.id, p.idx, p.filename, p.width, p.height, p.status,
   LEFT JOIN reg_stats rs ON rs.page_id = p.id
   LEFT JOIN assign_stats asn ON asn.page_id = p.id
   LEFT JOIN rev_stats rv ON rv.page_id = p.id
+  LEFT JOIN page_errors pe ON pe.page_id = p.id
  WHERE p.job_id = :job_id
 """
 
@@ -176,6 +180,7 @@ SORTS = {
     'layout': 'layout_checked',
     'lines': 'lines_checked',
     'checked': 'CAST(lines_reviewed AS REAL) / NULLIF(lines_total, 0)',
+    'cer': 'cer',
     'confidence': 'min_confidence',
     'llm': 'llm_models',
     'test': 'is_test',
@@ -233,6 +238,8 @@ def fetch(conn: sqlite3.Connection, job_id: str, *, task: str, page_filter: str 
         raise BadQuery(f'filter must be one of {sorted(filters)}, or run:<id>')
     if sort not in SORTS:
         raise BadQuery(f'sort must be one of {sorted(SORTS)}')
+    if not ingest.is_tile_task(task):
+        page_errors.bring_up_to_date(conn, job_id)
     limit = max(1, min(limit, MAX_LIMIT))
     offset = max(0, offset)
 

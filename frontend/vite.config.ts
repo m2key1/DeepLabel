@@ -17,7 +17,7 @@ export default defineConfig({
               'src/components/augment/*.test.ts', 'src/components/users/*.test.ts', 'src/components/account/*.test.ts',
               'src/components/evaluation/*.test.ts', 'src/components/queue/*.test.ts', 'src/components/viewer/*.test.ts',
               'src/palette.test.ts', 'src/settings.test.ts', 'src/charNames.test.ts',
-              'src/lib/text.test.ts', 'src/lib/roles.test.ts', 'src/lib/season.test.ts', 'src/lib/entitySegments.test.ts', 'src/util.test.ts'],
+              'src/lib/text.test.ts', 'src/lib/roles.test.ts', 'src/lib/season.test.ts', 'src/lib/errorRate.test.ts', 'src/lib/entitySegments.test.ts', 'src/util.test.ts'],
     environment: 'node',
   },
 })

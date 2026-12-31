@@ -529,7 +529,10 @@ Press `e` to edit the page.
   **Dock** or by dragging it to the bottom edge, and drag its corner to resize it. Position
   and size are remembered.
 - The page header shows the live CER and WER of the OCR model against the lines people
-  have checked.
+  have checked. The dataset page shows both over all its checked lines, and its page table
+  has a sortable **CER** column (WER on hover) to find the worst pages. Every character
+  counts the same, so a full page weighs more than a title page. Text that was imported
+  rather than read by OCR does not count.
 
 ## Transcripts and exports
 

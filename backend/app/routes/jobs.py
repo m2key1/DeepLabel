@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from app import (blobs, caches, config, consensus, conventions, corpus, data_use, decode, deps, evaluator, geometry,
                  iiif, iiif_transcripts, imports, ingest, ingest_queue, jobs, keying, layout_shapes, layout_templates,
                  llm, map_classes, metadata, model_registry,
-                 page_rows, queue_eta, reading_order, recognize, registry, rights, rights_import, schemas, store,
+                 page_errors, page_rows, queue_eta, reading_order, recognize, registry, rights, rights_import, schemas, store,
                  trainer)
 from app.deps import (RESOURCE_ROLES, ROLE_NAMES, VISIBLE_JOB_IDS, WRITERS, belongs_to_workspace, can_access_job,
                       can_reach_group, current_user, get_db, get_user, normalize_resource_role,
@@ -883,6 +883,7 @@ def get_job(job_id: str, pages: bool = True, conn=Depends(get_db),
         return job
     # The table's own "Lines reviewed" chip, so the header and the chip cannot disagree.
     job['pages_checked'] = page_rows.counts(conn, job_id, task=job['task'])['lines-reviewed']
+    job['accuracy'] = page_errors.of_dataset(conn, job_id)
     if not pages:
         job.pop('pages', None)
         return job

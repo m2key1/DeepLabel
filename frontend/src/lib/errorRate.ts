@@ -9,6 +9,12 @@ export interface Reading {
   hypothesis: string
 }
 
+/** Whether a model read the line's text: a reading has a confidence, or found nothing. An
+ *  imported text has none, and would count as read without an error. The dataset's figure
+ *  goes by the same rule (backend/app/page_errors.py). */
+export const wasRead = ({ text, confidence }: { text: string | null; confidence: number | null }) =>
+  text !== null && (confidence !== null || text === '')
+
 function distance(a: ArrayLike<string>, b: ArrayLike<string>): number {
   if (a.length < b.length) [a, b] = [b, a]
   let previous = Array.from({ length: b.length + 1 }, (_, i) => i)

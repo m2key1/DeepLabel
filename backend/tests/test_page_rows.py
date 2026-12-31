@@ -81,6 +81,7 @@ def test_a_row_carries_what_the_table_shows(client):
         'llm_models': 0,
         'regions_total': 0, 'regions_checked': 0,
         'assignee': None, 'second_assignee': None, 'review': None, 'review_note': None,
+        'cer': 0.0, 'wer': 0.0, 'scored_lines': 2,
     }]
 
 

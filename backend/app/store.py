@@ -849,6 +849,16 @@ CREATE TABLE IF NOT EXISTS page_reviews (
     at TEXT NOT NULL,
     note TEXT
 );
+-- How far the OCR fell from the checked text of a page (#264): counted by page_errors.py when
+-- asked for, and thrown away by PAGE_ERRORS_LAPSE as soon as the page's text changes.
+CREATE TABLE IF NOT EXISTS page_errors (
+    page_id INTEGER PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,
+    lines INTEGER NOT NULL,
+    char_errors INTEGER NOT NULL,
+    chars INTEGER NOT NULL,
+    word_errors INTEGER NOT NULL,
+    words INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS group_assignees (
     group_id INTEGER NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
     username TEXT NOT NULL,
@@ -1200,7 +1210,7 @@ def _prepare_connection(conn: sqlite3.Connection, db_path: Path) -> sqlite3.Conn
         conn.execute('ALTER TABLE jobs ADD COLUMN keying_from_empty INTEGER NOT NULL DEFAULT 0')
     if 'folder_id' not in job_cols:
         conn.execute('ALTER TABLE jobs ADD COLUMN folder_id INTEGER REFERENCES folders(id) ON DELETE SET NULL')
-    for trigger in SIGN_OFF_LAPSES:
+    for trigger in (*SIGN_OFF_LAPSES, *PAGE_ERRORS_LAPSE):
         conn.execute(trigger)
     # Every way a text dataset comes to be - upload, import, IIIF - gives it its copy.
     conn.execute("CREATE TRIGGER IF NOT EXISTS jobs_page_types AFTER INSERT ON jobs WHEN NEW.task = 'text' "
@@ -1843,6 +1853,29 @@ SIGN_OFF_LAPSES = (
     "WHEN NEW.deleted = 0 AND NEW.kind != 'container' AND (OLD.deleted = 1 OR OLD.kind = 'container') "
     'AND EXISTS (SELECT 1 FROM lines WHERE element_id = NEW.id AND deleted = 0 AND checked = 0) '
     "BEGIN DELETE FROM page_reviews WHERE state = 'signed_off' AND page_id = NEW.page_id; END",
+)
+
+
+# A page's error counts are out of date once a checked line on it changes, comes or goes.
+# Triggers, for the same reason: no path writing lines has to remember them.
+def _errors_of(*elements: str) -> str:
+    return ('DELETE FROM page_errors WHERE page_id IN '
+            f"(SELECT page_id FROM elements WHERE id IN ({', '.join(elements)}))")
+
+
+PAGE_ERRORS_LAPSE = (
+    'CREATE TRIGGER IF NOT EXISTS page_errors_new_line AFTER INSERT ON lines WHEN NEW.checked = 1 '
+    f"BEGIN {_errors_of('NEW.element_id')}; END",
+    'CREATE TRIGGER IF NOT EXISTS page_errors_changed_line '
+    'AFTER UPDATE OF text, corrected_text, confidence, checked, check_source, deleted, element_id ON lines '
+    'WHEN OLD.checked = 1 OR NEW.checked = 1 '
+    f"BEGIN {_errors_of('OLD.element_id', 'NEW.element_id')}; END",
+    'CREATE TRIGGER IF NOT EXISTS page_errors_removed_line AFTER DELETE ON lines WHEN OLD.checked = 1 '
+    f"BEGIN {_errors_of('OLD.element_id')}; END",
+    'CREATE TRIGGER IF NOT EXISTS page_errors_changed_box AFTER UPDATE OF deleted, kind, page_id ON elements '
+    'BEGIN DELETE FROM page_errors WHERE page_id IN (OLD.page_id, NEW.page_id); END',
+    'CREATE TRIGGER IF NOT EXISTS page_errors_removed_box AFTER DELETE ON elements '
+    'BEGIN DELETE FROM page_errors WHERE page_id = OLD.page_id; END',
 )
 
 

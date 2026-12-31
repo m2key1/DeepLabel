@@ -103,6 +103,40 @@ test.describe('Scenario: working with a dataset', () => {
       await expect(cell).toHaveText('1/6')
     })
 
+  test('the dataset and each page say how far the OCR fell from the checked text (#264)', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('Dataset error rate'), 3)
+    const [first, second] = await jobPageIds(jobId)
+    await page.goto(`/jobs/${jobId}`)
+    const rate = page.getByTestId('job-error-rate')
+    const heading = page.getByRole('columnheader', { name: 'CER' })
+    await expect(page.getByTestId('job-review-count')).toBeVisible()
+    await expect(rate).toHaveCount(0)
+    await expect(heading).toHaveCount(0)
+
+    // Page 1: two wrong characters in 61, in two of 12 words. Page 2: a line of 20 characters
+    // and 4 words, checked as it was read. Page 3: nothing checked.
+    const lines = await pageLines(jobId, first)
+    await correctLine(lines[0].id, 'Sample Header line 1')
+    await correctLine(lines[1].id, 'Sample Header line X')
+    await correctLine(lines[2].id, 'Sample Header line 33')
+    await correctLine((await pageLines(jobId, second))[0].id, 'Sample Header line 1')
+    expect((await getJob(jobId)).accuracy).toEqual({ cer: 2 / 81, wer: 2 / 16, lines: 4 })
+
+    await page.reload()
+    await expect(rate).toHaveText('CER 2.47% WER 12.50%')
+    await expect(rate).toHaveAttribute('data-lines', '4')
+    const cells = page.locator('tbody td[data-col="cer"]')
+    await expect(cells).toHaveText(['3.28%', '0.00%', '-'])
+    await expect(cells.first().locator('span')).toHaveAttribute('title', 'WER 16.67% over 3 checked lines')
+
+    // A page with none stays last either way round.
+    await heading.click()
+    await expect(cells).toHaveText(['0.00%', '3.28%', '-'])
+    await heading.click()
+    await expect(heading).toHaveAttribute('aria-sort', 'descending')
+    await expect(cells).toHaveText(['3.28%', '0.00%', '-'])
+  })
+
   // Marking a selection that was already marked used to be a click that did nothing.
   test('the bulk review button undoes itself once the whole selection is reviewed', async ({ page }) => {
     const jobId = await seedMapJob(uniqueName('Bulk review'), 3)

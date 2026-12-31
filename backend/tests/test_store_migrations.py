@@ -232,6 +232,7 @@ class TestMigrations:
         'keying_ticks': ['line_id', 'username'],
         'page_assignees': ['page_id', 'username'],
         'page_reviews': ['at', 'by_user', 'note', 'page_id', 'state'],
+        'page_errors': ['page_id', 'lines', 'char_errors', 'chars', 'word_errors', 'words'],
         'recognition_caps': ['account', 'monthly_lines'],
         'recognition_requests': ['account', 'batches_done', 'created_at', 'error', 'fields', 'files', 'files_done',
                                  'finished_at', 'id', 'names', 'queued_at', 'route', 'started_at', 'status'],
@@ -2112,4 +2113,23 @@ def test_pages_content_hash_indexes_exist_and_page_filter_uses_them(tmp_path):
             f"EXPLAIN QUERY PLAN SELECT p.id FROM pages p WHERE p.job_id = 'j1' AND {train_snapshot.page_filter('p')}"))
     assert 'idx_pages_test_hash' in plan, plan
     assert 'NOT EXISTS' in train_snapshot.page_filter('p').upper()
+    conn.close()
+
+
+def test_a_database_from_before_page_errors_gains_the_table_and_its_triggers(tmp_path):
+    db = tmp_path / 'app.db'
+    store.connect(db).close()
+    raw = sqlite3.connect(db)
+    for (name,) in raw.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'page_errors_%'").fetchall():
+        raw.execute(f'DROP TRIGGER {name}')
+    raw.execute('DROP TABLE IF EXISTS page_errors')
+    raw.commit()
+    raw.close()
+
+    conn = store.connect(db)
+    assert cols(conn, 'page_errors') == {'page_id', 'lines', 'char_errors', 'chars', 'word_errors', 'words'}
+    assert {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' "
+                                           "AND name LIKE 'page_errors_%'")} == {
+        'page_errors_new_line', 'page_errors_changed_line', 'page_errors_removed_line',
+        'page_errors_changed_box', 'page_errors_removed_box'}
     conn.close()

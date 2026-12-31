@@ -128,7 +128,7 @@ import { fitRings, frameOf, moveRings, scaledFrame, turnRings } from '../lib/geo
 import { PAGE_VIEW, boxAttrs, inUnits, ringPoints, segmentAttrs } from '../lib/geometry/overlay'
 import { confStroke, elMinConf, profileStops } from '../lib/confidence'
 import { RegionLabel } from '../components/viewer/RegionLabel'
-import { errorRates, percent } from '../lib/errorRate'
+import { errorRates, percent, wasRead } from '../lib/errorRate'
 import { DECORATIVE, LINE_CLASS, isEditable } from '../lib/layoutClasses'
 import { composedEdit, displayed, sameText } from '../lib/text'
 import { useAuth } from '../auth'
@@ -705,7 +705,7 @@ export function PageViewerPage() {
   // to contribute. Recomputed from the lines in hand, so a correction moves it at once.
   const accuracy = useMemo(
     () => errorRates(pageLines
-      .filter((l) => l.checked && l.check_source !== 'llm' && l.text !== null)
+      .filter((l) => l.checked && l.check_source !== 'llm' && wasRead(l))
       .map((l) => ({ reference: l.corrected_text ?? l.text ?? '', hypothesis: l.text ?? '' }))),
     [pageLines],
   )

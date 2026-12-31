@@ -120,6 +120,7 @@ import { menuTrigger, useDismiss } from '../components/ui/menu'
 import { useAutoClear } from '../messages'
 import { Check, Select } from '../components/ui/Field'
 import { usePolling } from '../hooks/usePolling'
+import { percent } from '../lib/errorRate'
 import { reaches } from '../lib/roles'
 import { cardChrome, popoverChrome } from '../components/ui/Card'
 
@@ -130,7 +131,7 @@ const PHASE_LABELS: Record<PagePhase, string> = {
   ocr: 'A re-read',
 }
 
-type SortKey = 'idx' | 'filename' | 'assignee' | 'review' | 'dimensions' | 'status' | 'type' | 'layout' | 'lines' | 'checked' | 'confidence'
+type SortKey = 'idx' | 'filename' | 'assignee' | 'review' | 'dimensions' | 'status' | 'type' | 'layout' | 'lines' | 'checked' | 'cer' | 'confidence'
   | 'llm' | 'regions' | 'test'
 
 // Why a page is left out of the work, on hover over its status.
@@ -234,14 +235,17 @@ const TEXT_COLUMNS: Column[] = [
   { key: 'layout', label: 'Layout', title: 'Marked layout complete - auto-exported as a COCO layout dataset' },
   { key: 'lines', label: 'Lines', title: 'Marked lines complete - used to train line detection' },
   { key: 'checked', label: 'OCR checked', title: 'Lines whose text has been reviewed' },
+  { key: 'cer', label: 'CER', title: 'Characters the OCR got wrong, against the checked lines; WER on hover' },
   { key: 'confidence', label: 'Confidence', title: 'Worst / average line confidence' },
   { key: 'llm', label: 'LLM', title: 'Language models holding a reading of this page' },
   { key: 'test', label: 'Test', title: TEST_PAGE_MEANING },
 ]
 
 // A page's size says least about its work, so it is the column a window narrower than a
-// laptop's goes without, to keep the rest of the row in its card.
-const narrowHidden = (key: SortKey) => (key === 'dimensions' ? 'max-lg:hidden' : '')
+// laptop's goes without, to keep the rest of the row in its card. With the CER beside the
+// preview, a laptop's goes without it too.
+const narrowHidden = (key: SortKey, withCer: boolean) =>
+  (key !== 'dimensions' ? '' : withCer ? 'max-2xl:hidden' : 'max-lg:hidden')
 
 // Without a layout there is nothing to mark complete, and the review unit is the line.
 const NO_LAYOUT_COLUMNS: Column[] = TEXT_COLUMNS
@@ -504,7 +508,8 @@ function JobDetailView({ jobId }: { jobId: string }) {
   const assignmentsInUse = 'unassigned' in chipCounts && chipCounts.unassigned < (chipCounts.all ?? 0)
   const reviewsInUse = ['handed-in', 'sent-back', 'signed-off'].some((key) => (chipCounts[key as PageFilter] ?? 0) > 0)
   const columns = available.filter((c) => !hiddenColumns.includes(c.key) && (c.key !== 'type' || typesInUse)
-    && (c.key !== 'assignee' || assignmentsInUse) && (c.key !== 'review' || reviewsInUse))
+    && (c.key !== 'assignee' || assignmentsInUse) && (c.key !== 'review' || reviewsInUse)
+    && (c.key !== 'cer' || !!job?.accuracy))
 
   const startReview = () =>
     review?.total && navigate(`/jobs/${jobId}/pages/${review.lines[0].page_id}?review=${maxConf}`)
@@ -1091,6 +1096,15 @@ function JobDetailView({ jobId }: { jobId: string }) {
           </span>
         ) : null
       }
+      case 'cer':
+        return typeof page.cer === 'number' ? (
+          <span className="tabular-nums text-ink-muted"
+                title={`WER ${percent(page.wer ?? 0)} over ${plural(page.scored_lines ?? 0, 'checked line')}`}>
+            {percent(page.cer)}
+          </span>
+        ) : (
+          <span className="text-ink-subtle">-</span>
+        )
       case 'confidence':
         return page.min_confidence !== null ? (
           <span className="inline-flex items-center gap-1 whitespace-nowrap">
@@ -1462,6 +1476,15 @@ function JobDetailView({ jobId }: { jobId: string }) {
           <div className="contents phone:flex phone:w-full phone:items-center phone:gap-1.5 phone:overflow-x-auto phone:no-scrollbar pointer-coarse:*:min-h-9">
           <ReviewProgress done={job.pages_checked ?? 0} total={(isMap ? job.tiles_total : job.pages_live) ?? 0}
                           unit={isMap ? 'tiles reviewed' : 'pages with every line checked'} />
+          {job.accuracy && (
+            <Badge data-testid="job-error-rate" tone="neutral"
+                   data-cer={job.accuracy.cer.toFixed(4)} data-wer={job.accuracy.wer.toFixed(4)} data-lines={job.accuracy.lines}
+                   title={`What the OCR got wrong, over every character of the ${plural(job.accuracy.lines, 'line')} it read and people `
+                     + 'checked in this dataset. Lines language models checked among themselves do not count.'}
+                   value={percent(job.accuracy.wer)}>
+              CER <span className="font-mono text-[11px] tabular-nums text-ink">{percent(job.accuracy.cer)}</span> WER
+            </Badge>
+          )}
           <RightsChip jobId={jobId} status={job.rights_status ?? null} canEdit={canWork}
                       isOwner={job.owner === user} fromIiif={!!job.iiif_source}
                       onChanged={(status) => setJob((p) => (p ? { ...p, rights_status: status } : p))} />
@@ -1840,7 +1863,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
                     aria-sort={sort.key === col.key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}
                     className={`cursor-pointer select-none whitespace-nowrap px-3 py-2 font-medium ${
                       sort.key === col.key ? 'text-accent-ink' : ''
-                    } ${col.key === 'idx' ? PIN.number : ''} ${narrowHidden(col.key)}`}
+                    } ${col.key === 'idx' ? PIN.number : ''} ${narrowHidden(col.key, !!job.accuracy)}`}
                   >
                     {col.label} {sort.key === col.key ? (sort.dir === 1 ? '↑' : '↓') : ''}
                   </th>
@@ -1899,7 +1922,7 @@ function JobDetailView({ jobId }: { jobId: string }) {
                       key={col.key}
                       data-col={col.key}
                       className={col.key === 'filename' ? 'max-w-0 truncate px-3 py-1 max-md:min-w-36'
-                        : `whitespace-nowrap px-3 py-1 ${col.key === 'idx' ? PIN.number : ''} ${narrowHidden(col.key)}`}
+                        : `whitespace-nowrap px-3 py-1 ${col.key === 'idx' ? PIN.number : ''} ${narrowHidden(col.key, !!job.accuracy)}`}
                     >
                       {renderCell(col.key, page)}
                     </td>
