@@ -1091,6 +1091,8 @@ export interface AppSettings {
    *  session only; this is what a freshly opened page shows. */
   page_overlays: PageOverlays
   line_fill: LineFill
+  /** Shapes close to the one being drawn or reshaped step back in the editors. */
+  dim_nearby: boolean
   /** Groups folded shut on the dataset list, by id and 'ungrouped'. Kept with the account
    *  rather than the browser, so a list tidied on one machine opens tidy on the next. */
   /** Folded sections of the dataset list: workspaces by id, folders as `folder:<id>`. */

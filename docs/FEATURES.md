@@ -429,10 +429,13 @@ beside it.
 Press `e` to edit the page.
 
 - **Select** (`v`): click to pick a box or line, drag to move it. Shift-click or Shift-drag
-  to select several.
-- With several lines or boxes selected, a class's digit (or its button on the rail) draws a
-  box of that class tightly around them, in that class's pen shape. The lines go into it
-  unless a smaller box already holds them, so this is the quickest way to box the lines of
+  to select several. The selection box takes every line it touches, and a layout box only when it is fully
+  inside; what it will take lights up while you drag. A click on an empty spot clears the
+  selection.
+- With one line, or several lines or boxes selected, a class's digit (or its button on the
+  rail) draws a box of that class tightly around them, in that class's pen shape. With the
+  Draw tool a single selected line is left alone and the digit only picks the class. The
+  lines go into the box unless a smaller one already holds them, so this is the quickest way to box the lines of
   a page that skipped layout, or to put a Column or Table around boxes.
 - **Draw** (`d`): pick a class on the rail (or press its digit) and drag a box, or click
   two corners. Draw a text line in three clicks: start of the line, its end, then its
@@ -457,6 +460,11 @@ Press `e` to edit the page.
   each move, scale or turn is one undo step.
 - **Erase** (Shift+E): sweep away line corners with a brush. Lines you or others have
   checked are skipped unless you hold Shift.
+- **Only this shape** (`f`, page and map editor): hides every shape but the one you draw or
+  have selected. A tap switches it on until the next tap; holding the key shows it only until
+  you let go. Hidden shapes cannot be picked or changed.
+- While you draw or reshape, the shapes close by lose their fill and label and keep a faint
+  outline. **Dim nearby shapes while drawing** in your settings switches this off.
 - Hold Space, Alt or the mouse wheel button for the hand tool; a drawing in progress waits
   and carries on after.
 - In edit mode, Layout and Lines in the top bar are the class eyes in the left panel: Lines
@@ -1094,6 +1102,11 @@ in Authentik, which nobody has to see or visit.
 Every shortcut can be changed under Settings, where a keyboard shows which keys each part
 of the app uses, with or without Shift. Click a key to give it a command, or use the list
 below it. Some commands (navigation, theme) start unbound.
+
+A key runs one command: giving it to another takes it off the first, and a key you chose
+yourself wins over a new default. Only the page viewer and the map editor, which are never
+open together, can use the same key for different things. Keys with a fixed use (digits,
+arrows, Enter, undo and the like) cannot be bound.
 
 | Where | Key | Action |
 |---|---|---|

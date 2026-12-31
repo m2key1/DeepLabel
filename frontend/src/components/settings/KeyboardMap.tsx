@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { HOTKEY_ACTIONS, SCOPE_LABEL, scopeOf, type HotkeyScope } from '../../settings'
+import { HOTKEY_ACTIONS, SCOPE_LABEL, fixedUse, scopeOf, type HotkeyScope } from '../../settings'
 import { popoverChrome } from '../ui/Card'
 import { useDismiss } from '../ui/menu'
 
@@ -60,6 +60,18 @@ export function KeyboardMap({ scopes, hotkeys, onBind }: {
           {ROWS.map((row, r) => row.map((key, k) => {
             const { here, elsewhere } = holder(key)
             const shown = here ?? elsewhere
+            const fixed = fixedUse(comboOf(key))
+            if (fixed) {
+              return (
+                <button key={key} type="button" disabled data-testid="keyboard-key" data-key={comboOf(key)}
+                        aria-label={`${comboOf(key).toUpperCase()}: always ${fixed}`} title={`Always ${fixed}`}
+                        style={{ gridRow: r + 1, gridColumn: `${1 + r + 4 * k} / span 4` }}
+                        className="mx-0.5 flex h-14 min-w-0 flex-col rounded-md border border-line bg-raised px-1.5 pt-1 text-left text-ink-subtle">
+                  <span className="font-mono text-[11px] leading-none">{key.toUpperCase()}</span>
+                  <span className="mt-auto mb-1 line-clamp-2 break-words text-[10px] leading-[1.15]">{fixed}</span>
+                </button>
+              )
+            }
             return (
               <button key={key} type="button" data-testid="keyboard-key" data-key={comboOf(key)} data-command={here}
                       aria-label={`${comboOf(key).toUpperCase()}: ${here ? label(here) : elsewhere ? `${label(elsewhere)} (${SCOPE_LABEL[scopeOf(elsewhere)]})` : 'free'}`}

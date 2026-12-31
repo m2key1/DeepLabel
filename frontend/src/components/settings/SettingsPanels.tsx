@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import {
-  HOTKEY_ACTIONS, HOTKEY_SCOPES, PAGE_OVERLAYS, SCOPE_LABEL, comboLabel, commandsFor, eventCombo, evictedBy, scopeOf, useSettings,
+  HOTKEY_ACTIONS, HOTKEY_SCOPES, PAGE_OVERLAYS, SCOPE_LABEL, comboLabel, commandsFor, eventCombo, evictedBy, fixedUse, scopeOf, useSettings,
 } from '../../settings'
 import { useAuth } from '../../auth'
 import { ApiTokens } from '../ApiTokens'
@@ -22,8 +22,13 @@ export interface SettingsPanel {
 /** Your own settings, one panel each, shown as tabs on your profile. */
 export function useSettingsPanels(): SettingsPanel[] {
   const { can } = useAuth()
-  const { hotkeys, pageOverlays, lineFill, shareActivity, showActivity, save } = useSettings()
+  const { hotkeys, pageOverlays, lineFill, dimNearby, shareActivity, showActivity, save } = useSettings()
   const [capturing, setCapturing] = useState<string | null>(null)
+  const [refused, setRefused] = useState<string | null>(null)
+  const capture = (id: string | null) => {
+    setCapturing(id)
+    setRefused(null)
+  }
   // A combo runs one command wherever the two could both be on screen, so binding it
   // here takes it off whatever held it there - otherwise the same key would fire two
   // things and the loser would look broken. The page viewer and the map editor never
@@ -32,7 +37,7 @@ export function useSettingsPanels(): SettingsPanel[] {
     const next = { ...hotkeys, [id]: combo }
     for (const taken of evictedBy(hotkeys, id, combo)) next[taken] = ''
     save({ hotkeys: next })
-    setCapturing(null)
+    capture(null)
   }
   const label = (id: string) => HOTKEY_ACTIONS.find((a) => a.id === id)?.label ?? id
   const sharedWith = (id: string) =>
@@ -97,6 +102,16 @@ export function useSettingsPanels(): SettingsPanel[] {
             className="w-fit"
           />
         </div>
+        <div className="mt-4 border-t border-line pt-3 text-sm">
+          <CheckField
+            data-testid="dim-nearby"
+            checked={dimNearby}
+            onChange={(on) => save({ dim_nearby: on })}
+            label="Dim nearby shapes while drawing"
+            help="While you draw or reshape in an editor, the shapes close by lose their fill and label and
+                  keep a faint outline."
+          />
+        </div>
       </Section>
     ) },
     { id: 'keys', label: 'Keyboard shortcuts', node: (
@@ -114,8 +129,9 @@ export function useSettingsPanels(): SettingsPanel[] {
         <p className="mb-3 text-xs text-ink-muted">
           Click a shortcut, then press the key - hold Shift, Ctrl, Alt, or ⌘ to bind a combo. Esc
           cancels, and × takes a key off again. Most commands start unbound; binding a key that is
-          already taken moves it, unless the two can never be on screen together. A command only
-          answers on a page that offers it.
+          already taken moves it, unless the two can never be on screen together. Keys with a fixed
+          use, such as the digits and the arrows, cannot be bound. A command only answers on a page
+          that offers it.
         </p>
         <KeyboardMap scopes={HOTKEY_SCOPES} hotkeys={hotkeys} onBind={rebind} />
         <div className="space-y-4">
@@ -133,19 +149,27 @@ export function useSettingsPanels(): SettingsPanel[] {
                           also {SCOPE_LABEL[scopeOf(other)]}: {label(other)}
                         </span>
                       ))}
+                      {capturing === a.id && refused && (
+                        <span role="alert" className="block text-xs text-danger">
+                          That key always {refused}. Press another one.
+                        </span>
+                      )}
                     </span>
                     <div className="flex shrink-0 items-center gap-1">
                       <button
                         data-testid="hotkey-bind"
                         data-capture-keys=""
-                        onClick={() => setCapturing(a.id)}
-                        onBlur={() => setCapturing((c) => (c === a.id ? null : c))}
+                        onClick={() => capture(a.id)}
+                        onBlur={() => { if (capturing === a.id) capture(null) }}
                         onKeyDown={(e) => {
                           if (capturing !== a.id) return
                           e.preventDefault()
-                          if (e.key === 'Escape') return setCapturing(null)
+                          if (e.key === 'Escape') return capture(null)
                           const combo = eventCombo(e.nativeEvent)
-                          if (combo) rebind(a.id, combo)
+                          if (!combo) return
+                          const use = fixedUse(combo)
+                          if (use) setRefused(use)
+                          else rebind(a.id, combo)
                         }}
                         className={`${keyBtn} ${capturing === a.id ? 'border-accent text-accent-ink' : ''}`}
                       >

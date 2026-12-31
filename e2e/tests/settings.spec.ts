@@ -526,7 +526,7 @@ test.describe('Scenario: putting keys on the buttons', () => {
     const free = map.locator('[data-testid="keyboard-key"][data-key="b"]')
     await free.click()
     const list = page.getByTestId('keyboard-key-commands')
-    await expect(list.getByTestId('keyboard-key-command')).toHaveCount(10)
+    await expect(list.getByTestId('keyboard-key-command')).toHaveCount(11)
     const last = list.locator('[data-testid="keyboard-key-command"][data-command="nextPage"]')
     await last.scrollIntoViewIfNeeded()
     await expect(last).toBeInViewport()
@@ -574,6 +574,45 @@ test.describe('Scenario: putting keys on the buttons', () => {
     await ready(page, '/')
     await page.keyboard.press('F7')
     await expect(page).toHaveURL(/\/people\/dev$/)
+  })
+
+  test('a saved key wins over a default on the same key', async ({ page }) => {
+    const before = await bindings(page)()
+    try {
+      // D draws by default; this person had put the hand on it before that default existed.
+      await page.request.patch('/api/settings', { data: { hotkeys: { toolHand: 'd' } } })
+      await page.goto('/settings?section=keys')
+      await expect(row(page, 'toolHand').getByTestId('hotkey-bind')).toHaveText('D')
+      await expect(row(page, 'toolDraw').getByTestId('hotkey-bind')).toHaveText('-')
+      await expect(row(page, 'toolSelect').getByTestId('hotkey-bind')).toHaveText('V')
+    } finally {
+      await page.request.patch('/api/settings', { data: { hotkeys: before } })
+    }
+  })
+
+  test('a key with a fixed use cannot be bound', async ({ page }) => {
+    const before = await bindings(page)()
+    try {
+      await page.request.patch('/api/settings', { data: { hotkeys: {} } })
+      await page.goto('/settings?section=keys')
+      const hand = row(page, 'toolHand')
+      await bind(page, 'toolHand', '1')
+      await expect(hand.getByRole('alert')).toHaveText('That key always picks a class. Press another one.')
+      await page.keyboard.press('Control+z')
+      await expect(hand.getByRole('alert')).toHaveText('That key always undoes or redoes. Press another one.')
+
+      // Still waiting for a key: a free one is taken, and is the only thing saved.
+      await page.keyboard.press('b')
+      await expect(hand.getByTestId('hotkey-bind')).toHaveText('B')
+      await expect(hand.getByRole('alert')).toHaveCount(0)
+      await expect.poll(bindings(page)).toMatchObject({ toolHand: 'b' })
+
+      const map = page.getByTestId('keyboard-map')
+      await expect(map.locator('[data-testid="keyboard-key"][data-key="1"]')).toBeDisabled()
+      await expect(map.locator('[data-testid="keyboard-key"][data-key="b"]')).toBeEnabled()
+    } finally {
+      await page.request.patch('/api/settings', { data: { hotkeys: before } })
+    }
   })
 
   test('the page viewer and the map editor may put one key on different things', async ({ page }) => {

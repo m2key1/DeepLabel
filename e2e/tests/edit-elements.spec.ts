@@ -800,3 +800,73 @@ test.describe('Scenario: letting go of a selection with the select tool', () => 
     expect(await elements(jobId, pageId)).toEqual(before)
   })
 })
+
+test.describe('Scenario: picking and boxing text lines', () => {
+  const bounds = (polygon: number[][]) => {
+    const [xs, ys] = [polygon.map((p) => p[0]), polygon.map((p) => p[1])]
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+  }
+  const picked = (page: import('@playwright/test').Page) => page.locator('[data-testid="line-poly"][data-merged]')
+
+  test('the selection box takes every line it touches, lit up while dragging, and no box around them (#260)', async ({ page }) => {
+    const { jobId, pageId } = await seedEditor(page)
+    const before = await elements(jobId, pageId)
+    const inParagraph = (await getPageDetail(jobId, pageId)).elements
+      .find((e: Element) => e.class_name === 'Paragraph').lines as { id: number; polygon: number[][] }[]
+    const [first, second] = [...inParagraph].sort((a, b) => bounds(a.polygon)[1] - bounds(b.polygon)[1])
+    const [left, top] = bounds(first.polygon)
+    const [, , right, bottom] = bounds(second.polygon)
+    const middle = (left + right) / 2
+    // A narrow strip across two lines, reaching past neither end of them.
+    const from = await toPixels(page, [middle - 0.03, top + 0.005])
+    const to = await toPixels(page, [middle + 0.03, bottom - 0.005])
+
+    await page.keyboard.down('Shift')
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(to.x, to.y, { steps: 6 })
+    await expect(page.locator('[data-testid="line-poly"][data-caught]')).toHaveCount(2)
+    await expect(picked(page)).toHaveCount(0)
+    await page.mouse.up()
+    await page.keyboard.up('Shift')
+
+    await expect(picked(page)).toHaveCount(2)
+    expect(await picked(page).evaluateAll((els) => els.map((el) => Number(el.getAttribute('data-id'))).sort((a, b) => a - b)))
+      .toEqual([first.id, second.id].sort((a, b) => a - b))
+    await expect(page.locator('[data-testid="region-box"][data-merged]')).toHaveCount(0)
+    await expect(page.locator('[data-caught]')).toHaveCount(0)
+    expect(await elements(jobId, pageId)).toEqual(before)
+  })
+
+  test('with the Select tool a class key boxes one selected line; with the Draw tool it only loads the pen (#261)', async ({ page }) => {
+    const jobId = await seedJobWithoutLayout(uniqueName('Boxing a header'))
+    const [pageId] = await jobPageIds(jobId)
+    const boxes = async () => (await elements(jobId, pageId)).filter((e) => e.kind === 'content')
+    const line = [...await pageLines(jobId, pageId)].sort((a, b) => bounds(a.polygon)[1] - bounds(b.polygon)[1])[0]
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    const pen = page.locator('[data-testid="pen-pill"][data-class="Header"]')
+    const digit = (await pen.getAttribute('title'))!
+    expect(digit).toMatch(/^[0-9]$/)
+
+    await clickAt(page, center(line.polygon as [number, number][]))
+    await expect(page.getByTestId('line-vertex-handle')).toHaveCount(4)
+    await expect(page.getByText('drag to edit · a class key boxes this line · s split · Entf delete · Esc clears')).toBeVisible()
+    await page.keyboard.press('d')
+    await page.keyboard.press(digit)
+    await expect(pen).toHaveAttribute('aria-pressed', 'true')
+    expect(await boxes()).toEqual([])
+
+    await page.keyboard.press('v')
+    await expect(page.getByTestId('line-vertex-handle')).toHaveCount(4)
+    await page.keyboard.press(digit)
+    await expect.poll(async () => (await boxes()).map((e) => e.class_name)).toEqual(['Header'])
+    const [drawn] = await boxes()
+    drawn.bbox.forEach((v, i) => expect(v).toBeCloseTo(bounds(line.polygon)[i], 3))
+    const held = (await getPageDetail(jobId, pageId)).elements.find((e: Element) => e.class_name === 'Header').lines
+    expect(held.map((l: { id: number }) => l.id)).toEqual([line.id])
+
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(boxes).toEqual([])
+  })
+})

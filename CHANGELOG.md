@@ -15,6 +15,10 @@ the version in the app's footer opens.
 - The owner of a published LLM connection sees who read how many pages with it each month, and can
   set a monthly page limit (#252).
 - A dataset's pages can be searched by name or number (#255).
+- `F` in the page and map editors shows only the shape being drawn or selected: tap or hold (#257).
+- Shapes close to the one being drawn or reshaped fade to an outline; a setting switches it off
+  (#258).
+- A class key boxes a single selected line, as it does several (#261).
 
 ### Changed
 
@@ -22,6 +26,9 @@ the version in the app's footer opens.
   image size as a choice, and says when a key is sent unencrypted and who pays for reading (#251).
 - The dataset table stays a table in a narrow window, with compact rows, instead of switching to
   cards; a phone still starts with cards and can show rows (#254).
+- The selection box in the page editor takes lines it touches; boxes still have to be inside (#260).
+- One key can no longer run two commands: your own key wins over a new default, and keys with a fixed
+  use, such as the digits, cannot be bound.
 
 ### Fixed
 

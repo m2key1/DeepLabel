@@ -90,6 +90,8 @@ import { FINGER_SLOP_PX, coalescedPointers, isDrawPointer, isPenEraser, mergeMod
 import { useImageSurface } from '../hooks/useImageSurface'
 import { fingerWords, useFingerDraws } from '../hooks/useFingerDraws'
 import { usePointerDrag } from '../hooks/usePointerDrag'
+import { useFocusKey } from '../hooks/useFocusKey'
+import { FocusNote } from '../editor/FocusNote'
 import { inNextFrame } from '../hooks/nextFrame'
 import { usePolling } from '../hooks/usePolling'
 import { spanOf, useEditHistory } from '../editor/useEditHistory'
@@ -121,6 +123,7 @@ import type { ElementShape } from '../lib/geometry/elementShape'
 import {
   acrossQuad, angleAround, angledQuad, bigEnough, boxRing, containingStack, cropAxis, cropPlan, dropVertex, lineBox, linesAt, minAreaQuad, moveBbox, moveEdge, moveEdgeFree, movePoly, orderBbox, polyBigEnough, polygonCrossing, quadAngle, quadCrossing, resizeBbox, resizeQuadCorner, rotateHandleAnchor, rotatePoly, splitLongSides, splitSide, turnedAbout,
 } from '../lib/geometry/quad'
+import { DIMMED_OPACITY, NEAR_PX, boundsNear, ringTouchesBox } from '../lib/geometry/near'
 import { fitRings, frameOf, moveRings, scaledFrame, turnRings } from '../lib/geometry/group'
 import { PAGE_VIEW, boxAttrs, inUnits, ringPoints, segmentAttrs } from '../lib/geometry/overlay'
 import { confStroke, elMinConf, profileStops } from '../lib/confidence'
@@ -276,6 +279,7 @@ const ELEMENT_PENS: Record<ElementShape, { label: string; hint: string; editHint
 export function PageViewerPage() {
   const { canEdit: mayEdit, user } = useAuth()
   const { hotkeys: hk, keyboard: vkbd, keyboardMode, keyboardSource, pageOverlays, lineFill: lineFillChoice,
+          dimNearby,
           save: saveSettings } = useSettings()
   const { id, pageId } = useParams<{ id: string; pageId: string }>()
   const jobId = id!
@@ -730,13 +734,27 @@ export function PageViewerPage() {
     () => (page?.elements ?? []).filter((e) => e.kind === 'orphan').reduce((n, e) => n + e.lines.length, 0),
     [page],
   )
-  const visibleLines = useMemo(() => {
+  const unhiddenLines = useMemo(() => {
     if (hidden.has(LINE_CLASS)) return []
     if (hiddenEls.size === 0) return pageLines
     const hiddenLineIds = new Set(
       (page?.elements ?? []).filter((e) => hiddenEls.has(e.id)).flatMap((e) => e.lines.map((l) => l.id)))
     return pageLines.filter((l) => !hiddenLineIds.has(l.id))
   }, [hidden, hiddenEls, page, pageLines])
+  // With the focus key on, the scan holds the shape being worked on and nothing else: what
+  // is not drawn is not hit, swept or erased either.
+  const [focusing, setFocusing] = useFocusKey(hk.focusShape, editing)
+  const drafting = !!(lineDraft || boxDraft || polyDraft) || dragView?.mode === 'new' || dragView?.mode === 'lside'
+  const inHand = useCallback((kind: 'element' | 'line', id: number) => !drafting && (
+    (selKind === kind && id === (kind === 'element' ? selectedId : activeLine))
+    || (mergeKind.current === kind && mergeSet.has(id))
+  ), [drafting, selKind, selectedId, activeLine, mergeSet])
+  const visibleLines = useMemo(
+    () => (focusing ? unhiddenLines.filter((l) => inHand('line', l.id)) : unhiddenLines),
+    [focusing, unhiddenLines, inHand])
+  const visibleElements = useMemo(
+    () => (focusing ? selectable.filter((el) => inHand('element', el.id)) : selectable),
+    [focusing, selectable, inHand])
   // The brush takes exactly what is drawn: a line on the scan can be swept whatever its
   // region's class, and one the eye has taken off cannot.
   const drawnLineIds = useMemo(() => new Set(visibleLines.map((l) => l.id)), [visibleLines])
@@ -1389,11 +1407,17 @@ export function PageViewerPage() {
     selectNewBox(temp)
   }
 
-  // A class loads the pen for the next stroke, or with a set gathered, boxes the set. The
-  // selected box is reclassed from its own control. Null is the Select tool.
+  // A class loads the pen for the next stroke, or boxes what is selected: a gathered set, or
+  // with the Select tool a single line. The selected box is reclassed from its own control.
+  // Null is the Select tool.
+  const boxesLine = editing && tool === 'select' && selKind === 'line' && activeLine !== null
   const pickClass = (className: string | null) => {
     if (className !== null && className !== LINE_CLASS && editing && mergeSet.size) {
       commitWrap(className, mergeKind.current, [...mergeSet])
+      return
+    }
+    if (className !== null && className !== LINE_CLASS && boxesLine) {
+      commitWrap(className, 'line', [activeLine!])
       return
     }
     if (className === null) {
@@ -1786,7 +1810,7 @@ export function PageViewerPage() {
   type Hit = { kind: 'element' | 'line'; id: number }
   const combinedStack = ([x, y]: [number, number]): Hit[] => {
     const area = (b: number[]) => (b[2] - b[0]) * (b[3] - b[1])
-    const els = containingStack(selectable, x, y, outlines).map((e) => ({ kind: 'element' as const, id: e.id, a: area(e.bbox) }))
+    const els = containingStack(visibleElements, x, y, outlines).map((e) => ({ kind: 'element' as const, id: e.id, a: area(e.bbox) }))
     const lns = linesAt(visibleLines, x, y).map((l) => {
       const ys = l.polygon.map((p) => p[1])
       return { kind: 'line' as const, id: l.id, a: area([polyMinX(l.polygon), Math.min(...ys), polyMaxX(l.polygon), Math.max(...ys)]) }
@@ -1888,16 +1912,21 @@ export function PageViewerPage() {
   // Everything the lasso caught: only what is on screen, so a hidden class cannot be
   // swept up and deleted unseen. The set stays homogeneous - the kind already being
   // worked on wins, and the other is taken only when that kind caught nothing.
-  const selectWithin = (box: Bbox) => {
+  // A line runs across its whole column, so touching it is enough; a box has to be fully
+  // inside, or a drag over a few lines would take the box around them.
+  const caughtBy = (box: Bbox) => {
     const [x0, y0, x1, y1] = box
-    const inside = (bx: number, by: number) => bx >= x0 && bx <= x1 && by >= y0 && by <= y1
-    const els = selectable.filter(
-      (el) => inside(el.bbox[0], el.bbox[1]) && inside(el.bbox[2], el.bbox[3])).map((el) => el.id)
-    const lns = visibleLines.filter(
-      (l) => l.polygon.every(([px, py]) => inside(px, py))).map((l) => l.id)
+    const els = visibleElements.filter(
+      ({ bbox }) => bbox[0] >= x0 && bbox[1] >= y0 && bbox[2] <= x1 && bbox[3] <= y1).map((el) => el.id)
+    const lns = visibleLines.filter((l) => ringTouchesBox(l.polygon, box)).map((l) => l.id)
     const [kind, ids] = selKind === 'line'
       ? (lns.length ? ['line', lns] as const : ['element', els] as const)
       : (els.length ? ['element', els] as const : ['line', lns] as const)
+    return { kind, ids }
+  }
+
+  const selectWithin = (box: Bbox) => {
+    const { kind, ids } = caughtBy(box)
     mergeKind.current = kind
     setMergeSet(new Set(ids))
   }
@@ -2882,13 +2911,14 @@ export function PageViewerPage() {
     const liveBox = dragView && (dragView.mode === 'move' || dragView.mode === 'resize') ? dragView : null
     // An element with an outline is reshaped like a line, by corners and sides; one
     // without is a box with its eight handles.
-    const box = curEl && !curOutlined ? (liveBox && liveBox.id === curEl.id ? liveBox.bbox : curEl.bbox) : null
+    const putAside = focusing && drafting
+    const box = curEl && !curOutlined && !putAside ? (liveBox && liveBox.id === curEl.id ? liveBox.bbox : curEl.bbox) : null
     const livePoly =
       dragView && (dragView.mode === 'lvertex' || dragView.mode === 'ledge' || dragView.mode === 'lmove'
                    || dragView.mode === 'lrotate')
         ? dragView
         : null
-    const edited: { of: Outlined; id: number; ring: Ring } | null = curLine
+    const edited: { of: Outlined; id: number; ring: Ring } | null = putAside ? null : curLine
       ? { of: 'line', id: curLine.id, ring: curLine.polygon }
       : curOutlined ? { of: 'element', id: curOutlined.id, ring: curOutlined.polygon! } : null
     const poly = edited
@@ -2947,6 +2977,18 @@ export function PageViewerPage() {
     const frameTurn = frameRing && groupTurns ? rotateHandleAnchor(frameRing, aspect) : null
     const groupLive = new Map(groupDrag ? groupDrag.shapes.map((s) => [`${s.kind}${s.id}`, s.ring]) : [])
     const singleShown = handlesShown && !grouped
+    const caught = lassoBox && caughtBy(lassoBox)
+    const isCaught = (kind: 'element' | 'line', id: number) => caught?.kind === kind && caught.ids.includes(id)
+    // What is being drawn or reshaped, by its bounds: the shapes close to it step back so
+    // that the ink they cover can be seen.
+    const working: Bbox | null = !dimNearby ? null
+      : drawBox ?? liveBox?.bbox
+        ?? (livePoly ? frameOf([livePoly.poly]) : groupDrag ? frameOf(groupDrag.shapes.map((s) => s.ring))
+          : draftQuad ? frameOf([draftQuad]) : draftSide ? frameOf([draftSide]) : draftPoly ? frameOf([draftPoly]) : null)
+    const nearX = NEAR_PX / screenDistance([0, 0], [1, 0])
+    const nearY = NEAR_PX / screenDistance([0, 0], [0, 1])
+    const dims = (kind: 'element' | 'line', id: number, bounds: () => Bbox) =>
+      !!working && !inHand(kind, id) && boundsNear(bounds(), working, nearX, nearY)
     return (
       <div
         className="absolute inset-0 select-none"
@@ -2980,7 +3022,9 @@ export function PageViewerPage() {
         }}
       >
         <svg viewBox={PAGE_VIEW} preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
-          {selectable.map((el) => {
+          {visibleElements.map((el) => {
+            const dimmed = dims('element', el.id, () => el.bbox)
+            const picked = inMerge('element', el.id) || isCaught('element', el.id)
             const ghost = ((!!liveBox || (!!livePoly && livePoly.of === 'element')) && curEl?.id === el.id)
               || groupLive.has(`element${el.id}`)
             const sel = (selKind === 'element' && el.id === selectedId) || (grouped && inMerge('element', el.id))
@@ -2993,19 +3037,21 @@ export function PageViewerPage() {
                 data-id={el.id}
                 data-shape={Shape === 'polygon' ? 'outline' : 'box'}
                 data-merged={inMerge('element', el.id) || undefined}
+                data-caught={isCaught('element', el.id) || undefined}
+                data-dimmed={dimmed || undefined}
                 data-hovered={lit || undefined}
                 {...(Shape === 'polygon'
                   ? { points: ringPoints(el.polygon!) }
                   : boxAttrs(el.bbox))}
-                fill={inMerge('element', el.id)
+                fill={dimmed ? 'transparent' : picked
                   ? (ghost ? 'transparent' : GATHERED_TINT)
                   // A container encloses the rest, so its tint would wash over theirs; the
                   // selected shape stays clear to show the ink its corners are set against.
                   : lit || (showFill && !sel && el.kind !== 'container')
                     ? classColor(el.class_name, lit && showFill ? 0.3 : 0.15) : 'transparent'}
                 stroke={classColor(el.class_name)}
-                strokeWidth={sel || lit ? 2.5 : 1.25}
-                strokeOpacity={ghost ? 0.4 : 1}
+                strokeWidth={dimmed ? 1 : sel || lit || picked ? 2.5 : 1.25}
+                strokeOpacity={dimmed ? DIMMED_OPACITY : ghost ? 0.4 : 1}
                 strokeDasharray={ghost || el.kind === 'container' ? '4 3' : undefined}
                 vectorEffect="non-scaling-stroke"
                 pointerEvents="none"
@@ -3013,7 +3059,7 @@ export function PageViewerPage() {
             )
           })}
           {heldByOthers.map(({ username, id }) => {
-            const el = selectable.find((e) => e.id === id)
+            const el = visibleElements.find((e) => e.id === id)
             return el && (
               <rect
                 key={`held-${username}-${id}`}
@@ -3036,19 +3082,23 @@ export function PageViewerPage() {
             const ghost = primary || groupLive.has(`line${l.id}`)
             const sel = grouped && inMerge('line', l.id)
             const erasable = tool === 'erase' && !readByAPerson(l)
+            const dimmed = dims('line', l.id, () => frameOf([l.polygon]))
+            const picked = inMerge('line', l.id) || isCaught('line', l.id)
             return (
               <polygon
                 key={`l${l.id}`}
                 data-testid="line-poly"
                 data-id={l.id}
                 data-merged={inMerge('line', l.id) || undefined}
+                data-caught={isCaught('line', l.id) || undefined}
+                data-dimmed={dimmed || undefined}
                 points={ringPoints(l.polygon)}
-                fill={inMerge('line', l.id)
+                fill={dimmed ? 'transparent' : picked
                   ? (ghost ? 'transparent' : GATHERED_TINT)
                   : showFill && !ghost ? lineFill.get(l.id) : 'transparent'}
-                stroke={ghost || sel || erasable ? 'var(--ui-accent)' : 'color-mix(in srgb, var(--ui-accent) 55%, transparent)'}
-                strokeWidth={ghost || sel ? 2.5 : erasable ? 1.5 : 1}
-                strokeOpacity={ghost ? 0.4 : 1}
+                stroke={ghost || sel || picked || erasable ? 'var(--ui-accent)' : 'color-mix(in srgb, var(--ui-accent) 55%, transparent)'}
+                strokeWidth={dimmed ? 1 : ghost || sel || picked ? 2.5 : erasable ? 1.5 : 1}
+                strokeOpacity={dimmed ? DIMMED_OPACITY : ghost ? 0.4 : 1}
                 strokeDasharray={ghost ? '4 3' : undefined}
                 vectorEffect="non-scaling-stroke"
                 pointerEvents="none"
@@ -3151,7 +3201,8 @@ export function PageViewerPage() {
                      onPointerDown={(e) => onEditPointerDown(e, outlineTarget())} />
           )}
         </svg>
-        {showLabels && selectable.map((el) => {
+        {showLabels && visibleElements.map((el) => {
+          if (dims('element', el.id, () => el.bbox)) return null
           const carried = groupLive.get(`element${el.id}`)
           const [x, y] = carried ? frameOf([carried])
             : liveBox?.id === el.id ? liveBox.bbox
@@ -4293,9 +4344,9 @@ export function PageViewerPage() {
     ] as [string, string][] },
     { title: 'Selecting', rows: [
       ['click', 'select · again steps out'], ['+ / −', 'step out / in'],
-      ['Shift+click', 'add to the set'], ['Shift+drag', 'sweep the visible ones into it'],
+      ['Shift+click', 'add to the set'], ['Shift+drag', 'pick lines it touches, boxes inside it'],
       [comboLabel(hk.split), 'cut: drag across, or click'], [comboLabel(hk.merge), 'merge the set'],
-      ['Delete', 'delete'], ['1-9', 'pick a pen'],
+      ['Delete', 'delete'], ['1-9', 'pick a pen, or box the selected lines'],
     ] as [string, string][] },
     { title: 'Drawing', rows: [
       ['drag', 'draw a box with the pen class'], ['click · click', 'the same box in two clicks'],
@@ -4314,6 +4365,7 @@ export function PageViewerPage() {
       [`${comboLabel(hk.rotateCw)} ${comboLabel(hk.rotateCcw)}`, 'turn the loupe crop a quarter'],
     ] as [string, string][] },
     { title: 'View', rows: [
+      [comboLabel(hk.focusShape), 'show only the shape in hand · tap or hold'],
       ['hand', 'drag to move the page · Alt-drag or middle-drag anywhere'], ['Ctrl+wheel', 'zoom'],
       ['Shift+wheel', 'scroll left and right; with the eraser, size its brush'],
       ['Ctrl+Z · Ctrl+Shift+Z', 'undo · redo'], [comboLabel(hk.edit), 'edit mode'],
@@ -4358,6 +4410,8 @@ export function PageViewerPage() {
                     ? 'drawing over the selected shape · let go of Ctrl for its handles'
                     : tool === 'draw'
                       ? 'drag to draw · Ctrl+drag draws over the selection · ⇧drag multi · Esc exit'
+                      : boxesLine
+                      ? 'drag to edit · a class key boxes this line · s split · Entf delete · Esc clears'
                       : 'click to select · drag to edit · ⇧click/⇧drag multi · s split · m merge · Entf delete · ⌘Z undo · Esc exit'
               : reviewMode
                 ? `↑/↓ flagged lines · ${comboLabel(hk.readings)} readings · Enter edit · ⇧Enter check + next · Esc back · e edit`
@@ -4744,6 +4798,7 @@ export function PageViewerPage() {
               className={scanPane}
             >
               <div ref={overlayRefs.host} className="absolute inset-0" />
+              {focusing && <FocusNote combo={hk.focusShape} onClose={() => setFocusing(false)} />}
               {/* Pinned to the pane rather than to the scan: the scan is drawn on a canvas
                   now, and a button riding it would be off-screen at any real zoom. On a touch
                   screen it keeps clear of the divider's grip, which reaches over this edge. */}
@@ -4784,7 +4839,7 @@ export function PageViewerPage() {
                       {cropRegion()}
                     </>
                   )}
-                  {showOrder && (
+                  {showOrder && !focusing && (
                     <OrderOverlay width={page.width} height={page.height} centers={orderCenters} />
                   )}
                   </>

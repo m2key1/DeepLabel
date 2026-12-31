@@ -15,10 +15,14 @@ import {
   clampShift, closeRun, closestEdge, contourBetween, cornersOf, countVertices, cutPolyline, deleteVertices, eraseFromGeom, extendPolyline, isClosedRun, joinPolylines, moveVertices, redrawRun, redrawStretch, regionAreaPx, simplifyRegionGeometry, subtractRegions, toPoly, translateRegion, unionRegions, vertexCount, verticesInBox, withRing,
 } from '../lib/geometry/region'
 import type { EdgeHit } from '../lib/geometry/region'
+import { DIMMED_OPACITY, NEAR_PX, boundsNear } from '../lib/geometry/near'
+import { frameOf } from '../lib/geometry/group'
 import { useImageSurface } from '../hooks/useImageSurface'
 import { useHasTouch, useIsCoarse, useIsPhone } from '../hooks/useMediaQuery'
 import { fingerWords, useFingerDraws } from '../hooks/useFingerDraws'
 import { usePointerDrag } from '../hooks/usePointerDrag'
+import { useFocusKey } from '../hooks/useFocusKey'
+import { FocusNote } from '../editor/FocusNote'
 import { inNextFrame } from '../hooks/nextFrame'
 import { useEditHistory } from '../editor/useEditHistory'
 import { RevisionBook } from '../editor/guardedSave'
@@ -150,7 +154,7 @@ export function TileEditorPage() {
   const pageId = Number(pageIdParam)
   const navigate = useNavigate()
   const { isAdmin, canEdit: globalCanEdit } = useAuth()
-  const { hotkeys } = useSettings()
+  const { hotkeys, dimNearby } = useSettings()
 
   const [job, setJob] = useState<JobDetail | null>(null)
   const [page, setPage] = useState<PageDetail | null>(null)
@@ -359,10 +363,17 @@ export function TileEditorPage() {
 
   // What the canvas draws — and, by the same token, what the eraser may touch and what
   // snapping may pull towards: an outline you cannot see must not move your cursor.
-  const visibleRegions = useMemo(
-    () => (showOnly && selectedId !== null ? regions.filter((r) => r.id === selectedId) : regions),
-    [regions, showOnly, selectedId],
-  )
+  // With the focus key on that is the shape being worked on alone: the one a redraw or a hole
+  // belongs to, else the selected ones, and none while a new shape is drawn.
+  const [focusing, setFocusing] = useFocusKey(hotkeys.focusShape, !readOnly)
+  const visibleRegions = useMemo(() => {
+    if (focusing) {
+      const owner = draft?.redraw?.regionId ?? draft?.holeFor ?? null
+      if (owner !== null) return regions.filter((r) => r.id === owner)
+      return draft || areaDraft ? [] : regions.filter((r) => r.id === selectedId || mergeSet.has(r.id))
+    }
+    return showOnly && selectedId !== null ? regions.filter((r) => r.id === selectedId) : regions
+  }, [focusing, draft, areaDraft, mergeSet, regions, showOnly, selectedId])
 
   // A pick names its vertex by position in a ring, and positions shift under it - an undo,
   // an inserted vertex, a colleague's edit arriving live. So a pick holds only while the
@@ -1985,6 +1996,16 @@ export function TileEditorPage() {
   const closeArmed = !!draft && canClose(draft) && !!aim &&
     Math.hypot((draft.pts[0][0] - aim[0]) * displayW, (draft.pts[0][1] - aim[1]) * displayH) < CLOSE_SNAP_PX
 
+  // The shape being drawn or reshaped, by its bounds: the shapes close to it step back so
+  // that the ink they cover can be seen.
+  const inHand = new Set(gestureOverlay ? gestureOverlay.updated.keys() : [])
+  const workingOn = !dimNearby ? []
+    : gestureOverlay ? [...gestureOverlay.updated.values()].map((r) => r.points)
+    : draft?.pts.length ? [[...draft.pts, ...(aim ? [aim] : [])]] : []
+  const working = workingOn.length ? frameOf(workingOn) : null
+  const isDimmed = (r: Region) => !!working && !inHand.has(r.id)
+    && boundsNear(frameOf([r.points]), working, NEAR_PX / displayW, NEAR_PX / displayH)
+
   // A shape in progress wears the class it will be filed under: the region it belongs to
   // for a hole or a redraw, the active class for anything new.
   const draftOwner = draft?.redraw?.regionId ?? draft?.holeFor ?? null
@@ -2040,6 +2061,7 @@ export function TileEditorPage() {
       ['Delete', 'delete the picked dots, else the selection'], ['1-9', 'pick a class, or reclass the selection'],
     ] as [string, string][] },
     { title: 'View', rows: [
+      ...(readOnly ? [] : [[key(hotkeys.focusShape), 'show only the shape in hand · tap or hold'] as [string, string]]),
       ['Ctrl+wheel', 'zoom'], ['Shift+wheel', 'scroll left and right; with the eraser, size its brush'],
       ['Space+drag · Alt-drag · middle-drag', 'pan'], ['← · →', 'previous · next tile'],
       ['Ctrl+Z · Ctrl+Shift+Z', 'undo · redo'],
@@ -2534,6 +2556,7 @@ export function TileEditorPage() {
           className="no-scrollbar relative min-w-0 flex-1 select-none overflow-hidden bg-ground touch-none"
         >
           <div ref={tileRefs.host} className="absolute inset-0" />
+          {focusing && <FocusNote combo={hotkeys.focusShape} onClose={() => setFocusing(false)} />}
           {page && (
             <div
               ref={tileRefs.box}
@@ -2618,6 +2641,8 @@ export function TileEditorPage() {
                   // tile*zoom, so `width * zoom` user units *are* `width` image pixels.
                   const previewPx = previewWidth * zoom
                   const gathered = mergeSet.has(r.id)
+                  // Not in the export preview, where a line's width and colour are the message.
+                  const dimmed = !preview && isDimmed(r)
                   // A press on the shape: a click selects (Shift gathers), a drag moves it.
                   // With the scissors armed or a redraw in hand the press goes to the canvas
                   // instead, where it cuts or places a point.
@@ -2645,6 +2670,7 @@ export function TileEditorPage() {
                       data-selected={isSel}
                       data-hovered={(r.id === hoveredId) || undefined}
                       data-gathered={gathered || undefined}
+                      data-dimmed={dimmed || undefined}
                     >
                       {/* A stroke is too thin to click: a transparent fat twin carries the
                           pointer events that a polygon's fill would. */}
@@ -2678,7 +2704,7 @@ export function TileEditorPage() {
                         d={d}
                         fillRule="evenodd"
                         fill={line ? 'none' : gathered ? 'var(--ui-warn)' : color}
-                        fillOpacity={line ? undefined : lit || gathered ? Math.min(1, fillOpacity + 0.12) : fillOpacity}
+                        fillOpacity={line ? undefined : dimmed ? 0 : lit || gathered ? Math.min(1, fillOpacity + 0.12) : fillOpacity}
                         stroke={gathered ? 'var(--ui-warn)' : color}
                         // Literal: 0% hides the trace completely, since seeing the bare ink
                         // is the point. The selected line stays findable by its own handles
@@ -2686,8 +2712,8 @@ export function TileEditorPage() {
                         // selected fill does. Only a line job can reach the slider, so only
                         // it honours the value - a leftover in localStorage must not dim a
                         // polygon job's outlines with no control in sight.
-                        strokeOpacity={line && lineJob ? lineOpacity : undefined}
-                        strokeWidth={preview ? previewPx : line ? (lit || gathered ? 3.5 : 2.5) : lit || gathered ? 2.5 : 1.5}
+                        strokeOpacity={dimmed ? DIMMED_OPACITY * (line && lineJob ? lineOpacity : 1) : line && lineJob ? lineOpacity : undefined}
+                        strokeWidth={preview ? previewPx : dimmed ? 1 : line ? (lit || gathered ? 3.5 : 2.5) : lit || gathered ? 2.5 : 1.5}
                         strokeLinejoin="round"
                         // Butt caps in preview, round otherwise: PIL's joint='curve' rounds
                         // joins but leaves endpoints square, so this is what the exported

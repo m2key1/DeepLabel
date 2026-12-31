@@ -29,7 +29,7 @@ export interface HotkeyAction {
 
 // Every command a key can be put on. Each binding is a combo string (see eventCombo):
 // a plain key like 'r', or modifiers + key like 'shift+r', 'ctrl+z'. Structural keys
-// (arrows, Enter, Escape, digits, Delete) stay fixed and are not listed.
+// (arrows, Enter, Escape, digits, Delete) stay fixed and are not listed (see fixedUse).
 //
 // The page-viewer and map entries are dispatched by those pages' own key handlers,
 // which read the same bindings; everything else is a button that registers itself with
@@ -52,6 +52,7 @@ export const HOTKEY_ACTIONS: HotkeyAction[] = [
   { id: 'split', label: 'Split (arm/flip)', short: 'Split', scope: 'editor', default: 's' },
   { id: 'merge', label: 'Merge selection', short: 'Merge', scope: 'editor', default: 'm' },
   { id: 'hole', label: 'Cut hole in region', short: 'Cut hole', scope: 'editor', default: 'g' },
+  { id: 'focusShape', label: 'Show only the shape in hand (tap or hold)', short: 'Only this', scope: 'editor', default: 'f' },
   { id: 'prevPage', label: 'Previous page', short: 'Prev. page', scope: 'editor', default: 'h' },
   { id: 'nextPage', label: 'Next page', scope: 'editor', default: 'l' },
   { id: 'edit', label: 'Toggle edit mode', short: 'Edit mode', scope: 'viewer', default: 'e' },
@@ -188,9 +189,39 @@ export function evictedBy(hotkeys: Record<string, string>, id: string, combo: st
   return commandsFor(hotkeys, combo).filter((other) => other !== id && overlaps(scope, scopeOf(other)))
 }
 
+const FIXED_KEYS: Record<string, string> = {
+  ...Object.fromEntries([...'0123456789'].map((digit) => [digit, 'picks a class'])),
+  arrowleft: 'turns pages', arrowright: 'turns pages',
+  arrowup: 'moves between lines', arrowdown: 'moves between lines',
+  enter: 'confirms', escape: 'cancels', tab: 'moves between controls',
+  delete: 'deletes', backspace: 'deletes',
+  ' ': 'moves the view', '?': 'shows the shortcuts',
+  '+': 'steps through stacked shapes', '=': 'steps through stacked shapes', '-': 'steps through stacked shapes',
+}
+const UNDO_REDO = new Set(['ctrl+z', 'meta+z', 'ctrl+shift+z', 'meta+shift+z', 'ctrl+y'])
+
+/** What a combo always does, where no command can be put on it. */
+export function fixedUse(combo: string): string | undefined {
+  if (UNDO_REDO.has(combo)) return 'undoes or redoes'
+  return FIXED_KEYS[combo.endsWith('+') ? '+' : combo.slice(combo.lastIndexOf('+') + 1)]
+}
+
 /** Stored overrides, with the ids of renamed commands brought forward. */
 function currentIds(hotkeys: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(hotkeys).map(([id, combo]) => [LEGACY_IDS[id] ?? id, combo]))
+}
+
+/** The keys in force: the stored ones, then each default that is still free. A release can
+ *  put a default on a key someone already uses, and theirs stays. */
+export function resolveHotkeys(stored: Record<string, string>): Record<string, string> {
+  const own = currentIds(stored)
+  const hotkeys: Record<string, string> = {}
+  const settle = (id: string, combo: string) => {
+    hotkeys[id] = fixedUse(combo) || evictedBy(hotkeys, id, combo).length ? '' : combo
+  }
+  for (const { id } of HOTKEY_ACTIONS) if (own[id] !== undefined) settle(id, own[id])
+  for (const [id, combo] of Object.entries(hotkeyDefaults())) if (own[id] === undefined) settle(id, combo)
+  return hotkeys
 }
 
 interface SettingsCtx {
@@ -202,6 +233,7 @@ interface SettingsCtx {
   showActivity: boolean
   pageOverlays: PageOverlays
   lineFill: LineFill
+  dimNearby: boolean
   collapsedGroups: AppSettings['collapsed_groups']
   transcriptSplit: number
   transcriptFilmstrip: boolean
@@ -224,7 +256,7 @@ const OVERLAY_DEFAULTS: PageOverlays = {
 const DEFAULTS: AppSettings = {
   hotkeys: {}, keyboard: KEYBOARD_DEFAULT, keyboard_mode: 'auto', keyboard_source: 'own',
   share_activity: true, show_activity: true, page_overlays: OVERLAY_DEFAULTS,
-  line_fill: 'alternating',
+  line_fill: 'alternating', dim_nearby: true,
   collapsed_groups: [], transcript_split: 0.55, transcript_filmstrip: false,
 }
 
@@ -238,6 +270,7 @@ function withDefaults(stored: Partial<AppSettings>): AppSettings {
     show_activity: stored.show_activity ?? DEFAULTS.show_activity,
     page_overlays: { ...OVERLAY_DEFAULTS, ...stored.page_overlays },
     line_fill: stored.line_fill ?? DEFAULTS.line_fill,
+    dim_nearby: stored.dim_nearby ?? DEFAULTS.dim_nearby,
     collapsed_groups: stored.collapsed_groups ?? DEFAULTS.collapsed_groups,
     transcript_split: stored.transcript_split ?? DEFAULTS.transcript_split,
     transcript_filmstrip: stored.transcript_filmstrip ?? DEFAULTS.transcript_filmstrip,
@@ -321,7 +354,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }
 
   if (!loaded) return null
-  const hotkeys = { ...hotkeyDefaults(), ...currentIds(raw.hotkeys) }
+  const hotkeys = resolveHotkeys(raw.hotkeys)
   return (
     <Ctx.Provider
       value={{
@@ -330,7 +363,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         transcriptFilmstrip: raw.transcript_filmstrip,
         keyboardSource: raw.keyboard_source,
         shareActivity: raw.share_activity, showActivity: raw.show_activity,
-        pageOverlays: raw.page_overlays, lineFill: raw.line_fill, save,
+        pageOverlays: raw.page_overlays, lineFill: raw.line_fill, dimNearby: raw.dim_nearby, save,
       }}
     >
       {children}
