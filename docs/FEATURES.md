@@ -428,7 +428,9 @@ beside it.
 
 Press `e` to edit the page.
 
-- **Select** (`v`): click to pick a box or line, drag to move it. Shift-click or Shift-drag
+- **Select** (`v`): click to pick a box or line, drag to move it. A line is picked only
+  inside its outline; where lines overlap, the one the pointer is deeper in comes first, and
+  clicking the same spot again steps to the next. Shift-click or Shift-drag
   to select several. The selection box takes every line it touches, and a layout box only when it is fully
   inside; what it will take lights up while you drag. A click on an empty spot clears the
   selection.

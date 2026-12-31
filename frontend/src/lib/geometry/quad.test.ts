@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { PageElement } from '../../api'
+import type { Line, PageElement } from '../../api'
 import {
-  containingStack, cropPlan, dropVertex, minAreaQuad, moveBbox, orderBbox, polygonCrossing, quadAngle, resizeBbox, rotatePoly, splitSide,
+  containingStack, cropPlan, dropVertex, linesAt, minAreaQuad, moveBbox, orderBbox, polygonCrossing, quadAngle, resizeBbox, rotatePoly, splitSide,
 } from './quad'
 import type { Ring } from './core'
 
@@ -33,6 +33,48 @@ describe('boxes', () => {
     expect(containingStack([column, corner], 0.25, 0.25, true).map((e) => e.id)).toEqual([2, 1])
     expect(containingStack([column, corner], 0.55, 0.55, true).map((e) => e.id)).toEqual([1])
     expect(containingStack([column, corner], 0.55, 0.55).map((e) => e.id)).toEqual([2, 1])
+  })
+})
+
+describe('linesAt', () => {
+  // Three lines falling to the right, set close together, the last the smallest: its upright
+  // box reaches up into the line above.
+  const sloping = (id: number, top: number, right = 0.95) =>
+    ({ id, polygon: [[0.05, top], [right, top + 0.02], [right, top + 0.042], [0.05, top + 0.022]] }) as Line
+  const lines = [sloping(1, 0.3), sloping(2, 0.326), sloping(3, 0.352, 0.94)]
+  const ids = (of: Line[], x: number, y: number) => linesAt(of, [x, y], 0.7).map((l) => l.id)
+  const box = (id: number, x0: number, y0: number, x1: number, y1: number) =>
+    ({ id, polygon: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }) as Line
+
+  it('picks the line that holds the point', () => {
+    expect(ids(lines, 0.9, 0.356)).toEqual([2])
+    expect(ids(lines, 0.1, 0.338)).toEqual([2])
+    expect(ids(lines, 0.9, 0.33)).toEqual([1])
+  })
+  it('picks nothing beside a line, however close', () => {
+    expect(ids(lines, 0.05, 0.2999)).toEqual([])
+    expect(ids(lines, 0.5, 0.3345)).toEqual([])
+  })
+  it('goes by the drawn polygon and not by the rectangle around it', () => {
+    // An arch, and a short line in the hollow under it that the arch's rectangle covers.
+    const arch = { id: 1, polygon: [[0.1, 0.4], [0.3, 0.3], [0.7, 0.3], [0.9, 0.4],
+                                    [0.9, 0.44], [0.7, 0.34], [0.3, 0.34], [0.1, 0.44]] } as Line
+    const under = box(2, 0.35, 0.37, 0.65, 0.41)
+    expect(ids([arch, under], 0.5, 0.39)).toEqual([2])
+    expect(ids([arch], 0.5, 0.39)).toEqual([])
+    expect(ids([arch, under], 0.5, 0.32)).toEqual([1])
+    expect(ids([arch, under], 0.8, 0.37)).toEqual([1])
+  })
+  it('shares an overlap between two lines down its middle', () => {
+    const [upper, lower] = [box(1, 0.1, 0.1, 0.9, 0.2), box(2, 0.1, 0.18, 0.7, 0.26)]
+    expect(ids([upper, lower], 0.4, 0.185)).toEqual([1, 2])
+    expect(ids([upper, lower], 0.4, 0.195)).toEqual([2, 1])
+  })
+  it('puts a line lying within another first, wherever the point is in it', () => {
+    const [big, small] = [box(1, 0.1, 0.1, 0.9, 0.3), box(2, 0.4, 0.15, 0.6, 0.22)]
+    expect(ids([big, small], 0.5, 0.185)).toEqual([2, 1])
+    expect(ids([big, small], 0.41, 0.218)).toEqual([2, 1])
+    expect(ids([big, small], 0.2, 0.2)).toEqual([1])
   })
 })
 

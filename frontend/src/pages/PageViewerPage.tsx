@@ -116,7 +116,7 @@ import {
   setKeyboardPlace, setKeyboardSize, setLinePenShape, setOcrFrac, setPenClass, setReadingsFrac, setReviewConf,
 } from '../util'
 import type { LinePenShape } from '../util'
-import { clamp01, polyCenter, polyMaxX, polyMinX, polyMinY } from '../lib/geometry/core'
+import { clamp01, polyCenter, polyMinX, polyMinY } from '../lib/geometry/core'
 import type { Ring } from '../lib/geometry/core'
 import { allowedShapes, elementShape, reshaped, withinLevel, wrapped } from '../lib/geometry/elementShape'
 import type { ElementShape } from '../lib/geometry/elementShape'
@@ -1811,9 +1811,11 @@ export function PageViewerPage() {
   const combinedStack = ([x, y]: [number, number]): Hit[] => {
     const area = (b: number[]) => (b[2] - b[0]) * (b[3] - b[1])
     const els = containingStack(visibleElements, x, y, outlines).map((e) => ({ kind: 'element' as const, id: e.id, a: area(e.bbox) }))
-    const lns = linesAt(visibleLines, x, y).map((l) => {
-      const ys = l.polygon.map((p) => p[1])
-      return { kind: 'line' as const, id: l.id, a: area([polyMinX(l.polygon), Math.min(...ys), polyMaxX(l.polygon), Math.max(...ys)]) }
+    // Overlapping lines keep the order linesAt gives them, whichever of them is larger.
+    let least = 0
+    const lns = linesAt(visibleLines, [x, y], aspect).map((l) => {
+      least = Math.max(least, area(lineBox(l)!))
+      return { kind: 'line' as const, id: l.id, a: least }
     })
     return [...els, ...lns].sort((p, q) => p.a - q.a).map(({ kind, id }) => ({ kind, id }))
   }

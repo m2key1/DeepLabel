@@ -2,7 +2,7 @@
 // coordinates are stretched by the page's aspect ratio, so every rigid edit maps into
 // image pixels, works there, and maps back.
 import type { Bbox, Line, PageElement } from '../../api'
-import { clamp01, pointInRing, polyCenter, polyMaxX, polyMinX } from './core'
+import { clamp01, pointInRing, polyCenter, polyMaxX, polyMinX, ringAreaPx, segDist } from './core'
 import type { Pt, Ring } from './core'
 
 export const MIN_BOX = 0.004
@@ -44,23 +44,27 @@ export function containingStack(els: PageElement[], x: number, y: number, outlin
     .sort((a, b) => area(a) - area(b))
 }
 
-// Text lines are only a few px tall, so hit-test the polygon's bounding box with a
-// little vertical slack rather than the thin polygon itself - otherwise they are
-// almost impossible to click. Overlaps cycle by smallest-area, like the box editor.
-const LINE_HIT_PAD = 0.004
-
-export function linesAt(lines: Line[], x: number, y: number): Line[] {
-  const area = (l: Line) =>
-    (polyMaxX(l.polygon) - polyMinX(l.polygon)) *
-    (Math.max(...l.polygon.map((p) => p[1])) - Math.min(...l.polygon.map((p) => p[1])))
-  const hit = (l: Line) => {
-    const ys = l.polygon.map((p) => p[1])
-    return (
-      polyMinX(l.polygon) <= x && x <= polyMaxX(l.polygon) &&
-      Math.min(...ys) - LINE_HIT_PAD <= y && y <= Math.max(...ys) + LINE_HIT_PAD
-    )
-  }
-  return lines.filter(hit).sort((a, b) => area(a) - area(b))
+/** The lines whose outline holds a point, the one it most likely means first. Where two
+ *  overlap in part that is the one the point is deeper inside, so the overlap is shared down
+ *  its middle; a line lying within another comes before it. `aspect` is width over height. */
+export function linesAt(lines: Line[], pt: Pt, aspect: number): Line[] {
+  const square = ([x, y]: Pt): Pt => [x * aspect, y]
+  const at = square(pt)
+  const hits = lines.filter((l) => pointInRing(pt, l.polygon)).map((line) => {
+    const ring = line.polygon.map(square)
+    return {
+      line,
+      area: ringAreaPx(ring, 1, 1),
+      centre: polyCenter(line.polygon),
+      depth: Math.min(...ring.map((p, i) => segDist(at, p, ring[(i + 1) % ring.length]))),
+    }
+  })
+  const held = (outer: typeof hits[number]) =>
+    hits.filter((h) => h.area < outer.area && pointInRing(h.centre, outer.line.polygon)).length
+  return hits
+    .map((h) => ({ ...h, holds: held(h) }))
+    .sort((a, b) => a.holds - b.holds || b.depth - a.depth)
+    .map(({ line }) => line)
 }
 
 // Translates one edge of a quad by the full drag delta, keeping its length and

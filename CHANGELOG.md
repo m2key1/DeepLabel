@@ -32,6 +32,8 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- A click in the page editor picks the line whose outline the pointer is inside, not the neighbour of
+  a sloping or curved one; where lines overlap, the one it is deeper in (#263).
 - **Re-apply LLM agreement** can now mark lines reviewed that language models had already agreed on
   before that setting was switched on, and the agreement settings can be changed there (#246).
 - Uploads over 8 MB work again; since 0.2.0 they failed with a 500 (#250).

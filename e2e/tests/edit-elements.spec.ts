@@ -1,6 +1,8 @@
 import { test, expect } from '../helpers/test'
-import { getPageDetail, jobPageIds, pageLines, seedCompletedJob, seedJobWithoutLayout, uniqueName } from '../helpers/api'
-import { LANDSCAPE, center, clickAt, dragAt, dragPixels, enterEditMode, openViewer, toPixels } from '../helpers/viewer'
+import {
+  drawLine, getPageDetail, jobPageIds, pageLines, seedCompletedJob, seedJobWithoutLayout, seedJobWithoutPipeline, uniqueName,
+} from '../helpers/api'
+import { LANDSCAPE, center, clickAt, dragAt, dragPixels, enterEditMode, openViewer, scanZoom, toPixels } from '../helpers/viewer'
 
 interface Element {
   id: number
@@ -836,6 +838,110 @@ test.describe('Scenario: picking and boxing text lines', () => {
     await expect(page.locator('[data-testid="region-box"][data-merged]')).toHaveCount(0)
     await expect(page.locator('[data-caught]')).toHaveCount(0)
     expect(await elements(jobId, pageId)).toEqual(before)
+  })
+
+  test('a click inside a sloping line picks it and not its neighbour, zoomed in as well (#263)', async ({ page }) => {
+    const jobId = await seedJobWithoutPipeline(uniqueName('Sloping lines'))
+    const [pageId] = await jobPageIds(jobId)
+    // Three close lines falling to the right; the last is the smallest and its upright box
+    // reaches up into the second.
+    for (const [top, right] of [[0.3, 0.95], [0.326, 0.95], [0.352, 0.94]]) {
+      await drawLine(pageId, [[0.05, top], [right, top + 0.02], [right, top + 0.042], [0.05, top + 0.022]])
+    }
+    const [first, second, third] = [...await pageLines(jobId, pageId)]
+      .sort((a, b) => a.polygon[0][1] - b.polygon[0][1]).map((l) => l.id)
+    const line = (id: number) => page.locator(`[data-testid="line-poly"][data-id="${id}"]`)
+    const inFirst: [number, number] = [0.88, 0.329]
+    const inSecond: [number, number] = [0.88, 0.355]
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    await expect(page.getByTestId('line-poly')).toHaveCount(3)
+
+    const pickBoth = async () => {
+      await clickAt(page, inSecond)
+      await expect(line(second)).toHaveCount(0) // a selected line is drawn with its handles instead
+      await expect(line(third)).toHaveCount(1)
+      await page.keyboard.press('Escape')
+      await expect(line(second)).toHaveCount(1)
+
+      await clickAt(page, inFirst)
+      await expect(line(first)).toHaveCount(0)
+      await clickAt(page, inSecond, { shift: true })
+      await expect(picked(page)).toHaveCount(2)
+      expect(await picked(page).evaluateAll((els) => els.map((el) => Number(el.getAttribute('data-id'))).sort((a, b) => a - b)))
+        .toEqual([first, second].sort((a, b) => a - b))
+      await page.keyboard.press('Escape')
+      await expect(picked(page)).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      await expect(line(first)).toHaveCount(1)
+    }
+    await pickBoth()
+
+    const at = await toPixels(page, inSecond)
+    await page.mouse.move(at.x, at.y)
+    await page.keyboard.down('Control')
+    for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -600)
+    await page.keyboard.up('Control')
+    await expect.poll(() => scanZoom(page)).toBeGreaterThan(2)
+    await pickBoth()
+  })
+
+  test('a curved line is picked by its polygon, not by the rectangle around it (#263)', async ({ page }) => {
+    const jobId = await seedJobWithoutPipeline(uniqueName('Curved line'))
+    const [pageId] = await jobPageIds(jobId)
+    const arch = [[0.1, 0.4], [0.3, 0.3], [0.7, 0.3], [0.9, 0.4], [0.9, 0.44], [0.7, 0.34], [0.3, 0.34], [0.1, 0.44]]
+    await drawLine(pageId, arch)
+    const [{ id, polygon }] = await pageLines(jobId, pageId)
+    expect(polygon).toHaveLength(8)
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    const drawn = page.locator(`[data-testid="line-poly"][data-id="${id}"]`)
+    const handles = page.getByTestId('line-vertex-handle')
+    await expect(drawn).toHaveCount(1)
+
+    // In the hollow under the arch: inside its rectangle, outside its polygon.
+    await clickAt(page, [0.5, 0.39])
+    await expect(handles).toHaveCount(0)
+    await expect(drawn).toHaveCount(1)
+
+    await clickAt(page, [0.5, 0.32])
+    await expect(handles).toHaveCount(8)
+    await expect(drawn).toHaveCount(0)
+
+    // Selected, it still lets go of a click in the hollow.
+    await clickAt(page, [0.5, 0.39])
+    await expect(handles).toHaveCount(0)
+    await expect(drawn).toHaveCount(1)
+  })
+
+  test('where two lines overlap a click takes the one it is deeper in, a second click the other (#263)', async ({ page }) => {
+    const jobId = await seedJobWithoutPipeline(uniqueName('Overlapping lines'))
+    const [pageId] = await jobPageIds(jobId)
+    // The lower line is the smaller one; they share the strip from 0.36 to 0.4.
+    await drawLine(pageId, [[0.1, 0.3], [0.9, 0.3], [0.9, 0.4], [0.1, 0.4]])
+    await drawLine(pageId, [[0.1, 0.36], [0.7, 0.36], [0.7, 0.44], [0.1, 0.44]])
+    const [upper, lower] = [...await pageLines(jobId, pageId)]
+      .sort((a, b) => a.polygon[0][1] - b.polygon[0][1]).map((l) => l.id)
+    const line = (id: number) => page.locator(`[data-testid="line-poly"][data-id="${id}"]`)
+    await openViewer(page, jobId, pageId)
+    await enterEditMode(page)
+    await expect(page.getByTestId('line-poly')).toHaveCount(2)
+
+    // A selected line is drawn with its handles instead of as one of the others.
+    await clickAt(page, [0.3, 0.37])
+    await expect(line(upper)).toHaveCount(0)
+    await expect(line(lower)).toHaveCount(1)
+    await clickAt(page, [0.3, 0.37])
+    await expect(line(lower)).toHaveCount(0)
+    await expect(line(upper)).toHaveCount(1)
+
+    // Just outside both, a click picks neither and lets go.
+    await clickAt(page, [0.3, 0.297])
+    await expect(page.getByTestId('line-poly')).toHaveCount(2)
+    await expect(page.getByTestId('line-vertex-handle')).toHaveCount(0)
+    await clickAt(page, [0.3, 0.39])
+    await expect(line(lower)).toHaveCount(0)
+    await expect(line(upper)).toHaveCount(1)
   })
 
   test('with the Select tool a class key boxes one selected line; with the Draw tool it only loads the pen (#261)', async ({ page }) => {
