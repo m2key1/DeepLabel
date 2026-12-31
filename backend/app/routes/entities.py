@@ -28,6 +28,12 @@ def list_job_entity_classes(job_id: str, conn=Depends(get_db), user: dict = Depe
     return {'classes': entities.ensure_job_classes(conn, job_id)}
 
 
+def _refuse_taken_key(conn, job_id: str, shortcut: str, besides: int | None = None) -> None:
+    holder = entities.class_with_key(conn, job_id, shortcut, besides)
+    if holder is not None:
+        raise HTTPException(409, f'the key "{shortcut}" already tags {holder}')
+
+
 class EntityClassBody(BaseModel):
     name: str
     tei_tag: str = ''
@@ -52,6 +58,7 @@ def create_entity_class(job_id: str, body: EntityClassBody, conn=Depends(get_db)
     if conn.execute('SELECT 1 FROM job_entity_classes WHERE job_id = ? AND lower(name) = lower(?)',
                     (job_id, name)).fetchone():
         raise HTTPException(409, f'entity class "{name}" already exists')
+    _refuse_taken_key(conn, job_id, shortcut)
     next_idx = conn.execute(
         'SELECT COALESCE(MAX(order_idx), -1) + 1 FROM job_entity_classes WHERE job_id = ?',
         (job_id,)).fetchone()[0]
@@ -95,6 +102,8 @@ def patch_entity_class(job_id: str, class_id: int, body: EntityClassPatch, conn=
         (job_id, name, class_id)).fetchone()
     if clash:
         raise HTTPException(409, f'entity class "{name}" already exists')
+    if body.shortcut is not None:
+        _refuse_taken_key(conn, job_id, shortcut, besides=class_id)
     conn.execute(
         'UPDATE job_entity_classes SET name = ?, tei_tag = ?, bio_label = ?, color = ?, shortcut = ? '
         'WHERE id = ?',

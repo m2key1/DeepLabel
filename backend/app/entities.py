@@ -91,11 +91,21 @@ def copy_template_into_job(conn, job_id: str, template_id: int) -> list[dict]:
         conn.execute(
             'INSERT INTO job_entity_classes (job_id, name, tei_tag, bio_label, color, shortcut, order_idx) '
             'VALUES (?, ?, ?, ?, ?, ?, ?)',
-            (job_id, r['name'], r['tei_tag'], r['bio_label'], r['color'], r['shortcut'], next_idx))
+            (job_id, r['name'], r['tei_tag'], r['bio_label'], r['color'],
+             '' if class_with_key(conn, job_id, r['shortcut']) else r['shortcut'], next_idx))
         next_idx += 1
     return [dict(r) for r in conn.execute(
         'SELECT * FROM job_entity_classes WHERE job_id = ? ORDER BY order_idx, id',
         (job_id,)).fetchall()]
+
+
+def class_with_key(conn, job_id: str, shortcut: str, besides: int | None = None) -> str | None:
+    """The class of the dataset this key already tags, by name. Upper and lower case are one key."""
+    if not shortcut:
+        return None
+    return next((r['name'] for r in conn.execute(
+        'SELECT id, name, shortcut FROM job_entity_classes WHERE job_id = ? ORDER BY order_idx, id', (job_id,))
+        if r['id'] != besides and r['shortcut'].lower() == shortcut.lower()), None)
 
 
 def clean_class_fields(name: str, tei_tag: str, bio_label: str, color: str, shortcut: str) -> tuple[str, str, str, str, str]:

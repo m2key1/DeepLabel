@@ -30,6 +30,8 @@ the version in the app's footer opens.
 - The dataset table stays a table in a narrow window, with compact rows, instead of switching to
   cards; a phone still starts with cards and can show rows (#254).
 - The selection box in the page editor takes lines it touches; boxes still have to be inside (#260).
+- The transcript page's keys are listed in Settings and can be changed there, and two entity classes
+  of a dataset can no longer have the same key (#262).
 - One key can no longer run two commands: your own key wins over a new default, and keys with a fixed
   use, such as the digits, cannot be bound.
 

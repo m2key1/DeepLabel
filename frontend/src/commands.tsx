@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from 'react'
-import { commandsFor, eventCombo, useSettings } from './settings'
+import { bareSymbol, commandsFor, eventCombo, useSettings } from './settings'
 
 type Handler = () => void
 
@@ -46,11 +46,13 @@ export function CommandsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const combo = eventCombo(e)
-      if (!combo) return
+      // A key the page has already answered to does nothing more.
+      if (!combo || e.defaultPrevented) return
       if (claimsKeys(e.target)) return
       // Two commands may share a key when they can never be on screen together; the one
       // with a button mounted is the one that is here.
-      const run = commandsFor(bindings.current, combo).map((id) => handlers.current.get(id)).find(Boolean)
+      const run = [combo, bareSymbol(e)].flatMap((keys) => commandsFor(bindings.current, keys))
+        .map((id) => handlers.current.get(id)).find(Boolean)
       if (!run) return
       e.preventDefault()
       run()

@@ -12,7 +12,8 @@ import { Check, Input } from '../components/ui/Field'
 import { Segmented } from '../components/ui/Segmented'
 import { SEARCH_MODES, marked } from '../components/search/searchControls'
 import { displayed } from '../lib/text'
-import { useSettings } from '../settings'
+import { useCommand } from '../commands'
+import { useSettings, withKey } from '../settings'
 import type { SearchMode } from '../lib/fuzzy'
 import { Splitter } from '../components/ui/Splitter'
 import { LineInk } from '../components/viewer/LineInk'
@@ -138,7 +139,7 @@ function Transcript({ jobId }: { jobId: string }) {
   // looking at the page they were looking at.
   const [open, setOpen] = useState(0)
   const [hitCursor, setHitCursor] = useState(0)
-  const { transcriptSplit, transcriptFilmstrip, save } = useSettings()
+  const { hotkeys, transcriptSplit, transcriptFilmstrip, save } = useSettings()
   // Held here while it is being dragged, and written to the account when it is let go.
   const [split, setSplit] = useState(transcriptSplit)
   const [strip, setStrip] = useState(transcriptFilmstrip)
@@ -377,20 +378,23 @@ function Transcript({ jobId }: { jobId: string }) {
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) {
         return
       }
-      if (e.key === '/') {
-        e.preventDefault()
-        setBare(false)
-        search.current?.focus()
-      } else if (e.key === 'f') setBare((was) => !was)
-      else if (e.key === 'Escape') setBare(false)
-      else if (e.key === 'j' || e.key === 'ArrowRight') step(1)
-      else if (e.key === 'k' || e.key === 'ArrowLeft') step(-1)
-      else if (e.key === 'n') goToHit(1)
-      else if (e.key === 'p') goToHit(-1)
+      if (e.key === 'Escape') setBare(false)
+      else if (e.key === 'ArrowRight') step(1)
+      else if (e.key === 'ArrowLeft') step(-1)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [step, goToHit])
+  }, [step])
+
+  useCommand('transcriptNext', () => step(1))
+  useCommand('transcriptPrev', () => step(-1))
+  useCommand('hitNext', () => goToHit(1))
+  useCommand('hitPrev', () => goToHit(-1))
+  useCommand('readingRoom', () => setBare((was) => !was))
+  useCommand('transcriptSearch', () => {
+    setBare(false)
+    search.current?.focus()
+  })
 
   const keepStrip = (shown: boolean) => {
     setStrip(shown)
@@ -496,7 +500,7 @@ function Transcript({ jobId }: { jobId: string }) {
           onChange={(e) => setQuery(e.target.value)}
           data-testid="transcript-search"
           placeholder="Search - near spellings count"
-          title="Finds lines that read like this, so a name the scan spells differently is still found. Press / to come back here"
+          title={`Finds lines that read like this, so a name the scan spells differently is still found${withKey(hotkeys.transcriptSearch)}`}
           className="w-56 shrink-0 phone:order-2 phone:w-auto phone:shrink phone:grow phone:basis-48"
         />
         <Segmented
@@ -509,14 +513,14 @@ function Transcript({ jobId }: { jobId: string }) {
           <>
             {found > 0 ? (
               <span data-testid="transcript-found" aria-live="polite" className="flex shrink-0 items-center gap-0.5 phone:order-3">
-                <button type="button" aria-label="Previous result" data-testid="transcript-hit-prev"
+                <button type="button" aria-label="Previous result" title={`Previous result${withKey(hotkeys.hitPrev)}`} data-testid="transcript-hit-prev"
                         onClick={() => goToHit(-1)} className={stepBtn}>
                   <ChevronIcon dir="left" />
                 </button>
                 <span data-testid="transcript-hit-at" className="text-sm tabular-nums text-ink-muted">
                   {hitAt + 1} of {found}
                 </span>
-                <button type="button" aria-label="Next result" data-testid="transcript-hit-next"
+                <button type="button" aria-label="Next result" title={`Next result${withKey(hotkeys.hitNext)}`} data-testid="transcript-hit-next"
                         onClick={() => goToHit(1)} className={stepBtn}>
                   <ChevronIcon dir="right" />
                 </button>
@@ -560,7 +564,7 @@ function Transcript({ jobId }: { jobId: string }) {
           data-testid="transcript-immersive"
           aria-pressed={bare}
           aria-label="Reading room"
-          title="Reading room - the scan and the text, nothing else (f)"
+          title={`Reading room - the scan and the text, nothing else${withKey(hotkeys.readingRoom)}`}
           onClick={() => setBare(true)}
           className={toolBtn(false)}
         >
@@ -606,14 +610,16 @@ function Transcript({ jobId }: { jobId: string }) {
                 </div>
               </div>
               <div className="flex items-center justify-center gap-2 px-3 pb-3 text-xs text-ink-muted">
-                <button type="button" aria-label="Previous page" data-testid="transcript-page-prev"
+                <button type="button" aria-label="Previous page" title={`Previous page${withKey(hotkeys.transcriptPrev)}`}
+                        data-testid="transcript-page-prev"
                         disabled={at === 0} onClick={() => step(-1)} className={stepBtn}>
                   <ChevronIcon dir="left" />
                 </button>
                 <span data-testid="transcript-page-at" className="truncate tabular-nums">
                   {at + 1} / {shown.length} · {page.filename}
                 </span>
-                <button type="button" aria-label="Next page" data-testid="transcript-page-next"
+                <button type="button" aria-label="Next page" title={`Next page${withKey(hotkeys.transcriptNext)}`}
+                        data-testid="transcript-page-next"
                         disabled={at === shown.length - 1} onClick={() => step(1)}
                         className={stepBtn}>
                   <ChevronIcon dir="right" />

@@ -545,9 +545,9 @@ Press `e` to edit the page.
 
 - **Entities** tags people, places, organizations, roles, dates and terms in the running
   text beside the scan. Select text across one or more lines and tag it with a click or its
-  shortcut key. Classes belong to the dataset (seeded from the built-in TEI template:
+  shortcut key; while text is selected, that key only tags. Classes belong to the dataset (seeded from the built-in TEI template:
   `persName`/PER, `placeName`/LOC, `orgName`/ORG, `roleName`/ROLE, `date`/DATE, `term`/TERM)
-  and can be customised per dataset. A tag may lie inside another, such as the place in a
+  and can be customised per dataset, each with a key of its own. A tag may lie inside another, such as the place in a
   person's name. A tag follows its text however a line changes - typed, read anew, split,
   merged or replaced: it moves along where that is certain, and otherwise asks with **needs
   review** and the text it had. One whose text is nowhere on the page any more stays in the
@@ -1116,8 +1116,8 @@ of the app uses, with or without Shift. Click a key to give it a command, or use
 below it. Some commands (navigation, theme) start unbound.
 
 A key runs one command: giving it to another takes it off the first, and a key you chose
-yourself wins over a new default. Only the page viewer and the map editor, which are never
-open together, can use the same key for different things. Keys with a fixed use (digits,
+yourself wins over a new default. Parts of the app that are never open together, such as the
+page viewer, the map editor and the transcript, can use the same key for different things. Keys with a fixed use (digits,
 arrows, Enter, undo and the like) cannot be bound.
 
 | Where | Key | Action |
@@ -1137,8 +1137,9 @@ arrows, Enter, undo and the like) cannot be bound.
 | Editors | Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
 | Map editor | `t` | Detect edges (line tiles) |
 | Map editor | `g` / `p` / `x` | Cut hole / reduce polygons / resolve overlaps |
+| Transcript | `j` / `k`, arrow keys | Next / previous page |
 | Transcript | `n` / `p` | Next / previous search hit |
-| Transcript | `f` | Reading view |
+| Transcript | `f` / `/` | Reading view / search |
 
 ## API
 

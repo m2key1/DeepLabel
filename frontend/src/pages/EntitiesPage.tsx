@@ -105,6 +105,8 @@ function ClassesModal({
   const [color, setColor] = useState('#2563eb')
   const [shortcut, setShortcut] = useState('')
   const [busy, setBusy] = useState(false)
+  const key = shortcut.trim().toLowerCase()
+  const keyHolder = key && classes.find((c) => c.shortcut.toLowerCase() === key)
 
   const add = async () => {
     setBusy(true)
@@ -161,13 +163,18 @@ function ClassesModal({
         <Input value={bioLabel} onChange={(e) => setBioLabel(e.target.value)} placeholder="BIO (e.g. MONEY)"
                data-testid="entity-class-new-bio" className="w-32" />
         <Input value={shortcut} onChange={(e) => setShortcut(e.target.value)} placeholder="Key"
-               maxLength={1} className="w-14 text-center" />
+               data-testid="entity-class-new-key" aria-label="Key" aria-invalid={!!keyHolder} maxLength={1} className="w-14 text-center" />
         <input type="color" value={color} onChange={(e) => setColor(e.target.value)}
                aria-label="Class color" className="h-7 w-9 cursor-pointer rounded border border-line bg-surface" />
-        <Button size="xs" variant="primary" disabled={busy || !name.trim() || !bioLabel.trim()}
+        <Button size="xs" variant="primary" disabled={busy || !name.trim() || !bioLabel.trim() || !!keyHolder}
                 data-testid="entity-class-add" onClick={() => void add()}>
           Add class
         </Button>
+        {keyHolder && (
+          <p role="alert" data-testid="entity-class-key-taken" className="w-full text-xs text-danger">
+            The key {shortcut.trim()} already tags {keyHolder.name}.
+          </p>
+        )}
       </div>
       <div className="flex justify-end border-t border-line pt-3">
         <button type="button" className={modalBtn} onClick={onClose}>Close</button>
@@ -467,8 +474,9 @@ function EntitiesView({ jobId }: { jobId: string }) {
         void applyClassToSelection(match)
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    // Heard before the app's own commands: with text selected, a key a class has is meant for it.
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [selection, canEdit, classes, applyClassToSelection, undoEntity, redoEntity])
 
   const runPretag = async () => {

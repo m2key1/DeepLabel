@@ -42,6 +42,21 @@ describe('resolveHotkeys', () => {
   })
 })
 
+describe('the transcript keys', () => {
+  it('stay with a command that runs anywhere and had them first', () => {
+    const hotkeys = resolveHotkeys({ goQueue: 'j' })
+    expect(hotkeys.goQueue).toBe('j')
+    expect(hotkeys.transcriptNext).toBe('')
+    expect(hotkeys.transcriptPrev).toBe('k')
+  })
+
+  it('may be keys of the page viewer, which is never open beside the transcript', () => {
+    const hotkeys = resolveHotkeys({})
+    expect([hotkeys.lineDown, hotkeys.transcriptNext]).toEqual(['j', 'j'])
+    expect([hotkeys.focusShape, hotkeys.readingRoom]).toEqual(['f', 'f'])
+  })
+})
+
 describe('fixedUse', () => {
   it('knows the fixed keys, with or without modifiers', () => {
     expect(fixedUse('1')).toBe('picks a class')

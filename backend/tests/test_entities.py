@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 import pytest
 from fastapi.testclient import TestClient
 
-from app import llm_client, store
+from app import entities, llm_client, store
 from app.deps import get_db
 from app.main import app
 
@@ -69,6 +69,37 @@ class TestEntityClassesAndTemplates:
 
 
 class TestSpansAndRealignment:
+    def test_a_key_tags_one_class_of_the_dataset(self, env):
+        client, conn = env
+        url = '/api/jobs/j1/entities/classes'
+        client.get(url, headers=ALICE)
+
+        taken = client.post(url, json={'name': 'ship', 'bio_label': 'SHIP', 'shortcut': '2'}, headers=ALICE)
+        assert (taken.status_code, taken.json()['detail']) == (409, 'the key "2" already tags placeName')
+        made = client.post(url, json={'name': 'ship', 'bio_label': 'SHIP', 'shortcut': 's'}, headers=ALICE).json()
+        assert made['shortcut'] == 's'
+        assert client.post(url, json={'name': 'saint', 'bio_label': 'SAINT', 'shortcut': 'S'},
+                           headers=ALICE).status_code == 409
+
+        mine = f"{url}/{made['id']}"
+        assert client.patch(mine, json={'shortcut': '1'}, headers=ALICE).status_code == 409
+        assert client.patch(mine, json={'shortcut': 'S'}, headers=ALICE).json()['shortcut'] == 'S'
+        # Two without a key do not meet, and a pair from before the rule can still be renamed.
+        assert client.post(url, json={'name': 'saint', 'bio_label': 'SAINT'}, headers=ALICE).status_code == 201
+        assert client.post(url, json={'name': 'coin', 'bio_label': 'COIN'}, headers=ALICE).status_code == 201
+        conn.execute("UPDATE job_entity_classes SET shortcut = '1' WHERE name = 'ship'")
+        conn.commit()
+        assert client.patch(mine, json={'name': 'vessel'}, headers=ALICE).json()['name'] == 'vessel'
+
+    def test_a_template_leaves_the_keys_already_in_use(self, env):
+        client, conn = env
+        conn.execute("INSERT INTO job_entity_classes (job_id, name, tei_tag, bio_label, color, shortcut, order_idx) "
+                     "VALUES ('j1', 'ship', 'ship', 'SHIP', '#2563eb', '2', 0)")
+        entities.copy_template_into_job(conn, 'j1', entities.seed_builtin_template(conn))
+
+        assert {r['name']: r['shortcut'] for r in conn.execute('SELECT name, shortcut FROM job_entity_classes')} == {
+            'ship': '2', 'persName': '1', 'placeName': '', 'orgName': '3', 'roleName': '4', 'date': '5', 'term': '6'}
+
     def test_cross_line_span_created_and_survives_unambiguous_and_ambiguous_line_edits(self, env):
         client, _ = env
         classes = {c['name']: c['id'] for c in client.get('/api/jobs/j1/entities/classes', headers=ALICE).json()['classes']}

@@ -11,7 +11,7 @@ test.describe('Scenario: customizing hotkeys', () => {
     const [pageId] = await jobPageIds(jobId)
 
     await page.goto('/settings?section=keys')
-    const row = page.getByTestId('hotkey-row').filter({ hasText: 'Next line' })
+    const row = page.locator('[data-testid="hotkey-row"][data-command="lineDown"]')
     await row.getByTestId('hotkey-bind').click()
     await expect(row.getByTestId('hotkey-bind')).toHaveText('press a key…')
     await page.keyboard.press('n')
@@ -629,6 +629,101 @@ test.describe('Scenario: putting keys on the buttons', () => {
     await bind(page, 'toolDraw', 'F9')
     await expect.poll(bindings(page)).toMatchObject({ toolDraw: 'f9', mapReduce: '', rotateCw: '' })
     await expect(row(page, 'mapReduce').getByTestId('hotkey-bind')).toHaveText('-')
+  })
+
+  test('the transcript keys are listed here, and one of them runs one command (#262)', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('Transcript keys'), 2)
+    const before = await bindings(page)()
+    const at = page.getByTestId('transcript-page-at')
+    const openTranscript = async () => {
+      await page.goto(`/jobs/${jobId}/transcript`)
+      await expect(at).toHaveText(/^1 \/ 2 /)
+    }
+    try {
+      await page.request.patch('/api/settings', { data: { hotkeys: {} } })
+      await page.goto('/settings?section=keys')
+      for (const [id, key] of [['transcriptNext', 'J'], ['transcriptPrev', 'K'], ['hitNext', 'N'], ['hitPrev', 'P'],
+        ['readingRoom', 'F'], ['transcriptSearch', '/']]) {
+        await expect(row(page, id).getByTestId('hotkey-bind')).toHaveText(key)
+      }
+
+      // A key of the transcript given to a command that runs anywhere is taken off the transcript.
+      await bind(page, 'goModels', 'j')
+      await expect(row(page, 'transcriptNext').getByTestId('hotkey-bind')).toHaveText('-')
+      await bind(page, 'transcriptNext', 'b')
+      await expect.poll(bindings(page)).toMatchObject({ goModels: 'j', transcriptNext: 'b' })
+
+      await openTranscript()
+      await page.keyboard.press('b')
+      await expect(at).toHaveText(/^2 \/ 2 /)
+      await page.keyboard.press('k')
+      await expect(at).toHaveText(/^1 \/ 2 /)
+
+      // On a German keyboard the slash is typed with Shift.
+      await page.evaluate(() => document.body.dispatchEvent(
+        new KeyboardEvent('keydown', { key: '/', shiftKey: true, bubbles: true, cancelable: true })))
+      await expect(page.getByTestId('transcript-search')).toBeFocused()
+      await page.getByTestId('transcript-search').blur()
+
+      await page.keyboard.press('j')
+      await expect(page).toHaveURL(/\/models$/)
+    } finally {
+      await page.request.patch('/api/settings', { data: { hotkeys: before } })
+    }
+  })
+
+  test('with text selected a class key tags, and runs no command on the same key (#262)', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('Class key'), 1)
+    await page.request.get(`/api/jobs/${jobId}/entities/classes`)
+    const made = await page.request.post(`/api/jobs/${jobId}/entities/classes`,
+      { data: { name: 'ship', bio_label: 'SHIP', shortcut: 'q' } })
+    expect(made.status()).toBe(201)
+    const before = await bindings(page)()
+    try {
+      await page.request.patch('/api/settings', { data: { hotkeys: { goModels: 'q' } } })
+      await page.goto(`/jobs/${jobId}/entities`)
+      await expect(page.getByTestId('entity-line').first()).toContainText('Sample Header line 1')
+      await page.evaluate(() => {
+        const text = document.querySelector('[data-entity-line-id] span')!.firstChild!
+        const range = document.createRange()
+        range.setStart(text, 0)
+        range.setEnd(text, 6)
+        const selection = window.getSelection()!
+        selection.removeAllRanges()
+        selection.addRange(range)
+      })
+      await page.getByTestId('entities-text').dispatchEvent('mouseup')
+      await expect(page.getByTestId('entity-selection-hint')).toContainText('Sample')
+      await page.keyboard.press('q')
+      await expect(page.getByTestId('entity-row')).toHaveCount(1)
+      await expect(page).toHaveURL(new RegExp(`/jobs/${jobId}/entities`))
+
+      // With nothing selected the key is the command's again.
+      await page.evaluate(() => window.getSelection()!.removeAllRanges())
+      await expect(page.getByTestId('entity-selection-hint')).not.toContainText('"Sample"')
+      await page.keyboard.press('q')
+      await expect(page).toHaveURL(/\/models$/)
+    } finally {
+      await page.request.patch('/api/settings', { data: { hotkeys: before } })
+    }
+  })
+
+  test('a key another entity class has cannot be given to a new one (#262)', async ({ page }) => {
+    const jobId = await seedCompletedJob(uniqueName('Class key taken'), 1)
+    await page.goto(`/jobs/${jobId}/entities`)
+    await page.getByTestId('entities-manage-classes').click()
+    await page.getByTestId('entity-class-new-name').fill('ship')
+    await page.getByTestId('entity-class-new-bio').fill('SHIP')
+    const add = page.getByTestId('entity-class-add')
+    const key = page.getByTestId('entity-class-new-key')
+    await key.fill('2')
+    await expect(page.getByTestId('entity-class-key-taken')).toHaveText('The key 2 already tags placeName.')
+    await expect(add).toBeDisabled()
+    await key.fill('s')
+    await expect(page.getByTestId('entity-class-key-taken')).toHaveCount(0)
+    await add.click()
+    await expect.poll(async () => (await (await page.request.get(`/api/jobs/${jobId}/entities/classes`)).json())
+      .classes.find((c: { name: string }) => c.name === 'ship')?.shortcut).toBe('s')
   })
 
   test('a cleared key stops running its command', async ({ page }) => {

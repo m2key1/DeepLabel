@@ -8,12 +8,13 @@ import { useAutoClear } from './messages'
 /** Where a command can be live. The page viewer and the map editor never share a
  *  screen, so each may put the same letter on something of its own; a command of both
  *  editors, or of anywhere, competes with everything it can be on screen with. */
-export type HotkeyScope = 'global' | 'editor' | 'viewer' | 'map' | 'dataset'
+export type HotkeyScope = 'global' | 'editor' | 'viewer' | 'map' | 'dataset' | 'transcript'
 
-export const HOTKEY_SCOPES: HotkeyScope[] = ['global', 'editor', 'viewer', 'map', 'dataset']
+export const HOTKEY_SCOPES: HotkeyScope[] = ['global', 'editor', 'viewer', 'map', 'dataset', 'transcript']
 
 export const SCOPE_LABEL: Record<HotkeyScope, string> = {
   global: 'Anywhere', editor: 'Both editors', viewer: 'Page viewer', map: 'Map editor', dataset: 'Dataset',
+  transcript: 'Transcript',
 }
 
 export interface HotkeyAction {
@@ -70,6 +71,12 @@ export const HOTKEY_ACTIONS: HotkeyAction[] = [
   { id: 'mapResolve', label: 'Resolve overlaps', scope: 'map', default: 'x' },
   { id: 'transcript', label: 'Open the transcript', short: 'Transcript', scope: 'dataset' },
   { id: 'review', label: 'Review the flagged lines', short: 'Review flagged', scope: 'dataset' },
+  { id: 'transcriptNext', label: 'Next page of the transcript', short: 'Next page', scope: 'transcript', default: 'j' },
+  { id: 'transcriptPrev', label: 'Previous page of the transcript', short: 'Prev. page', scope: 'transcript', default: 'k' },
+  { id: 'hitNext', label: 'Next search result', short: 'Next result', scope: 'transcript', default: 'n' },
+  { id: 'hitPrev', label: 'Previous search result', short: 'Prev. result', scope: 'transcript', default: 'p' },
+  { id: 'readingRoom', label: 'Reading room (scan and text only)', short: 'Reading room', scope: 'transcript', default: 'f' },
+  { id: 'transcriptSearch', label: 'Search the transcript', short: 'Search', scope: 'transcript', default: '/' },
 ]
 
 // Bindings stored under the ids the map editor's tools used to have.
@@ -153,6 +160,13 @@ export function eventCombo(e: KeyboardEvent): string {
   return parts.join('+')
 }
 
+/** A symbol typed with Shift, without the Shift: which symbols need one depends on the
+ *  keyboard, and the slash of a German one is Shift+7. */
+export function bareSymbol(e: KeyboardEvent): string {
+  const symbol = e.key.length === 1 && e.key.toLowerCase() === e.key.toUpperCase()
+  return symbol && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey ? e.key : ''
+}
+
 // Keys are stored lowercased; a label reads them back the way a keyboard prints them.
 function keyLabel(key: string): string {
   if (key.length === 1 || /^f\d{1,2}$/.test(key)) return key.toUpperCase()
@@ -165,6 +179,9 @@ export function comboLabel(combo: string | undefined): string {
   const key = parts.pop() ?? ''
   return [...parts.map((p) => MOD_LABEL[p] ?? p), keyLabel(key)].join('+')
 }
+
+/** The key in brackets, for the end of a button's title; nothing where it has none. */
+export const withKey = (combo: string): string => (combo ? ` (${comboLabel(combo)})` : '')
 
 export const hotkeyDefaults = (): Record<string, string> =>
   Object.fromEntries(HOTKEY_ACTIONS.flatMap((a) => (a.default ? [[a.id, a.default]] : [])))
