@@ -118,6 +118,8 @@ CREATE TABLE IF NOT EXISTS pages (
     height INTEGER,
     status TEXT NOT NULL DEFAULT 'pending',
     layout_checked INTEGER NOT NULL DEFAULT 0,
+    -- Auto-fit boxes (#265): while on, every layout box is kept fitted to its lines. See box_fit.
+    fit_boxes INTEGER NOT NULL DEFAULT 0,
     lines_checked INTEGER NOT NULL DEFAULT 0,
     -- Moved past layout untouched while layout was off: it has not run on this page.
     layout_skipped INTEGER NOT NULL DEFAULT 0,
@@ -1143,6 +1145,8 @@ def _prepare_connection(conn: sqlite3.Connection, db_path: Path) -> sqlite3.Conn
         conn.execute('ALTER TABLE pages ADD COLUMN source_page INTEGER')
     if 'deleted' not in page_cols:
         conn.execute('ALTER TABLE pages ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0')
+    if 'fit_boxes' not in page_cols:
+        conn.execute('ALTER TABLE pages ADD COLUMN fit_boxes INTEGER NOT NULL DEFAULT 0')
     if 'reading_order' not in page_cols:
         # This page's own layout when it differs from the rest of the volume - a plate,
         # a title page, a leaf set in one column in a book set in two. NULL follows the
@@ -2110,6 +2114,13 @@ def end_span(conn: sqlite3.Connection, mark: int) -> dict:
 # an edit back, and their reads are not what a revert is protecting. Taking over an
 # export writes rows the same way, so the import is provenance too.
 MACHINE_AUTHORS = ('model:', 'llm:', 'align:', 'realign:', 'system:', 'import:')
+
+
+# What an edit brings with it, written as part of its own span: whoever may take the edit back
+# takes these back too.
+READING_ORDER_AUTHOR = 'system:reading-order'
+AUTO_FIT_AUTHOR = 'system:auto-fit'
+FOLLOWS_AN_EDIT = (READING_ORDER_AUTHOR, AUTO_FIT_AUTHOR)
 
 
 def is_person(author: str) -> bool:

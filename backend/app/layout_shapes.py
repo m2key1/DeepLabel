@@ -64,6 +64,14 @@ def _rotated_around(polygon: list, size: tuple[int, int]) -> list:
     return [[x * scale / size[0], y * scale / size[1]] for x, y in quad]
 
 
+def around(points: list, shape: str, size: tuple[int, int]) -> list:
+    """The smallest outline of the given shape around these points: their bounds, the tightest
+    turned box, or their hull."""
+    if shape == 'box':
+        return geometry.bbox_ring(geometry.ring_bounds(points))
+    return _rotated_around(points, size) if shape == 'rotated' else geometry.hull(points)
+
+
 def fitted(polygon: list | None, bbox: list, level: str, size: tuple[int, int]) -> tuple[list, list | None]:
     """An element's box and outline once it keeps to `level`: a shape within it as it is,
     one above it as the tightest allowed shape around it."""

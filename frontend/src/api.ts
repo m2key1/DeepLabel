@@ -478,6 +478,8 @@ export interface PageDetail {
   /** The template of the dataset's layout model, where it reads top to bottom and so sets
    *  the order instead of the page's or the dataset's setting. */
   reading_order_template: string | null
+  /** While on, the server keeps every layout box fitted to its lines (#265). */
+  fit_boxes: boolean
   /** The page's own newest revision: its switches are refused if a person changed it since. */
   revision?: number
   /** The dataset's newest revision when this was loaded: where a live view starts listening. */
@@ -552,6 +554,7 @@ export interface RevertResult {
   removed_elements: number[]
   removed_regions: number[]
   span: EditSpan
+  fit_boxes: boolean
   reading_order: string | null
 }
 
@@ -3226,6 +3229,10 @@ export function setPageLayoutChecked(pageId: number, layoutChecked: boolean, rev
 
 export function setPageLinesChecked(pageId: number, linesChecked: boolean, revision?: number): Promise<PageFlags> {
   return request(`/api/pages/${pageId}`, json('PATCH', { lines_checked: linesChecked, revision }))
+}
+
+export function setPageFitBoxes(pageId: number, fitBoxes: boolean, revision?: number): Promise<PageFlags> {
+  return request(`/api/pages/${pageId}`, json('PATCH', { fit_boxes: fitBoxes, revision }))
 }
 
 /** This page's own layout, or '' to follow the dataset again. The lines of a page with

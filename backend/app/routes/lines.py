@@ -7,7 +7,8 @@ from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel, field_validator
 
-from app import caches, candidates, config, entities, geometry, keying, linecrop, serializers, store, training
+from app import (box_fit, caches, candidates, config, dataset_sync, entities, geometry, keying, linecrop, serializers,
+                 store, training)
 from app.deps import (IMMUTABLE_CACHE, current_user, get_db, get_user, job_of, require_job_role,
                       require_line_access, require_page_access, require_role_on, require_unchanged, role_on_job,
                       role_reaches)
@@ -71,6 +72,7 @@ def patch_line(line_id: int, body: LinePatch, conn=Depends(get_db), user: str = 
         geometry.resequence_lines(conn, row['element_id'])
         if geometry.refile_lines(conn, row['page_id'], only={line_id}):
             geometry.resequence_page(conn, row['page_id'])
+        box_fit.settle(conn, row['page_id'])
     span = store.end_span(conn, mark)
     conn.commit()
     if reshaped:
@@ -242,6 +244,7 @@ def delete_line(line_id: int, revision: int | None = None, conn=Depends(get_db),
     conn.execute('UPDATE lines SET deleted = 1 WHERE id = ?', (line_id,))
     store.log_line(conn, line_id, user, 'delete')
     geometry.resequence_lines(conn, row['element_id'])
+    box_fit.settle(conn, page_of(conn, row['element_id']))
     span = store.end_span(conn, mark)
     conn.commit()
     _settle_pool(conn, row['element_id'])
@@ -340,6 +343,7 @@ def split_line(line_id: int, body: LineSplit, conn=Depends(get_db), user: str = 
     geometry.resequence_lines(conn, row['element_id'])
     store.log_line(conn, line_id, user, 'update')
     store.log_line(conn, cur.lastrowid, user, 'create')
+    box_fit.settle(conn, page_of(conn, row['element_id']))
     span = store.end_span(conn, mark)
     conn.commit()
     _settle_pool(conn, row['element_id'])
@@ -406,6 +410,7 @@ def merge_lines(body: LineMerge, conn=Depends(get_db), user: str = Depends(get_u
             store.log_line(conn, r['id'], user, 'delete')
     geometry.resequence_lines(conn, keep['element_id'])
     store.log_line(conn, keep['id'], user, 'update')
+    box_fit.settle(conn, page_of(conn, keep['element_id']))
     span = store.end_span(conn, mark)
     # The merged line starts with no readings of its own - half-readings joined would be
     # guesswork - so the halves' are set aside under this edit. No model is asked again:
@@ -425,14 +430,21 @@ def _element_at(conn, page_id: int, cx: float, cy: float) -> int | None:
     return None if i is None else boxes[i]['id']
 
 
+def page_of(conn, element_id: int) -> int:
+    return conn.execute('SELECT page_id FROM elements WHERE id = ?', (element_id,)).fetchone()['page_id']
+
+
 def _settle_pool(conn, element_id: int) -> int:
     """Which readings have a home changes the moment a line is drawn, reshaped or thrown
     away, so the pool is put right as part of the edit rather than on the next run. It is
     cheap where there is nothing to do: two releases and a look for anything homeless.
     Returns the page it settled."""
-    page = conn.execute('SELECT page_id FROM elements WHERE id = ?', (element_id,)).fetchone()
-    candidates.rematch_page(conn, page['page_id'])
-    return page['page_id']
+    page_id = page_of(conn, element_id)
+    candidates.rematch_page(conn, page_id)
+    page = conn.execute('SELECT job_id, fit_boxes FROM pages WHERE id = ?', (page_id,)).fetchone()
+    if page['fit_boxes']:
+        dataset_sync.enqueue(page['job_id'])
+    return page_id
 
 
 def _orphan_element(conn, page_id: int, poly: list, user: str) -> int:
@@ -482,6 +494,7 @@ def create_line(page_id: int, body: LineCreate, conn=Depends(get_db), user: str 
                        (element_id, order_idx, json.dumps(poly)))
     store.log_line(conn, cur.lastrowid, user, 'create')
     geometry.resequence_lines(conn, element_id)
+    box_fit.settle(conn, page_id)
     span = store.end_span(conn, mark)
     conn.commit()
     _settle_pool(conn, element_id)

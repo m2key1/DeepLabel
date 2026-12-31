@@ -19,6 +19,7 @@ the version in the app's footer opens.
 - Shapes close to the one being drawn or reshaped fade to an outline; a setting switches it off
   (#258).
 - A class key boxes a single selected line, as it does several (#261).
+- Auto-fit boxes, a switch saved with each page, keeps layout boxes exactly around their lines (#265).
 - The dataset page shows the CER and WER over its checked lines, and its page table a sortable CER
   column (#264).
 
@@ -34,6 +35,7 @@ the version in the app's footer opens.
 
 ### Fixed
 
+- An Editor can undo drawing a box around existing lines (#266).
 - The page's CER and WER no longer count imported text as OCR without errors (#264).
 - A click in the page editor picks the line whose outline the pointer is inside, not the neighbour of
   a sloping or curved one; where lines overlap, the one it is deeper in (#263).

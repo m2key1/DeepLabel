@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageStat
 
-from app import (align, auto_decode, backend_client, candidates, config, conventions, corpus, geometry, iiif,
+from app import (align, auto_decode, backend_client, box_fit, candidates, config, conventions, corpus, geometry, iiif,
                  iiif_transcripts, layout_classes, layout_shapes, layout_templates, ocr_phase, page_types, pdf, registry,
                  scans, store)
 from app.caches import counted_page
@@ -488,6 +488,7 @@ def phase_lines(conn, job_id: str, stage, line_mode: str):
                                 'conf': None, 'kind': 'orphan', 'checked': False, 'deleted': False})
             insert_lines(cur.lastrowid, orphans)
             geometry.resequence_page(conn, page['id'])
+        box_fit.settle(conn, page['id'])
 
         store.update_counters(conn, job_id, elements_lines_done=done, lines_total=total_lines,
                               elements_total=total_elements)
@@ -561,6 +562,7 @@ def phase_relines(conn, job_id: str, stage, stale):
             conn.execute('UPDATE elements SET lines_bbox = bbox WHERE id = ?', (element['id'],))
         if claimed:
             geometry.resequence_page(conn, page_id)
+        box_fit.settle(conn, page_id)
         counts = candidates.rematch_page(conn, page_id)
         if counts['restored']:
             print(f"page {page_id}: {counts['restored']} correction(s) re-attached, "

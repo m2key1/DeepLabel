@@ -346,6 +346,67 @@ test.describe('Scenario: working on several boxes at once', () => {
     expect(new Set(await fills())).toEqual(new Set(['transparent']))
   })
 
+  test('Auto-fit boxes fits the page, then every box drawn, and undo takes the switch back (#265)', async ({ page }) => {
+    const { jobId, pageId } = await seedEditor(page)
+    const fitBoxes = page.getByRole('button', { name: 'Auto-fit boxes' })
+    const onPage = async () => (await getPageDetail(jobId, pageId)).fit_boxes
+    const boundsOf = (lines: { polygon: number[][] }[]) => {
+      const [xs, ys] = [0, 1].map((axis) => lines.flatMap((l) => l.polygon.map((p) => p[axis])))
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map((v) => v.toFixed(5))
+    }
+    const boxes = async () => Object.fromEntries((await getPageDetail(jobId, pageId)).elements
+      .filter((e: Element) => e.kind === 'content' && e.lines.length)
+      .map((e: Element & { lines: { polygon: number[][] }[] }) =>
+        [e.id, { box: e.bbox.map((v) => v.toFixed(5)), lines: boundsOf(e.lines) }]))
+
+    const loose = await boxes()
+    expect(Object.keys(loose)).toHaveLength(2)
+    for (const { box, lines } of Object.values(loose) as { box: string[]; lines: string[] }[]) expect(box).not.toEqual(lines)
+    await expect(fitBoxes).toHaveAttribute('aria-pressed', 'false')
+
+    await fitBoxes.click()
+    await expect(fitBoxes).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(onPage).toBe(true)
+    const fitted = await boxes()
+    expect(Object.keys(fitted)).toEqual(Object.keys(loose))
+    for (const { box, lines } of Object.values(fitted) as { box: string[]; lines: string[] }[]) expect(box).toEqual(lines)
+
+    // A line drawn on empty paper, then a loose box around it: the box closes in on the line.
+    const line = await drawLine(pageId, [[0.05, 0.86], [0.3, 0.86], [0.3, 0.9], [0.05, 0.9]])
+    await page.reload()
+    await enterEditMode(page)
+    await expect(fitBoxes).toHaveAttribute('aria-pressed', 'true')
+    await page.locator('[data-testid="pen-pill"][data-class="Paragraph"]').click()
+    await dragAt(page, [0.02, 0.8], [0.4, 0.96])
+    await expect.poll(async () => (await elements(jobId, pageId))
+      .find((e) => e.kind === 'content' && e.lines.some((l) => l.id === line.id))?.bbox).toEqual([0.05, 0.86, 0.3, 0.9])
+
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(boxes).toEqual(fitted)
+
+    // Off leaves the boxes; undo of that turns it on again.
+    await fitBoxes.click()
+    await expect.poll(onPage).toBe(false)
+    expect(await boxes()).toEqual(fitted)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(onPage).toBe(true)
+    await expect(fitBoxes).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  test('undoing Auto-fit boxes puts the boxes back as they were (#265)', async ({ page }) => {
+    const { jobId, pageId } = await seedEditor(page)
+    const fitBoxes = page.getByRole('button', { name: 'Auto-fit boxes' })
+    const boxes = async () => (await elements(jobId, pageId)).map((e) => [e.id, e.bbox])
+    const before = await boxes()
+
+    await fitBoxes.click()
+    await expect.poll(boxes).not.toEqual(before)
+    await page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(boxes).toEqual(before)
+    await expect(fitBoxes).toHaveAttribute('aria-pressed', 'false')
+    expect((await getPageDetail(jobId, pageId)).fit_boxes).toBe(false)
+  })
+
   test('the gathered set is deleted in one go', async ({ page }) => {
     const { jobId, pageId } = await seedEditor(page)
     const els = await elements(jobId, pageId)

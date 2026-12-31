@@ -22,9 +22,9 @@ class Empty(Exception):
 
 # A check approves the text the line held when it was given, and is never carried onto other text.
 REVIEWED_FIELDS = {'line': ('text', 'corrected_text'), 'element': (), 'region': ()}
-# The page's own reading order is the one thing about the page row a span takes back.
+# The page's own reading order and its Auto-fit boxes are what a span takes back of the page row.
 # Its review flags, a turn or its deletion are acts of their own and refuse the span.
-REVERTIBLE_PAGE_FIELDS = {'id', 'reading_order'}
+REVERTIBLE_PAGE_FIELDS = {'id', 'reading_order', 'fit_boxes'}
 
 
 def revert_span(conn, page_id: int, job_id: str, from_rev: int, to_rev: int,
@@ -54,7 +54,8 @@ def revert_span(conn, page_id: int, job_id: str, from_rev: int, to_rev: int,
         has_run = conn.execute(
             'SELECT 1 FROM revisions WHERE id IN (SELECT value FROM json_each(?)) AND run_id IS NOT NULL LIMIT 1',
             (json.dumps(rev_ids),)).fetchone() is not None
-        if has_run or any(not store.is_person(r['author']) for r in rows):
+        if has_run or any(
+                not store.is_person(r['author']) and r['author'] not in store.FOLLOWS_AN_EDIT for r in rows):
             conn.rollback()
             raise Forbidden('only a Manager may revert a machine or pipeline revision')
     targets = list(dict.fromkeys((r['kind'], r['id']) for r in rows))
@@ -160,26 +161,34 @@ def _goal(conn, kind: str, target_id: int, from_rev: int, to_rev: int, direction
     return goal
 
 
+# The page's settings a span may change, with what a refusal calls each and what it was before anyone set it.
+_PAGE_SETTINGS = {'reading_order': ('its reading order', None), 'fit_boxes': ('its Auto-fit boxes', 0)}
+
+
 def _page_goal(conn, page_id: int, from_rev: int, to_rev: int, direction: str) -> dict:
-    """The page's reading order as it stood at the far end of the span. It is one
+    """The page's settings the span changed, as they stood at its far end. Each is one
     choice, not fields to merge, so a change to it since refuses the revert."""
-    before, after = _reading_order_at(conn, page_id, from_rev), _reading_order_at(conn, page_id, to_rev)
-    expected, goal = (after, before) if direction == 'undo' else (before, after)
-    current = _reading_order_at(conn, page_id, store.revision_mark(conn))
-    if current[1] != expected[1]:
-        raise Conflict(conflict_detail(conn, current[0], 'its reading order was changed since'))
-    return {'reading_order': goal[1]}
+    goals = {}
+    for field, (name, _) in _PAGE_SETTINGS.items():
+        before, after = _setting_at(conn, page_id, field, from_rev), _setting_at(conn, page_id, field, to_rev)
+        if before[0] == after[0]:
+            continue
+        expected, goal = (after, before) if direction == 'undo' else (before, after)
+        current = _setting_at(conn, page_id, field, store.revision_mark(conn))
+        if current[1] != expected[1]:
+            raise Conflict(conflict_detail(conn, current[0], f'{name} was changed since'))
+        goals[field] = goal[1]
+    return goals
 
 
-def _reading_order_at(conn, page_id: int, cut: int) -> tuple[int | None, str | None]:
-    """The revision that last set the page's reading order by the cut, and what it set.
-    Before the first, the page followed its dataset."""
+def _setting_at(conn, page_id: int, field: str, cut: int) -> tuple[int | None, str | int | None]:
+    """The revision that last set this setting of the page by the cut, and what it set."""
     row = conn.execute(
-        "SELECT id, json_extract(snapshot, '$.reading_order') AS setting FROM revisions "
+        f"SELECT id, json_extract(snapshot, '$.{field}') AS setting FROM revisions "
         "WHERE target_type = 'page' AND target_id = ? AND id <= ? "
-        "AND json_type(snapshot, '$.reading_order') IS NOT NULL ORDER BY id DESC LIMIT 1",
+        f"AND json_type(snapshot, '$.{field}') IS NOT NULL ORDER BY id DESC LIMIT 1",
         (page_id, cut)).fetchone()
-    return (row['id'], row['setting']) if row is not None else (None, None)
+    return (row['id'], row['setting']) if row is not None else (None, _PAGE_SETTINGS[field][1])
 
 
 def _edited_by_people_since(conn, kind: str, target_id: int, since: int, at_since: dict | None) -> dict[str, int]:
@@ -244,7 +253,8 @@ def _apply(conn, goals, user) -> dict:
             store.log_element(conn, target_id, user, 'revert')
         elif kind == 'page':
             touched['pages'].add(target_id)
-            conn.execute('UPDATE pages SET reading_order = ? WHERE id = ?', (snap['reading_order'], target_id))
+            for field, value in snap.items():
+                conn.execute(f'UPDATE pages SET {field} = ? WHERE id = ?', (value, target_id))
             store.log_revision(conn, 'page', target_id, current['job_id'], user, 'revert', {'id': target_id, **snap})
             touched['elements'].update(geometry.orphan_buckets(conn, target_id))
         else:
@@ -324,10 +334,10 @@ def _payload(conn, page_id: int, touched, span) -> dict:
             removed_regions.append(region_id)
         else:
             regions.append(serializers.get_region(conn, region_id))
+    page = conn.execute('SELECT reading_order, fit_boxes FROM pages WHERE id = ?', (page_id,)).fetchone()
     return {'elements': elements, 'regions': regions, 'removed_elements': removed_elements,
             'removed_regions': removed_regions, 'span': span,
-            'reading_order': conn.execute('SELECT reading_order FROM pages WHERE id = ?',
-                                          (page_id,)).fetchone()['reading_order']}
+            'reading_order': page['reading_order'], 'fit_boxes': bool(page['fit_boxes'])}
 
 
 # What a run wrote to, in the words its history and its revert are told in.

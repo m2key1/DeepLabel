@@ -439,6 +439,13 @@ Press `e` to edit the page.
   Draw tool a single selected line is left alone and the digit only picks the class. The
   lines go into the box unless a smaller one already holds them, so this is the quickest way to box the lines of
   a page that skipped layout, or to put a Column or Table around boxes.
+- **Auto-fit boxes** (on the rail, off on every page until someone turns it on) keeps the boxes
+  of the open page exactly around their lines, each in its own shape. A line belongs to the
+  smallest box that holds its centre. Turning it on fits every box in one step that Undo
+  takes back; while it is on, a box you draw, move or change snaps to its lines, and so does
+  a box whose lines change. Columns and tables follow the boxes inside them, and a box with
+  nothing inside stays as drawn. To take in a line outside a box, drag the box's edge over
+  it. The switch is saved with the page, so everyone who opens it sees the same setting.
 - **Draw** (`d`): pick a class on the rail (or press its digit) and drag a box, or click
   two corners. Draw a text line in three clicks: start of the line, its end, then its
   height. Free polygons are drawn a corner per click and closed on the first corner.

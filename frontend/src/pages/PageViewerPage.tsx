@@ -1059,6 +1059,7 @@ export function PageViewerPage() {
       return {
         ...p,
         reading_order: result.reading_order,
+        fit_boxes: result.fit_boxes,
         elements: [...kept, ...result.elements.filter((e) => !present.has(e.id))],
       }
     })
@@ -1388,6 +1389,10 @@ export function PageViewerPage() {
   const toggleLinesChecked = () => {
     if (!page || !canCheck) return
     pushEdit(setPageFlag(editDeps(), page, 'lines_checked', !page.lines_checked))
+  }
+
+  const toggleFitBoxes = () => {
+    if (page) pushEdit(setPageFlag(editDeps(), page, 'fit_boxes', !page.fit_boxes))
   }
 
   // A gathered set and a class make a box of that class drawn tightly around the set, in
@@ -4130,6 +4135,11 @@ export function PageViewerPage() {
               </Toggle>
             </>
           )}
+          <Toggle on={!!page?.fit_boxes} onClick={toggleFitBoxes} className="w-full"
+                  title={'Keeps every box on this page exactly around its lines, and columns and tables around their boxes. '
+                    + 'Turning it off leaves the boxes as they are.'}>
+            Auto-fit boxes
+          </Toggle>
           <div className="flex gap-1">
             <Button size="xs" onClick={deleteCurrent} disabled={curSelId() === null} className="flex-1">
               Delete

@@ -1,6 +1,6 @@
 import {
   createElement, createLine, deleteSet, mergeElements, mergeLines, patchElement, patchLinePolygon, reshapeSet,
-  setPageLayoutChecked, setPageLinesChecked, splitElement, splitLine,
+  setPageFitBoxes, setPageLayoutChecked, setPageLinesChecked, splitElement, splitLine,
 } from '../api'
 import type { Bbox, EditSpan, Line, PageDetail, PageElement, Ring, Spanned } from '../api'
 import { clipByLine } from '../lib/geometry/core'
@@ -428,17 +428,23 @@ export function splitLineEdit(d: PageEditDeps, line: Line, cut: [Pt, Pt], temp: 
   }
 }
 
-/** Layout complete or Lines complete switched for the page. */
-export function setPageFlag(d: PageEditDeps, page: PageDetail, flag: 'layout_checked' | 'lines_checked', value: boolean): PageEdit {
+const PAGE_FLAGS = {
+  layout_checked: { label: 'Layout complete', save: setPageLayoutChecked },
+  lines_checked: { label: 'Lines complete', save: setPageLinesChecked },
+  fit_boxes: { label: 'Auto-fit boxes', save: setPageFitBoxes },
+}
+type PageFlag = keyof typeof PAGE_FLAGS
+
+/** One of the page's switches. What Auto-fit boxes does to the boxes is the server's to
+ *  work out, and arrives with the reload that follows every edit. */
+export function setPageFlag(d: PageEditDeps, page: PageDetail, flag: PageFlag, value: boolean): PageEdit {
   return {
-    label: flag === 'layout_checked' ? 'Layout complete' : 'Lines complete',
+    label: PAGE_FLAGS[flag].label,
     scope: d.pageId,
     apply: (state) => ({ ...state, [flag]: value }),
     send: async () => {
       const revision = d.book.of('page', d.pageId, page.revision)
-      const saved = flag === 'layout_checked'
-        ? await setPageLayoutChecked(d.pageId, value, revision)
-        : await setPageLinesChecked(d.pageId, value, revision)
+      const saved = await PAGE_FLAGS[flag].save(d.pageId, value, revision)
       d.book.note('page', d.pageId, saved.revision)
       return saved
     },
@@ -451,7 +457,7 @@ export function localSteps(before: PageDetail, after: PageDetail, realId: (id: n
   const index = (page: PageDetail) => new Map(page.elements.map((el) => [el.id, el]))
   const [was, now] = [index(before), index(after)]
   const touched = [...new Set([...was.keys(), ...now.keys()])].filter((id) => was.get(id) !== now.get(id))
-  const flags = (['layout_checked', 'lines_checked'] as const).filter((f) => before[f] !== after[f])
+  const flags = (Object.keys(PAGE_FLAGS) as PageFlag[]).filter((f) => before[f] !== after[f])
   const toward = (target: Map<number, PageElement>, page: PageDetail) => (state: PageDetail): PageDetail => {
     const ids = new Set(touched.map(realId))
     const restored = touched.map((id) => target.get(id)).filter((el): el is PageElement => !!el)

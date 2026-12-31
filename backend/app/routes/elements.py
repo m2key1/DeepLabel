@@ -6,11 +6,11 @@ from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel
 
-from app import (caches, candidates, config, dataset_sync, geometry, keying, layout_shapes, layout_templates,
+from app import (box_fit, caches, candidates, config, dataset_sync, geometry, keying, layout_shapes, layout_templates,
                  serializers, store, training)
 from app.deps import (IMMUTABLE_CACHE, current_user, get_db, get_user, draws_checked, require_element_access,
                       require_page_access, require_role_on, require_unchanged)
-from app.routes.lines import line_row, reshape_line
+from app.routes.lines import line_row, page_of, reshape_line
 
 router = APIRouter(tags=['elements'])
 
@@ -22,10 +22,6 @@ def _resolve_class(conn, page_id: int, name: str) -> tuple[str, str, str]:
     if name not in vocabulary.by_name:
         raise HTTPException(400, f'unknown class: {name}')
     return vocabulary.resolve(name)
-
-
-def _page_of(conn, element_id: int) -> int:
-    return conn.execute('SELECT page_id FROM elements WHERE id = ?', (element_id,)).fetchone()['page_id']
 
 
 def _sync_element_job(conn, element_id: int):
@@ -97,9 +93,10 @@ def patch_element(element_id: int, body: ElementPatch, conn=Depends(get_db),
         conn.execute('UPDATE elements SET deleted = ? WHERE id = ?', (int(body.deleted), element_id))
     store.log_element(conn, element_id, user, 'update')
     if fields & {'class_name', 'bbox', 'polygon', 'deleted'}:
-        page_id = _page_of(conn, element_id)
+        page_id = page_of(conn, element_id)
         geometry.refile_lines(conn, page_id)
         geometry.resequence_page(conn, page_id)
+        box_fit.settle(conn, page_id)
     span = store.end_span(conn, mark)
     conn.commit()
     for line_id in rechecked:
@@ -168,6 +165,7 @@ def create_element(page_id: int, body: ElementCreate, conn=Depends(get_db),
     store.log_element(conn, cur.lastrowid, user, 'create')
     geometry.refile_lines(conn, page_id)
     geometry.resequence_page(conn, page_id)
+    box_fit.settle(conn, page_id)
     span = store.end_span(conn, mark)
     conn.commit()
     dataset_sync.enqueue(conn.execute('SELECT job_id FROM pages WHERE id = ?', (page_id,)).fetchone()['job_id'])
@@ -194,6 +192,7 @@ def delete_element(element_id: int, revision: int | None = None, conn=Depends(ge
     store.log_element(conn, element_id, user, 'delete')
     geometry.refile_lines(conn, row['page_id'])
     geometry.resequence_page(conn, row['page_id'])
+    box_fit.settle(conn, row['page_id'])
     span = store.end_span(conn, mark)
     conn.commit()
     _sync_element_job(conn, element_id)
@@ -266,6 +265,7 @@ def reshape_set(page_id: int, body: SetReshape, conn=Depends(get_db), user: str 
         geometry.resequence_lines(conn, element_id)
     geometry.refile_lines(conn, page_id, only=None if body.elements else {s.id for s in body.lines})
     geometry.resequence_page(conn, page_id)
+    box_fit.settle(conn, page_id)
     span = store.end_span(conn, mark)
     conn.commit()
     if body.lines:
@@ -299,6 +299,7 @@ def delete_set(page_id: int, body: SetDelete, conn=Depends(get_db), user: str = 
         geometry.resequence_lines(conn, element_id)
     geometry.refile_lines(conn, page_id)
     geometry.resequence_page(conn, page_id)
+    box_fit.settle(conn, page_id)
     span = store.end_span(conn, mark)
     conn.commit()
     if line_ids:
@@ -382,6 +383,7 @@ def split_element(element_id: int, body: ElementSplit, conn=Depends(get_db),
     for lid in moved:
         store.log_line(conn, lid, user, 'update')
     geometry.resequence_page(conn, row['page_id'])
+    box_fit.settle(conn, row['page_id'])
     span = store.end_span(conn, mark)
     conn.commit()
     _sync_element_job(conn, element_id)
@@ -448,6 +450,7 @@ def merge_elements(body: ElementMerge, conn=Depends(get_db), user: str = Depends
     for lid in moved:
         store.log_line(conn, lid, user, 'update')
     geometry.resequence_page(conn, keep['page_id'])
+    box_fit.settle(conn, keep['page_id'])
     span = store.end_span(conn, mark)
     conn.commit()
     _sync_element_job(conn, keep['id'])

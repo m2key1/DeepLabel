@@ -11,8 +11,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from PIL import Image
 from pydantic import BaseModel
 
-from app import (blobs, caches, candidates, config, dataset_sync, deps, geometry, keying, layout_templates, llm_ocr,
-                 metadata, page_rows, provenance, reading_order, renditions, revert, rights, rotation, serializers,
+from app import (blobs, box_fit, caches, candidates, config, dataset_sync, deps, geometry, keying, layout_templates,
+                 llm_ocr, metadata, page_rows, provenance, reading_order, renditions, revert, rights, rotation, serializers,
                  store, training)
 from app.deps import (IMMUTABLE_CACHE, WRITERS, current_user, get_db, get_user, require_job_access,
                       require_job_manager, require_job_role, require_page_access, require_role, require_role_on,
@@ -142,7 +142,7 @@ def page_results(job_id: str, page_id: int, conn=Depends(get_db), user: dict = D
             'elements': elements, 'regions': regions,
             # What the lines of a page with no layout are ordered by: this page's own
             # answer if it has one, and the dataset's, which is what it falls back to.
-            'reading_order': page['reading_order'],
+            'reading_order': page['reading_order'], 'fit_boxes': bool(page['fit_boxes']),
             'job_reading_order': conn.execute(
                 'SELECT reading_order FROM jobs WHERE id = ?', (job_id,)).fetchone()['reading_order'],
             # Set instead by the layout model's template, where it reads top to bottom.
@@ -314,6 +314,8 @@ class PagePatch(BaseModel):
     # a leaf set in one column in a book set in two. 'auto' or '<leaves>x<columns>';
     # empty follows the dataset again. Setting it re-orders the page.
     reading_order: str | None = None
+    # Keep every layout box fitted to its lines. Turning it on fits them all.
+    fit_boxes: bool | None = None
     # The page revision the client loaded; refused with 409 if a person changed it since.
     revision: int | None = None
 
@@ -361,13 +363,17 @@ def patch_page(page_id: int, body: PagePatch, conn=Depends(get_db), user: str = 
         conn.execute('UPDATE pages SET reading_order = ? WHERE id = ?', (setting, page_id))
         snapshot['reading_order'] = setting
         geometry.resequence_page(conn, page_id)
+    if 'fit_boxes' in fields and body.fit_boxes is not None:
+        conn.execute('UPDATE pages SET fit_boxes = ? WHERE id = ?', (int(body.fit_boxes), page_id))
+        snapshot['fit_boxes'] = body.fit_boxes
+        box_fit.settle(conn, page_id)
     store.log_revision(conn, 'page', page_id, row['job_id'], user, 'update', snapshot)
     span = store.end_span(conn, mark)
     conn.commit()
     dataset_sync.enqueue(row['job_id'])
-    row2 = conn.execute('SELECT layout_checked, lines_checked FROM pages WHERE id = ?', (page_id,)).fetchone()
+    row2 = conn.execute('SELECT layout_checked, lines_checked, fit_boxes FROM pages WHERE id = ?', (page_id,)).fetchone()
     return {'id': page_id, 'layout_checked': bool(row2['layout_checked']),
-            'lines_checked': bool(row2['lines_checked']), 'span': span,
+            'lines_checked': bool(row2['lines_checked']), 'fit_boxes': bool(row2['fit_boxes']), 'span': span,
             'revision': store.latest_revision(conn, 'page', page_id)}
 
 

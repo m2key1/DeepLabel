@@ -349,7 +349,7 @@ def resequence_lines(conn, element_id: int):
         conn.execute('UPDATE lines SET order_idx = ? WHERE id = ?', (order_idx, rows[i]['id']))
 
 
-READING_ORDER_AUTHOR = 'system:reading-order'
+READING_ORDER_AUTHOR = store.READING_ORDER_AUTHOR
 
 
 def resequence_page(conn, page_id: int) -> set[int]:
