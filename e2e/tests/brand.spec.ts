@@ -67,7 +67,7 @@ test.describe('Scenario: finding the source of the version one uses', () => {
       await expect(page.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', own)
     }
     const footer = page.getByTestId('app-footer')
-    await expect(footer.getByRole('link', { name: 'DeepLabel 0.2.0' })).toHaveAttribute('href', `${own}/releases/tag/v0.2.0`)
+    await expect(footer.getByRole('link', { name: 'DeepLabel 0.2.1' })).toHaveAttribute('href', `${own}/releases/tag/v0.2.1`)
     await expect(footer.getByRole('link', { name: 'Documentation' })).toHaveAttribute('href', `${REPOSITORY}/blob/main/docs/FEATURES.md`)
   })
 })

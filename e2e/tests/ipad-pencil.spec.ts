@@ -61,11 +61,13 @@ async function penStep(page: Page, type: 'pointerdown' | 'pointermove' | 'pointe
 async function restingBox(page: Page, testId: string) {
   const measure = async () => (await page.getByTestId(testId).boundingBox())!
   let box = await measure()
+  let still = 0
   await expect.poll(async () => {
     const before = box
     box = await measure()
-    return box !== null && JSON.stringify(box) === JSON.stringify(before)
-  }, { intervals: [250] }).toBe(true)
+    still = box !== null && JSON.stringify(box) === JSON.stringify(before) ? still + 1 : 0
+    return still
+  }, { intervals: [250] }).toBe(3)
   return box
 }
 

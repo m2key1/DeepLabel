@@ -223,7 +223,9 @@ test.describe('Scenario: the rail describes what is on the page and what is sele
       await expect(penRow(page, 'Line')).toHaveAttribute('data-selected', 'true')
       await expect(selectedRows).toHaveCount(1)
 
-      // Loading a pen does not change what is selected, and the rail keeps saying both.
+      // With the Draw tool, loading a pen does not change what is selected, and the rail keeps
+      // saying both. With the Select tool the class would box the line (#261).
+      await page.keyboard.press('d')
       await pill(page, 'Paragraph').click()
       await expect(penRow(page, 'Paragraph')).toHaveAttribute('data-active', 'true')
       await expect(penRow(page, 'Line')).toHaveAttribute('data-selected', 'true')
