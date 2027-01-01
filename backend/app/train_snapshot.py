@@ -67,10 +67,11 @@ def test_scans(conn) -> set[str]:
         'AND content_hash IS NOT NULL')}
 
 
-def page_filter(alias: str = '', pages: str = 'train') -> str:
+def page_filter(alias: str, pages: str = 'train') -> str:
     """SQL for the pages a run trains on - not test data, nor a scan of it - or for the
-    'test' pages, or for 'all' of them."""
-    a = f'{alias}.' if alias else ''
+    'test' pages, or for 'all' of them. Without the alias the subquery would compare the
+    test page's hash with itself."""
+    a = f'{alias}.'
     if pages == 'all':
         return '1 = 1'
     if pages == 'test':

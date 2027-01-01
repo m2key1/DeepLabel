@@ -56,6 +56,8 @@ the version in the app's footer opens.
 - **Re-apply LLM agreement** can now mark lines reviewed that language models had already agreed on
   before that setting was switched on, and the agreement settings can be changed there (#246).
 - Uploads over 8 MB work again; since 0.2.0 they failed with a 500 (#250).
+- Layout and line models can be trained again when any dataset has test pages; since 0.2.0 every
+  dataset then counted as having nothing to train on (#268).
 - A dataset's name no longer disappears from the table when its labels need the room; the labels
   shorten to icons first (#253).
 - In the page editor, a click on an empty spot with the select tool clears the selection (#256).

@@ -163,10 +163,10 @@ def eligible_counts(conn, task: str, job_ids: list[str],
                 f"AND {train_snapshot.page_filter('p', pages)} "
                 'AND l.checked = 1 AND l.deleted = 0 AND e.deleted = 0 '
                 + train_snapshot.checked_by(human_checked_only, signed_off_only)),
-        'layout': f'SELECT COUNT(*) n FROM pages WHERE job_id = ? AND layout_checked = 1 '
-                  f'AND {caches.counted_page()} AND {train_snapshot.page_filter(pages=pages)}',
-        'lines': f'SELECT COUNT(*) n FROM pages WHERE job_id = ? AND lines_checked = 1 '
-                 f'AND {caches.counted_page()} AND {train_snapshot.page_filter(pages=pages)}',
+        'layout': f'SELECT COUNT(*) n FROM pages p WHERE job_id = ? AND layout_checked = 1 '
+                  f"AND {caches.counted_page('p')} AND {train_snapshot.page_filter('p', pages)}",
+        'lines': f'SELECT COUNT(*) n FROM pages p WHERE job_id = ? AND lines_checked = 1 '
+                 f"AND {caches.counted_page('p')} AND {train_snapshot.page_filter('p', pages)}",
     }
     return {job_id: conn.execute(queries[task], (job_id,)).fetchone()['n'] for job_id in job_ids}
 
@@ -197,9 +197,9 @@ def _preview_sql(task: str, marks: str, pages: str = 'train') -> str:
         'lines': ('lines_checked', 'width IS NOT NULL'),
     }[task]
     return (f'SELECT job_id, COUNT(*) items, COUNT(*) human_items, SUM({splittable}) pages, '
-            f'SUM({splittable}) human_pages FROM pages '
-            f'WHERE job_id IN ({marks}) AND {flag} = 1 AND {caches.counted_page()} '
-            f'AND {train_snapshot.page_filter(pages=pages)} GROUP BY job_id')
+            f'SUM({splittable}) human_pages FROM pages p '
+            f'WHERE job_id IN ({marks}) AND {flag} = 1 AND {caches.counted_page("p")} '
+            f'AND {train_snapshot.page_filter("p", pages)} GROUP BY job_id')
 
 
 def preview_counts(conn, task: str, job_ids: list[str], pages: str = 'train') -> dict:

@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 from fastapi.testclient import TestClient
 
-from app import eval_material, preflight, store, train_snapshot
+from app import eval_material, preflight, store, train_snapshot, trainer
 from app.deps import get_db
 from app.main import app
 
@@ -358,3 +358,18 @@ class TestThePageTable:
         body = api.get('/api/jobs/j1/page-rows?filter=test-pages', headers=OWNER).json()
         assert [(row['id'], row['is_test']) for row in body['rows']] == [(3, True)]
         assert body['counts']['test-pages'] == 1
+
+
+@pytest.mark.parametrize('task, flag', [('layout', 'layout_checked'), ('lines', 'lines_checked')])
+def test_a_test_page_keeps_only_its_own_scan_out_of_layout_and_line_training(client, task, flag):
+    """One test page anywhere left every dataset with nothing to train on (#268)."""
+    _, conn = client
+    conn.execute(f"UPDATE pages SET width = 2, height = 2, {flag} = 1, content_hash = 'scan-' || id")
+    conn.execute("UPDATE pages SET content_hash = 'scan-1' WHERE id = 4")
+    mark(conn, 4)
+
+    assert trainer.eligible_counts(conn, task, ['j1', 'j2']) == {'j1': 2, 'j2': 0}
+    assert trainer.eligible_counts(conn, task, ['j1', 'j2'], pages='test') == {'j1': 0, 'j2': 1}
+    assert trainer.eligible_counts(conn, task, ['j1', 'j2'], pages='all') == {'j1': 3, 'j2': 1}
+    preview = trainer.preview_counts(conn, task, ['j1', 'j2'])
+    assert (preview['counts'], preview['pages']) == ({'j1': 2, 'j2': 0}, {'j1': 2, 'j2': 0})
