@@ -1,6 +1,6 @@
 [project]
 name = "deeplabel-backend"
-version = "0.2.1"
+version = "0.3.0"
 license = "AGPL-3.0-only"
 authors = [{ name = "David Fleischhacker" }]
 description = "Web frontend + phased batch runner for the Schematismus extraction pipeline"

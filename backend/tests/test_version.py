@@ -35,16 +35,16 @@ def meta(client):
 def test_every_package_carries_the_same_version():
     frontend = json.loads((REPO / 'frontend' / 'package.json').read_text())['version']
     assert {pyproject_version('backend'), pyproject_version('auth'), pyproject_version('client'), frontend} \
-        == {'0.2.1'}
+        == {'0.3.0'}
 
 
 def test_meta_names_the_version_and_the_commit_the_image_was_built_from(client, monkeypatch):
     monkeypatch.setattr('app.config.GIT_COMMIT', 'a1b2c3d')
     response = meta(client)
     assert response.status_code == 200
-    assert response.json() == {'version': '0.2.1', 'commit': 'a1b2c3d'}
+    assert response.json() == {'version': '0.3.0', 'commit': 'a1b2c3d'}
 
 
 def test_an_image_built_without_a_commit_says_so(client, monkeypatch):
     monkeypatch.setattr('app.config.GIT_COMMIT', '')
-    assert meta(client).json() == {'version': '0.2.1', 'commit': None}
+    assert meta(client).json() == {'version': '0.3.0', 'commit': None}
