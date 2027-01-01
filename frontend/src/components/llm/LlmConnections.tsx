@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { getLlmSettings, probeLlmConnection, type LlmConnection, type LlmSettings } from '../../api'
+import { useAuth } from '../../auth'
 import { useAutoClear } from '../../messages'
 import { PlusIcon } from '../icons'
 import { Button } from '../ui/Button'
@@ -11,6 +12,7 @@ import { ConnectionDialog } from './ConnectionDialog'
 import { DefaultPrompt } from './DefaultPrompt'
 
 export function LlmConnections() {
+  const { isAdmin } = useAuth()
   const [settings, setSettings] = useState<LlmSettings | null>(null)
   const [tests, setTests] = useState<Record<number, TestResult>>({})
   const [dialog, setDialog] = useState<'add' | LlmConnection | null>(null)
@@ -61,6 +63,12 @@ export function LlmConnections() {
             Switched off on this deployment (ENABLE_LLM_OCR). Existing connections stay listed.
           </p>
         )}
+        {isAdmin && settings.secret_too_short && (
+          <p className="mb-3 rounded border border-warn/40 bg-warn/10 p-3 text-xs text-warn" data-testid="llm-short-secret">
+            The LLM_SECRET_KEY of this server is shorter than 32 characters, so no new keys can be saved. Keys
+            saved before still work. The deployment guide says how to change it without entering them again.
+          </p>
+        )}
         {error && <p role="alert" className="mb-2 text-sm text-danger" data-testid="llm-error">{error}</p>}
         {none ? (
           <EmptyState action={addButton}>
@@ -82,6 +90,7 @@ export function LlmConnections() {
       {dialog && (
         <ConnectionDialog connection={dialog === 'add' ? undefined : dialog}
                           secretConfigured={settings.secret_configured}
+                          secretTooShort={settings.secret_too_short}
                           onSaved={(saved) => {
                             refresh()
                             test(saved.id)

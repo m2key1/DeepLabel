@@ -26,7 +26,7 @@ def conn(tmp_path):
 @pytest.fixture
 def secret(monkeypatch):
     """A configured LLM_SECRET_KEY, with the derived box reset so each test builds its own."""
-    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'passphrase-for-tests')
+    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'passphrase-for-tests-of-32-characters')
     monkeypatch.setattr('app.llm._fernet', None)
     yield
     monkeypatch.setattr('app.llm._fernet', None)
@@ -85,7 +85,7 @@ def test_a_rotated_secret_key_reports_itself_instead_of_failing_at_the_provider(
     model = client.post(f"/api/llm/connections/{created['id']}/models",
                         json={'model': 'gpt-4o'}, headers=ALICE).json()
 
-    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'a-different-passphrase')
+    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'a-different-passphrase-of-32-characters')
     monkeypatch.setattr('app.llm._fernet', None)
 
     with pytest.raises(llm.SecretUnavailable, match='LLM_SECRET_KEY has changed'):

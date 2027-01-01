@@ -177,6 +177,29 @@ test.describe('Scenario: registering language models for pre-annotation', () => 
     await expect(page.getByRole('dialog', { name: 'Add connection' })).toBeVisible()
   })
 
+  test('a secret that is too short is named to admins, and no key can be entered', async ({ page }) => {
+    let short = false
+    await page.route('**/api/llm/connections', async (route) => {
+      const answer = await route.fetch()
+      const listing = await answer.json()
+      await route.fulfill({
+        response: answer,
+        json: short ? { ...listing, secret_configured: false, secret_too_short: true } : listing,
+      })
+    })
+    await page.goto('/settings?section=llm')
+    await page.getByTestId('llm-add-connection').first().click()
+    await expect(page.getByTestId('llm-api-key')).toBeEnabled()
+    await expect(page.getByTestId('llm-short-secret')).toHaveCount(0)
+
+    short = true
+    await page.reload()
+    await expect(page.getByTestId('llm-short-secret')).toContainText('shorter than 32 characters')
+    await page.getByTestId('llm-add-connection').first().click()
+    await expect(page.getByTestId('llm-api-key')).toBeDisabled()
+    await expect(page.getByTestId('llm-no-secret')).toContainText('too short to store keys safely')
+  })
+
   test('a connection is invisible to a colleague until an admin publishes it', async ({ page }) => {
     const privateName = uniqueName('Private endpoint')
     const publishedName = uniqueName('House endpoint')

@@ -143,7 +143,7 @@ class TestDatasetPromptAndRunChoice:
         from PIL import Image
         monkeypatch.setattr('app.config.FRONTEND_SECRET', SECRET)
         monkeypatch.setattr('app.config.ENABLE_LLM_OCR', True)
-        monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'test-key')
+        monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'passphrase-for-tests-of-32-characters')
         monkeypatch.setattr('app.config.JOBS_DIR', tmp_path / 'jobs')
         conn = store.connect(tmp_path / 'app.db')
         img = tmp_path / 'p1.png'

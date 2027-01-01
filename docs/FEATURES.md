@@ -650,7 +650,9 @@ reader.
 
 - Add a connection in your profile under **LLM connections**. It is tested at once, and again
   with **Test**: whether the address and the key work, and how many models the service offers.
-  **Add model** lists them. A key for an `http://` address is sent unencrypted, and the page says so.
+  **Add model** lists them. A key is
+  only saved for an `https://` address or a server in your own network; over `http://` it is sent
+  unencrypted, and the page says so.
 - Connections are private. In a connection's **⋯** menu an admin can publish it to everyone, whose
   reading is then billed to the owner's key, and mark it as **Self-hosted** for datasets that keep
   their pages in the house ([Data use](#data-use)). API keys are stored encrypted and never shown
@@ -1020,6 +1022,8 @@ in Authentik, which nobody has to see or visit.
   made for one person; click a dot to make or lift one. Click a name for their role, cluster
   account, sessions, what they can reach and edited, and the history of changes to the
   account. API tokens have their own tab.
+- **Disable** on an account signs the person out everywhere and deletes their API tokens and saved
+  LLM keys. Enabling it again does not bring those back.
 - People waiting for approval head the Admin page, and a count beside **Admin** in the top
   bar says someone is waiting. **Approve** lets them in as a Member or Admin, **Reject**
   switches the account off.

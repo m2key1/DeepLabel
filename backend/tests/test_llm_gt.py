@@ -19,7 +19,7 @@ SPAN_TWO = 'Das Wetter ist seit Tagen truebe\nund ich komme nicht hinaus'
 
 @pytest.fixture
 def secret(monkeypatch):
-    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'passphrase-for-tests')
+    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'passphrase-for-tests-of-32-characters')
     monkeypatch.setattr('app.llm._fernet', None)
     yield
     monkeypatch.setattr('app.llm._fernet', None)

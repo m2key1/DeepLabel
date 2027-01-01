@@ -45,6 +45,11 @@ INITIAL_ADMIN_SUBJECT = os.environ.get('INITIAL_ADMIN_SUBJECT', '')
 # off. It should belong to a service account with only the permissions AUTHENTIK.md lists.
 AUTHENTIK_API_TOKEN = os.environ.get('AUTHENTIK_API_TOKEN', '')
 
+# The backend and the secret the frontend shares with it, for the one thing this service asks
+# of the backend: to delete the LLM keys of an account that was disabled.
+BACKEND_URL = os.environ.get('BACKEND_URL', '').rstrip('/')
+FRONTEND_SECRET = os.environ.get('FRONTEND_SECRET', '')
+
 # Lets people make their own account on the sign-in page. A new account waits until an
 # admin approves it, with the role the admin picks. Needs AUTHENTIK_API_TOKEN.
 SELF_SIGN_UP = _bool_env('SELF_SIGN_UP', 'false')

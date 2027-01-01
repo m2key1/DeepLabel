@@ -22,7 +22,7 @@ BOB = {'X-Frontend-Secret': SECRET, 'X-Auth-User': 'bob', 'X-Auth-Role': 'member
 
 @pytest.fixture
 def secret(monkeypatch):
-    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'passphrase-for-tests')
+    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'passphrase-for-tests-of-32-characters')
     monkeypatch.setattr('app.llm._fernet', None)
     yield
     monkeypatch.setattr('app.llm._fernet', None)

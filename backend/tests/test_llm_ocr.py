@@ -23,7 +23,7 @@ OTHER_SCAN = 'hash-of-another-scan'
 
 @pytest.fixture
 def secret(monkeypatch):
-    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'passphrase-for-tests')
+    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'passphrase-for-tests-of-32-characters')
     monkeypatch.setattr('app.llm._fernet', None)
     yield
     monkeypatch.setattr('app.llm._fernet', None)
@@ -228,7 +228,7 @@ class TestReadingAPage:
     def test_a_key_that_cannot_be_decrypted_fails_before_any_call(self, conn, monkeypatch):
         conn.execute('UPDATE llm_connections SET api_key = ? WHERE id = 1', (llm.encrypt_key('sk-x'),))
         conn.commit()
-        monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'a-different-passphrase')
+        monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'a-different-passphrase-of-32-characters')
         monkeypatch.setattr('app.llm._fernet', None)
         calls = []
         fake_provider(monkeypatch, ['First line'], calls)

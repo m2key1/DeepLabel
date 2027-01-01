@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useSearchParams } from 'react-router-dom'
 import { getPresence, getSlurmAccounts, getUsers, patchUser, type AccountRole, type AppUser } from '../api'
 import { useAuth } from '../auth'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import { useCrumb } from '../components/NavBar'
 import { usePolling } from '../hooks/usePolling'
 import { Button } from '../components/ui/Button'
@@ -52,6 +53,8 @@ function SlurmAccountField({ user, onPatch }: { user: AppUser; onPatch: (body: U
 /** What changes an account itself, kept out of the table: role, cluster account, and
  *  whether it may sign in at all. */
 function AccountControls({ user, self, onPatch }: { user: AppUser; self: boolean; onPatch: (body: UserPatch) => void }) {
+  const [disabling, setDisabling] = useState(false)
+  const name = user.display_name || user.username || user.subject
   return (
     <div data-testid="user-account" data-user={user.username || user.subject}
          className="mb-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
@@ -71,10 +74,20 @@ function AccountControls({ user, self, onPatch }: { user: AppUser; self: boolean
       <span className="flex items-center gap-2">
         <span className={user.active ? 'text-ok' : 'text-danger'}>{user.active ? 'Active' : 'Disabled'}</span>
         <Button size="xs" disabled={self} title={self ? 'You cannot disable your own account' : ''}
-                onClick={() => onPatch({ active: !user.active })}>
+                onClick={() => user.active ? setDisabling(true) : onPatch({ active: true })}>
           {user.active ? 'Disable' : 'Enable'}
         </Button>
       </span>
+      {disabling && (
+        <ConfirmDialog onClose={() => setDisabling(false)} question={{
+          title: `Disable ${name}?`,
+          text: 'They are signed out everywhere and cannot sign in. Their API tokens and saved LLM keys are '
+            + 'deleted, and LLM connections they published with a key stop working for everyone. Enabling the '
+            + 'account again does not bring these back.',
+          action: 'Disable', danger: true,
+          onConfirm: () => onPatch({ active: false }),
+        }} />
+      )}
     </div>
   )
 }

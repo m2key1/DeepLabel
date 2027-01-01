@@ -45,7 +45,7 @@ def stack(tmp_path, monkeypatch):
     monkeypatch.setattr('app.config.JOBS_DIR', tmp_path / 'jobs')
     monkeypatch.setattr('app.config.BLOBS_DIR', tmp_path / 'blobs')
     monkeypatch.setattr('app.config.ENABLE_LLM_OCR', True)
-    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'test-llm-key')
+    monkeypatch.setattr('app.config.LLM_SECRET_KEY', 'passphrase-for-tests-of-32-characters')
     monkeypatch.setattr('app.config.SAVE_OCR_DATA', False)
 
     img_path = tmp_path / 'scan1.png'
